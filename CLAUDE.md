@@ -11,3 +11,7 @@ Every PR must localize all user-facing copy in both en and es under src/i18n/loc
 ## Help and documentation
 
 The authenticated reader and assistant use src/help.ts and the frozen doc.* entries in both locale catalogs. Update both translations when a workflow changes. Preserve #help/docs, #help/assistant and their ?help= equivalents for desktop clients. Keep the personal Help connection separate from deployment research credentials. Mock Blasto Core in test/pulse.test.js and cover disconnected operation.
+
+## Trust and Guardrails
+
+Read spec/service.json and the Core v1 Trust and Guardrails contract before changing src/trust.ts. Keep Pulse API 1 separate from Core discovery and v1 envelopes. Preserve the per-account Core connection, explicit bot mapping and exact task scope verification. Keep credentials out of URLs, exports, snapshots and browser storage. Test with mocked Core responses including partial capabilities, failures and redacted data.
