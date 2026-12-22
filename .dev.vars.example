@@ -1,0 +1,7 @@
+CORE_URL=""
+CORE_API_TOKEN=""
+VIBE_URL=""
+VIBE_API_TOKEN=""
+ADMIN_URL=""
+ADMIN_API_TOKEN=""
+EMAIL_FROM="pulse@blasto.dev"

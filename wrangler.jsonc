@@ -1,0 +1,9 @@
+{
+  "name": "blasto-pulse",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-05-01",
+  "durable_objects": { "bindings": [{ "name": "PULSE", "class_name": "PulseDO" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PulseDO"] }]
+  // ,"send_email": [{ "name": "EMAIL" }]
+  // ,"r2_buckets": [{ "binding": "R2_BUCKET", "bucket_name": "blasto-pulse" }]
+}

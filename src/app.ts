@@ -1,0 +1,362 @@
+import { Auth, address, profile } from "./auth.ts";
+import { Client, endpoint } from "./core_client.ts";
+import {
+  bundle,
+  input,
+  lenses,
+  markdown,
+  opportunity,
+  prompts,
+  stress,
+  worksheet,
+} from "./research.ts";
+import {
+  Failure,
+  id,
+  record,
+  required,
+  type Config,
+  type Opportunity,
+  type ResearchRun,
+  type PlanningWorksheet,
+  type ProjectShare,
+  type Workspace,
+  type Settings,
+  type Body,
+} from "./types.ts";
+import { html } from "./ui.ts";
+
+function json(body: object, status = 200, cookie?: string) {
+  return Response.json(
+    { ...body, api_version: "1" },
+    {
+      status,
+      headers: {
+        "Cache-Control": "no-store",
+        ...(cookie ? { "Set-Cookie": cookie } : {}),
+      },
+    },
+  );
+}
+const missing = () => new Failure(404, "Not found");
+const denied = () => new Failure(403, "Access denied");
+export class PulseApp {
+  db: SyncKvStorage;
+  auth: Auth;
+  client: Client;
+  constructor(db: SyncKvStorage, env: Config = {}) {
+    this.db = db;
+    this.client = new Client(env);
+    this.auth = new Auth(db, this.client);
+  }
+  list<T>(prefix: string) {
+    return Array.from(this.db.list<T>({ prefix }), ([, v]) => v);
+  }
+  async fetch(req: Request) {
+    try {
+      return await this.route(req);
+    } catch (e) {
+      if (e instanceof Failure) return json({ error: e.message }, e.status);
+      console.error(
+        "Unexpected Blasto Pulse error",
+        e instanceof Error ? e.name : "unknown",
+      );
+      return json({ error: "Internal error" }, 500);
+    }
+  }
+  private async route(req: Request) {
+    const url = new URL(req.url),
+      p = url.pathname,
+      m = req.method,
+      get = m === "GET",
+      post = m === "POST",
+      db = this.db;
+    if (get && p === "/")
+      return new Response(html, {
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Security-Policy":
+            "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        },
+      });
+    if (get && p === "/api/health")
+      return json({ ok: true, service: "blasto-pulse" });
+    if (get && p === "/api/capabilities")
+      return json({
+        service: "blasto-pulse",
+        capabilities: {
+          lenses,
+          prompts,
+          models: ["auto", "fast", "reasoning"],
+          offline: true,
+          stress_test: true,
+          weighted_scoring: true,
+          worksheets: ["markdown", "json"],
+          sharing: ["viewer", "editor"],
+          vibe_import: true,
+          licenses: true,
+          password_reset: true,
+        },
+      });
+    if (
+      !get &&
+      req.headers.has("origin") &&
+      req.headers.get("origin") !== url.origin
+    )
+      throw denied();
+    let b: Body = {};
+    if (post || m === "PATCH") {
+      const raw = await req.text();
+      if (raw.length > 64000) throw new Failure(413, "Request too large");
+      try {
+        if (raw) b = record(JSON.parse(raw));
+      } catch {
+        throw new Failure(400, "Invalid JSON");
+      }
+    }
+    const action = p.match(
+      /^\/api\/auth\/(setup|register|login|logout|forgot-password|reset-password)$/,
+    );
+    if (action && post) {
+      const { cookie, ...result } = await this.auth.action(action[1], b, req);
+      return json(result, 200, cookie);
+    }
+    const u = await this.auth.current(req);
+    if (!u)
+      return json(
+        { error: "Sign in required", setup_required: !db.get("owner") },
+        401,
+      );
+    const ws = u.workspace_id;
+    if (get && p === "/api/auth/me") return json({ user: profile(u) });
+    const settingsKey = "settings:" + ws;
+    const env = this.client.env;
+    const settings = db.get<Settings>(settingsKey) ?? {
+      core_url: endpoint(env.CORE_URL),
+      vibe_url: endpoint(env.VIBE_URL),
+      email_notifications: false,
+    };
+    if (p === "/api/settings") {
+      if (m === "PATCH") {
+        if (b.core_url !== undefined) settings.core_url = endpoint(b.core_url);
+        if (b.vibe_url !== undefined) settings.vibe_url = endpoint(b.vibe_url);
+        if (b.email_notifications !== undefined) {
+          if (typeof b.email_notifications !== "boolean")
+            throw new Failure(400, "Expected boolean");
+          settings.email_notifications = b.email_notifications;
+        }
+        db.put(settingsKey, settings);
+      } else if (!get) throw missing();
+      return json({ settings });
+    }
+    if (
+      get &&
+      (p === "/api/license/status" || p === "/api/setup/walkthrough")
+    ) {
+      const license = await this.client.license(
+        db.get<Workspace>("workspace:" + ws)!.created_at,
+      );
+      if (p === "/api/license/status") return json({ license });
+      return json({
+        license,
+        checklist: {
+          owner: !!db.get("owner"),
+          core: !!settings.core_url,
+          vibe: !!settings.vibe_url,
+          email: !!env.EMAIL,
+          license: ["trial", "active"].includes(license.status),
+        },
+      });
+    }
+    const access = (o: Opportunity, edit = false) => {
+      if (o.workspace_id === ws) return true;
+      const share = db.get<ProjectShare>("share:" + o.id + ":" + u.email);
+      return !!share && (!edit || share.role === "editor");
+    };
+    const project = (key: string, edit = false) => {
+      const o = db.get<Opportunity>("opp:" + key);
+      if (!o || !access(o)) throw missing();
+      if (edit && !access(o, true)) throw denied();
+      return o;
+    };
+    const sheets = (key: string) =>
+      this.list<PlanningWorksheet>("sheet:").filter(
+        (w) => w.opportunity_id === key,
+      );
+    const runs = "/api/research/runs";
+    if (p === runs && get)
+      return json({
+        runs: this.list<ResearchRun>("run:")
+          .filter((r) => r.workspace_id === ws)
+          .sort((a, b) => b.created_at - a.created_at),
+      });
+    if (p === runs && post) {
+      const data = input(b);
+      const { source, items } = await this.client.research(data, ws, settings);
+      const run: ResearchRun = {
+        ...data,
+        id: id(),
+        workspace_id: ws,
+        source,
+        prompts,
+        created_at: Date.now(),
+        opportunity_ids: items.map((o) => o.id),
+      };
+      db.put("run:" + run.id, run);
+      for (const o of items) {
+        o.run_id = run.id;
+        db.put("opp:" + o.id, o);
+      }
+      if (settings.email_notifications)
+        await this.client
+          .mail({
+            to: u.email,
+            subject: "Blasto Pulse research ready",
+            text: items.length + " opportunities at https://pulse.blasto.dev/",
+          })
+          .catch(() => console.warn("Notification failed"));
+      return json({ run, opportunities: items }, 201);
+    }
+    const match = p.match(
+      /^\/api\/(research\/runs|opportunities|worksheets|projects)(?:\/([^/]+)(?:\/([^/]+))?)?$/,
+    );
+    if (!match) throw missing();
+    const [, resource, key, sub] = match;
+    if (resource === "research/runs" && key) {
+      const run = db.get<ResearchRun>("run:" + key);
+      if (!run || run.workspace_id !== ws) throw missing();
+      const opportunities = run.opportunity_ids.map((k) => project(k));
+      if (sub === "stress-test" && post) {
+        run.stress_tests = {};
+        for (const o of opportunities) {
+          o.stress_test = stress(o);
+          run.stress_tests[o.id] = o.stress_test;
+          db.put("opp:" + o.id, o);
+        }
+        db.put("run:" + key, run);
+      } else if (sub || !get) throw missing();
+      return json({ run, opportunities });
+    }
+    if (resource === "projects" && sub === "shares") {
+      const o = project(key);
+      if (o.workspace_id !== ws) throw denied();
+      const prefix = "share:" + key + ":";
+      if (post) {
+        const email = address(b.email),
+          role = b.role ?? "viewer";
+        if (
+          email === u.email ||
+          !db.get("user:" + email) ||
+          !(role === "editor" || role === "viewer")
+        )
+          throw new Failure(400, "Choose an existing teammate and role");
+        db.put<ProjectShare>(prefix + email, { project_id: key, email, role });
+      } else if (!get) throw missing();
+      return json({ shares: this.list<ProjectShare>(prefix) });
+    }
+    if (resource === "opportunities") {
+      if (!key) {
+        if (get) {
+          const query = url.searchParams,
+            q = query.get("q")?.toLowerCase() ?? "",
+            tag = query.get("tag"),
+            min = Number(query.get("min_score"));
+          return json({
+            opportunities: this.list<Opportunity>("opp:")
+              .filter(
+                (o) =>
+                  access(o) &&
+                  o.score.pulse_score >= min &&
+                  (!tag || o.tags.includes(tag)) &&
+                  [o.title, o.problem, o.target_customer, ...o.tags]
+                    .join(" ")
+                    .toLowerCase()
+                    .includes(q),
+              )
+              .sort((a, b) => b.score.pulse_score - a.score.pulse_score),
+          });
+        }
+        if (post) {
+          const o = opportunity(b, ws);
+          db.put("opp:" + o.id, o);
+          return json({ opportunity: o }, 201);
+        }
+        throw missing();
+      }
+      const o = project(key, !get);
+      const run = o.run_id ? db.get<ResearchRun>("run:" + o.run_id) : undefined;
+      if (post && sub === "send-to-vibe") {
+        if (ws !== o.workspace_id) throw denied();
+        return json(
+          await this.client.send(
+            bundle(o, sheets(key), run && input({ ...run })),
+            settings,
+          ),
+        );
+      }
+      if (post && sub === "stress-test") {
+        o.stress_test = stress(o);
+        db.put("opp:" + key, o);
+        return json({ opportunity: o });
+      }
+      if (sub) throw missing();
+      if (get) return json({ opportunity: o });
+      if (m === "PATCH" || m === "DELETE") {
+        if (m === "DELETE" && ws !== o.workspace_id) throw denied();
+        const updated =
+          m === "PATCH" ? opportunity(b, o.workspace_id, o) : null;
+        if (run) {
+          if (!updated)
+            run.opportunity_ids = run.opportunity_ids.filter((k) => k !== key);
+          if (run.stress_tests) delete run.stress_tests[key];
+          db.put("run:" + run.id, run);
+        }
+        if (updated) {
+          db.put("opp:" + key, updated);
+          return json({ opportunity: updated });
+        }
+        for (const w of sheets(key)) db.delete("sheet:" + w.id);
+        for (const [k] of db.list({ prefix: "share:" + key + ":" }))
+          db.delete(k);
+        db.delete("opp:" + key);
+        return json({ deleted: true });
+      }
+    }
+    if (resource === "worksheets") {
+      if (!key) {
+        if (get)
+          return json({
+            worksheets: this.list<PlanningWorksheet>("sheet:").filter((w) =>
+              access(projectForSheet(w)),
+            ),
+          });
+        function projectForSheet(w: PlanningWorksheet) {
+          return db.get<Opportunity>("opp:" + w.opportunity_id)!;
+        }
+        if (post) {
+          const w = worksheet(project(required(b.opportunity_id), true), b);
+          db.put("sheet:" + w.id, w);
+          return json({ worksheet: w }, 201);
+        }
+        throw missing();
+      }
+      const w = db.get<PlanningWorksheet>("sheet:" + key);
+      if (!w) throw missing();
+      const o = project(w.opportunity_id, !get);
+      if (get && sub === "export")
+        return new Response("# " + o.title + "\n\n" + markdown(w), {
+          headers: {
+            "Content-Type": "text/markdown; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="pulse.md"',
+          },
+        });
+      if (!sub && get) return json({ worksheet: w });
+      if (!sub && m === "PATCH") {
+        const updated = worksheet(o, b, w);
+        db.put("sheet:" + key, updated);
+        return json({ worksheet: updated });
+      }
+    }
+    throw missing();
+  }
+}

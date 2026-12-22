@@ -1,0 +1,156 @@
+export interface Config {
+  CORE_URL?: string;
+  CORE_API_TOKEN?: string;
+  VIBE_URL?: string;
+  VIBE_API_TOKEN?: string;
+  ADMIN_URL?: string;
+  ADMIN_API_TOKEN?: string;
+  EMAIL?: SendEmail;
+  EMAIL_FROM?: string;
+}
+export interface Env extends Config {
+  PULSE: DurableObjectNamespace;
+  R2_BUCKET?: R2Bucket;
+}
+export interface Settings {
+  core_url: string;
+  vibe_url: string;
+  email_notifications: boolean;
+}
+export interface Workspace {
+  id: string;
+  owner_id: string;
+  created_at: number;
+}
+export interface User {
+  id: string;
+  email: string;
+  workspace_id: string;
+  role: "owner" | "member";
+  salt: string;
+  hash: string;
+  revision: number;
+}
+export interface Session {
+  email: string;
+  expires: number;
+  revision: number;
+}
+export interface EmailNotice {
+  to: string;
+  subject: string;
+  text: string;
+}
+export interface ScoreBreakdown {
+  pain_severity: number;
+  frequency: number;
+  willingness_to_pay: number;
+  market_gap: number;
+  build_feasibility: number;
+  pulse_score: number;
+}
+export interface StressTest {
+  failure_modes: string[];
+  distribution_hurdles: string[];
+  why_unsolved: string;
+  validation_experiments: string[];
+  verdict: string;
+}
+export interface ClarifyingPrompt {
+  id: string;
+  label: string;
+  type: "dropdown" | "checkboxes";
+  options: string[];
+  defaults: string[];
+  custom_notes: string;
+}
+export interface Decisions {
+  selections: Record<string, string[]>;
+  notes: Record<string, string>;
+}
+export interface ResearchInput extends Decisions {
+  industry: string;
+  persona: string;
+  workflow: string;
+  lenses: string[];
+  model: string;
+}
+export interface ResearchRun extends ResearchInput {
+  id: string;
+  workspace_id: string;
+  created_at: number;
+  source: "offline" | "core";
+  opportunity_ids: string[];
+  prompts: ClarifyingPrompt[];
+  stress_tests?: Record<string, StressTest>;
+}
+export interface Opportunity {
+  id: string;
+  workspace_id: string;
+  run_id?: string;
+  title: string;
+  problem: string;
+  target_customer: string;
+  evidence: string[];
+  mvp_scope: string[];
+  architecture: string;
+  tags: string[];
+  score: ScoreBreakdown;
+  stress_test?: StressTest;
+}
+export interface PlanningWorksheet extends Decisions {
+  id: string;
+  workspace_id: string;
+  opportunity_id: string;
+  sections: ClarifyingPrompt[];
+  completion_pct: number;
+}
+export interface ProjectShare {
+  project_id: string;
+  email: string;
+  role: "viewer" | "editor";
+}
+export interface LicenseStatus {
+  status: string;
+  expires_at: string | null;
+  source: "local" | "admin" | "unavailable";
+}
+export interface VibeHandoffBundle {
+  api_version: "1";
+  project: Opportunity & {
+    worksheets: PlanningWorksheet[];
+    research?: ResearchInput;
+  };
+  markdown: string;
+}
+export class Failure extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+export const id = () => crypto.randomUUID();
+export function value(x: unknown, fallback = ""): string {
+  if (x === undefined) return fallback;
+  if (typeof x !== "string" || x.length > 4000)
+    throw new Failure(400, "Expected short text");
+  return x.trim();
+}
+export function required(x: unknown) {
+  const v = value(x);
+  if (!v) throw new Failure(400, "Missing required field");
+  return v;
+}
+export function strings(x: unknown, fallback: string[] = []) {
+  if (x === undefined) return fallback;
+  if (!Array.isArray(x) || x.length > 40)
+    throw new Failure(400, "Expected a list");
+  return x.map(required);
+}
+export type Body = Record<string, unknown>;
+export function record(x: unknown): Body {
+  if (!x || typeof x !== "object" || Array.isArray(x))
+    throw new Failure(400, "Expected an object");
+  return x as Body;
+}
