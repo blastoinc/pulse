@@ -34,7 +34,9 @@
     "markdown_export",
     "vibe_handoff",
     "email_notifications",
-    "licensing"
+    "licensing",
+    "versioned_migrations",
+    "crash_recovery_rollback"
   ],
   "dependencies": [
     {
@@ -76,7 +78,17 @@
       "method": "GET",
       "path": "/api/health",
       "authenticated": false,
-      "produces": "application/json"
+      "produces": "application/json",
+      "additional_fields": [
+        "schema_version",
+        "safe_mode",
+        "last_known_good_snapshot",
+        "recovery_status",
+        "watchdog",
+        "capabilities",
+        "recovery_api_version"
+      ],
+      "version_header": "X-API-Version: 2026-12-22 (default 1)"
     },
     {
       "method": "GET",
@@ -257,6 +269,73 @@
       "path": "/api/settings",
       "authenticated": true,
       "produces": "application/json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/migrations/status",
+      "authenticated": true,
+      "role": "owner",
+      "produces": "application/json",
+      "api_version": "2026-12-22"
+    },
+    {
+      "method": "POST",
+      "path": "/api/migrations/run",
+      "authenticated": true,
+      "role": "owner",
+      "produces": "application/json",
+      "api_version": "2026-12-22",
+      "optional_body": {
+        "dry_run": "boolean"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/recovery/snapshots",
+      "authenticated": true,
+      "role": "owner",
+      "produces": "application/json",
+      "api_version": "2026-12-22"
+    },
+    {
+      "method": "POST",
+      "path": "/api/recovery/snapshots",
+      "authenticated": true,
+      "role": "owner",
+      "produces": "application/json",
+      "api_version": "2026-12-22",
+      "optional_body": {
+        "label": "string"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/recovery/rollback",
+      "authenticated": true,
+      "role": "owner",
+      "produces": "application/json",
+      "api_version": "2026-12-22",
+      "optional_body": {
+        "snapshot_id": "string (defaults to last known good)"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/recovery/crash-report",
+      "authenticated": true,
+      "role": "owner",
+      "produces": "application/json",
+      "api_version": "2026-12-22"
     }
-  ]
+  ],
+  "recovery": {
+    "api_version": "2026-12-22",
+    "capabilities": [
+      "versioned_migrations",
+      "crash_recovery_rollback"
+    ],
+    "access": "Service owner only across all workspaces. Health remains public.",
+    "scope": "Workspace settings, research runs, opportunities, shares, worksheets and schema history. Empty automatic baselines restore only schema history. Accounts, credentials and sessions remain current. Rollback cannot reinstate revoked shares or elevate current viewers.",
+    "watchdog": "Three boot crashes within five minutes trigger automatic rollback and safe mode. Run migrations or restore a verified snapshot to resume writes."
+  }
 }

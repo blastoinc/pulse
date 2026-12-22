@@ -6,7 +6,7 @@
     "dev": "npx wrangler dev",
     "deploy": "npx wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/pulse.test.js"
+    "test": "node --test test/pulse.test.js test/migrations.test.js"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",

@@ -586,6 +586,7 @@ export const html = String.raw`<!doctype html>
         }
         const { settings: s } = await api("settings"),
           { license, checklist } = await api("setup/walkthrough");
+        const recovery = user.role === "owner" ? await recoveryCard() : "";
         const labels = {
           owner: "Owner account",
           core: "Blasto Core",
@@ -596,7 +597,7 @@ export const html = String.raw`<!doctype html>
         main.innerHTML =
           "<small>" +
           esc(user.email) +
-          '</small><h1>Settings / Setup</h1><div class="grid"><div><article><h2>Connections</h2><form id="settings">' +
+          '</small><h1>Settings / Setup</h1>' + recovery + '<div class="grid"><div><article><h2>Connections</h2><form id="settings">' +
           field(
             "Blasto Core URL",
             "core_url",
@@ -639,6 +640,23 @@ export const html = String.raw`<!doctype html>
           "</p>" +
           btn("Sign out", "logout") +
           "</aside></div>";
+      }
+      async function recoveryCard() {
+        const status = await api("migrations/status");
+        const { snapshots } = await api("recovery/snapshots");
+        const watch = status.watchdog;
+        return '<article><small>' + (status.safe_mode ? "Safe mode · Writes paused" : human(status.recovery_status)) +
+          '</small><h2>System Health &amp; Recovery</h2><div class="row"><b>Schema v' +
+          status.schema_version + '</b><span>Migrations · ' + human(status.migration_status) +
+          '</span><span>Watchdog · ' + watch.crashes + '/' + watch.threshold + ' crashes in 5 min</span></div>' +
+          (snapshots.length ? '<p><label>Snapshots (' + snapshots.length + ')<select id="snapshot">' +
+            snapshots.map(s => '<option value="' + esc(s.id) + '"' + (s.is_last_known_good ? ' selected' : '') +
+              '>' + (s.is_last_known_good ? 'Last known good · ' : '') + esc(s.label) + (s.schema_only ? ' (schema only)' : '') + ' · v' +
+              s.schema_version + ' · ' + esc(new Date(s.created_at).toLocaleString()) + '</option>').join('') +
+            '</select></label></p>' : '<p>No snapshots available</p>') +
+          '<div class="row">' + (status.safe_mode ? '' : btn("Create Snapshot","snapshot","",true)) +
+          btn("Run Migrations","migrate") + (snapshots.length ? btn("Rollback","rollback") : '') +
+          '</div><p>Rollback affects all workspaces. Changes since the selected snapshot will be lost.</p></article>';
       }
       function cards() {
         if (!$("#cards")) return;
@@ -740,6 +758,20 @@ export const html = String.raw`<!doctype html>
         if (action === "auth") return auth(k);
         if (action === "review") return page(1, k);
         if (action === "shares") return sharing(k);
+        if (["snapshot","migrate","rollback"].includes(action)) {
+          if (action === "snapshot") await api("recovery/snapshots",{});
+          if (action === "migrate") {
+            try {
+              await api("migrations/run", {});
+            } catch (error) {
+              await page(3);
+              throw error;
+            }
+          }
+          if (action === "rollback") await api("recovery/rollback",{snapshot_id:$("#snapshot").value});
+          await page(3);
+          return notice({snapshot:"Snapshot created",migrate:"Migrations complete",rollback:"Snapshot restored"}[action]);
+        }
         if (action === "logout") {
           await api("auth/logout", {});
           return auth("login");

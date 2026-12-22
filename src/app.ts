@@ -24,11 +24,17 @@ import {
   type Settings,
   type Body,
 } from "./types.ts";
+import {
+  MigrationEngine,
+  capabilities,
+  version,
+  type Transaction,
+} from "./migrations.ts";
 import { html } from "./ui.ts";
 
 function json(body: object, status = 200, cookie?: string) {
   return Response.json(
-    { ...body, api_version: "1" },
+    { api_version: "1", ...body },
     {
       status,
       headers: {
@@ -44,8 +50,13 @@ export class PulseApp {
   db: SyncKvStorage;
   auth: Auth;
   client: Client;
-  constructor(db: SyncKvStorage, env: Config = {}) {
+  engine: MigrationEngine;
+  private ready: Promise<void>;
+  private writing = 0;
+  constructor(db: SyncKvStorage, env: Config = {}, transaction?: Transaction) {
     this.db = db;
+    this.engine = new MigrationEngine(db, transaction);
+    this.ready = this.engine.boot(!!transaction);
     this.client = new Client(env);
     this.auth = new Auth(db, this.client);
   }
@@ -53,18 +64,39 @@ export class PulseApp {
     return Array.from(this.db.list<T>({ prefix }), ([, v]) => v);
   }
   async fetch(req: Request) {
+    const path = new URL(req.url).pathname;
+    const system = /^\/api\/(migrations|recovery)\//.test(path);
+    const error = (message: string, status: number) =>
+      json(
+        system
+          ? { error: message, api_version: version, capabilities }
+          : { error: message },
+        status,
+      );
     try {
-      return await this.route(req);
+      await this.ready;
+      const write =
+        req.method !== "GET" &&
+        !system &&
+        !["/api/auth/login", "/api/auth/logout"].includes(path);
+      if (write && (this.engine.safe || this.engine.locked))
+        throw new Failure(503, "Writes paused for recovery");
+      if (write) this.writing++;
+      try {
+        return await this.route(req, system);
+      } finally {
+        if (write) this.writing--;
+      }
     } catch (e) {
-      if (e instanceof Failure) return json({ error: e.message }, e.status);
+      if (e instanceof Failure) return error(e.message, e.status);
       console.error(
         "Unexpected Blasto Pulse error",
         e instanceof Error ? e.name : "unknown",
       );
-      return json({ error: "Internal error" }, 500);
+      return error("Internal error", 500);
     }
   }
-  private async route(req: Request) {
+  private async route(req: Request, recoveryRoute: boolean) {
     const url = new URL(req.url),
       p = url.pathname,
       m = req.method,
@@ -80,7 +112,15 @@ export class PulseApp {
         },
       });
     if (get && p === "/api/health")
-      return json({ ok: true, service: "blasto-pulse" });
+      return json({
+        ok: true,
+        service: "blasto-pulse",
+        ...this.engine.health(),
+        capabilities,
+        recovery_api_version: version,
+        api_version:
+          req.headers.get("X-API-Version") === version ? version : "1",
+      });
     if (get && p === "/api/capabilities")
       return json({
         service: "blasto-pulse",
@@ -96,6 +136,8 @@ export class PulseApp {
           vibe_import: true,
           licenses: true,
           password_reset: true,
+          versioned_migrations: true,
+          crash_recovery_rollback: true,
         },
       });
     if (
@@ -122,11 +164,50 @@ export class PulseApp {
       return json(result, 200, cookie);
     }
     const u = await this.auth.current(req);
+    if (!u && recoveryRoute) throw new Failure(401, "Sign in required");
     if (!u)
       return json(
         { error: "Sign in required", setup_required: !db.get("owner") },
         401,
       );
+    if (recoveryRoute) {
+      if (u.role !== "owner" || db.get("owner") !== u.id) throw denied();
+      const engine = this.engine;
+      const result = (data: object) =>
+        json({
+          api_version: version,
+          capabilities,
+          ...engine.health(),
+          ...data,
+        });
+      if (get && p === "/api/migrations/status")
+        return result(await engine.status());
+      if (get && p === "/api/recovery/snapshots")
+        return result({ snapshots: engine.list() });
+      if (!post) throw missing();
+      if (this.writing) throw new Failure(409, "Workspace update in progress");
+      if (p === "/api/migrations/run") {
+        if (b.dry_run !== undefined && typeof b.dry_run !== "boolean")
+          throw new Failure(400, "Expected boolean");
+        return result(await engine.run(b.dry_run));
+      }
+      if (p === "/api/recovery/snapshots") {
+        const label =
+          b.label === undefined ? "Manual snapshot" : required(b.label);
+        if (label.length > 100)
+          throw new Failure(400, "Snapshot label too long");
+        return result({ snapshot: await engine.snapshot(label) });
+      }
+      if (p === "/api/recovery/rollback")
+        return result({
+          snapshot: await engine.rollback(
+            b.snapshot_id === undefined ? undefined : required(b.snapshot_id),
+          ),
+        });
+      if (p === "/api/recovery/crash-report")
+        return result(await engine.report());
+      throw missing();
+    }
     const ws = u.workspace_id;
     if (get && p === "/api/auth/me") return json({ user: profile(u) });
     const settingsKey = "settings:" + ws;
