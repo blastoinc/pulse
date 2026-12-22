@@ -9,3 +9,7 @@ Run npm ci, npm run typecheck and npm test on Node 22. Verify UI changes in both
 ## Internationalization
 
 Every PR must localize all user-facing copy in both en and es under src/i18n/locales with 100% key and placeholder parity. Use src/i18n/datetime.ts for English and Spanish dates and times. Never hardcode English formats or display raw ISO timestamps. Preserve API v1 values and preference precedence from spec/i18n.json. Run npm run test:i18n on Node 22 and verify both languages in both themes.
+
+## Help and documentation
+
+Ship the six articles in both locale catalogs with matching IDs. Update the release stamp in src/help.ts and spec/service.json together. Keep retrieval local and use only the signed-in user's origin-bound Blasto Core token for Help. Never include credentials in snapshots, chat storage or responses. Exercise both Help views in each language and theme in CI.

@@ -30,7 +30,9 @@
     "api": {
       "GET /api/auth/me": "locale is the effective language. user.preferred_language is optional.",
       "GET /api/settings": "settings.locale is effective. settings.preferred_language is the optional saved account preference.",
-      "PATCH /api/settings": "Accept optional preferred_language or locale alias. Normalize supported regional tags and reject unsupported preferences with 400."
+      "PATCH /api/settings": "Accept optional preferred_language or locale alias. Normalize supported regional tags and reject unsupported preferences with 400.",
+      "GET /api/help/docs": "Use lang, saved preference, Accept-Language, then en. Both bundled catalogs share stable article IDs.",
+      "POST /api/help/ask": "Use language, saved preference, Accept-Language, then en for retrieval, citations and fallback. Preserve role, platform and product values."
     }
   },
   "runtime": "Cloudflare Worker",
@@ -62,7 +64,9 @@
     "email_notifications",
     "licensing",
     "versioned_migrations",
-    "crash_recovery_rollback"
+    "crash_recovery_rollback",
+    "in_app_docs",
+    "help_assistant"
   ],
   "dependencies": [
     {
@@ -84,6 +88,14 @@
       "method": "GET",
       "path": "/api/license/status",
       "fallback": "local trial when unconfigured",
+      "optional": true
+    },
+    {
+      "service": "blasto-core",
+      "method": "POST",
+      "path": "/api/help/ask",
+      "authentication": "Per-user bearer bound to core_url",
+      "fallback": "Localized bundled excerpts",
       "optional": true
     }
   ],
@@ -120,7 +132,11 @@
       "method": "GET",
       "path": "/api/capabilities",
       "authenticated": false,
-      "produces": "application/json"
+      "produces": "application/json",
+      "additional_capabilities": {
+        "in_app_docs": true,
+        "help_assistant": true
+      }
     },
     {
       "method": "POST",
@@ -288,13 +304,22 @@
       "method": "GET",
       "path": "/api/settings",
       "authenticated": true,
-      "produces": "application/json"
+      "produces": "application/json",
+      "additional_fields": [
+        "settings.help_connected"
+      ]
     },
     {
       "method": "PATCH",
       "path": "/api/settings",
       "authenticated": true,
-      "produces": "application/json"
+      "produces": "application/json",
+      "additional_fields": [
+        "settings.help_connected"
+      ],
+      "optional_body": {
+        "core_token": "Write-only personal Blasto Core token. Empty string disconnects. Changing core_url clears the previous token."
+      }
     },
     {
       "method": "GET",
@@ -352,6 +377,67 @@
       "role": "owner",
       "produces": "application/json",
       "api_version": "2026-12-22"
+    },
+    {
+      "method": "GET",
+      "path": "/api/help/docs",
+      "authenticated": true,
+      "produces": "application/json",
+      "service": "pulse",
+      "fields": [
+        "ok",
+        "api_version",
+        "service",
+        "language",
+        "app_version",
+        "categories",
+        "articles"
+      ],
+      "query": {
+        "lang": "en|es (optional)"
+      },
+      "article_fields": [
+        "id",
+        "title",
+        "category",
+        "summary",
+        "body",
+        "keywords"
+      ],
+      "app_version": "2026-12-22"
+    },
+    {
+      "method": "POST",
+      "path": "/api/help/ask",
+      "authenticated": true,
+      "produces": "application/json",
+      "service": "pulse",
+      "fields": [
+        "ok",
+        "api_version",
+        "service",
+        "language",
+        "product",
+        "answer",
+        "citations",
+        "ai_configured",
+        "provider",
+        "model"
+      ],
+      "body": {
+        "messages": "1–24 user or assistant messages with 1–4000 trimmed characters each, ending with user"
+      },
+      "optional_body": {
+        "language": "en|es",
+        "platform": "web|mobile|desktop",
+        "page": "string"
+      },
+      "citation_fields": [
+        "id",
+        "title",
+        "category"
+      ],
+      "fallback": "ai_configured false, provider and model null"
     }
   ],
   "recovery": {

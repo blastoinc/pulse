@@ -1,3 +1,4 @@
+import { appVersion, articles, excerpts, helpRequest } from "./help.ts";
 import { Auth, address, profile } from "./auth.ts";
 import { Client, endpoint } from "./core_client.ts";
 import {
@@ -15,6 +16,7 @@ import {
   id,
   record,
   required,
+  value,
   type Config,
   type Opportunity,
   type ResearchRun,
@@ -147,6 +149,8 @@ export class PulseApp {
           lenses,
           prompts,
           models: ["auto", "fast", "reasoning"],
+          in_app_docs: true,
+          help_assistant: true,
           offline: true,
           stress_test: true,
           weighted_scoring: true,
@@ -168,7 +172,9 @@ export class PulseApp {
     let b: Body = {};
     if (post || m === "PATCH") {
       const raw = await req.text();
-      if (raw.length > 64000) throw new Failure(413, "Request too large");
+      // Allow JSON escaping of 24 full messages and the page context.
+      const limit = p === "/api/help/ask" ? 610000 : 64000;
+      if (raw.length > limit) throw new Failure(413, "Request too large");
       try {
         if (raw) b = record(JSON.parse(raw));
       } catch {
@@ -239,6 +245,15 @@ export class PulseApp {
     const ws = u.workspace_id;
     if (get && p === "/api/auth/me")
       return json({ user: profile(u), locale: lang });
+    if (get && p === "/api/help/docs") {
+      const language = normalizeLanguage(url.searchParams.get("lang")) ?? lang;
+      const docs = articles(language);
+      return json({
+        ok: true, service: "pulse", language, app_version: appVersion,
+        categories: [...new Set(docs.map((doc) => doc.category))],
+        articles: docs,
+      });
+    }
     const settingsKey = "settings:" + ws;
     const env = this.client.env;
     const settings = db.get<Settings>(settingsKey) ?? {
@@ -246,7 +261,31 @@ export class PulseApp {
       vibe_url: endpoint(env.VIBE_URL),
       email_notifications: false,
     };
+    // Keep credentials outside workspace settings and recovery snapshots.
+    const linkKey = "help-core:" + u.id;
+    const link = (p === "/api/help/ask" || p === "/api/settings")
+      ? db.get<{ origin: string; token: string }>(linkKey)
+      : undefined;
+    // A different tab may have replaced the session cookie since sign-in.
+    const expected = req.headers.get("X-Pulse-User");
+    if (expected && expected !== u.id && (p === "/api/help/ask" || p === "/api/settings"))
+      throw new Failure(401, "Sign in required");
+    if (post && p === "/api/help/ask") {
+      const language = b.language === undefined ? lang : normalizeLanguage(b.language);
+      if (!language) throw new Failure(400, "Invalid language");
+      const request = helpRequest(b, language);
+      if (!request) return json({ error: translate(language, "invalidHelp") }, 400);
+      const answer = link && link.origin === settings.core_url
+        ? await this.client.askHelp(link.origin, link.token, request)
+        : null;
+      return json({
+        ok: true, service: "pulse", product: "pulse", language,
+        ...(answer ?? excerpts(request)),
+        citations: request.docs.map(({ id, title, category }) => ({ id, title, category })),
+      });
+    }
     if (p === "/api/settings") {
+      let connected = !!link && link.origin === settings.core_url;
       if (m === "PATCH") {
         if (b.core_url !== undefined) settings.core_url = endpoint(b.core_url);
         if (b.vibe_url !== undefined) settings.vibe_url = endpoint(b.vibe_url);
@@ -255,17 +294,28 @@ export class PulseApp {
             throw new Failure(400, "Expected boolean");
           settings.email_notifications = b.email_notifications;
         }
+        const token = b.core_token === undefined ? undefined : value(b.core_token);
+        if (token && (!settings.core_url || /\s/.test(token)))
+          throw new Failure(400, "invalidCoreLink");
         if (b.preferred_language !== undefined || b.locale !== undefined) {
           const preferred = normalizeLanguage(b.preferred_language ?? b.locale);
           if (!preferred) throw new Failure(400, "Invalid language");
           lang = u.preferred_language = preferred;
           db.put("user:" + u.email, u);
         }
+        if (token) {
+          db.put(linkKey, { origin: settings.core_url, token });
+          connected = true;
+        } else if (token === "" || (link && link.origin !== settings.core_url)) {
+          db.delete(linkKey);
+          connected = false;
+        }
         db.put(settingsKey, settings);
       } else if (!get) throw missing();
       return json({
         settings: {
           ...settings,
+          help_connected: connected,
           locale: lang,
           preferred_language: u.preferred_language,
         },
