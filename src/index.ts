@@ -3,7 +3,9 @@ import { PulseApp } from "./app.ts";
 import type { Env } from "./types.ts";
 
 export class PulseDO extends DurableObject<Env> {
-  private app = new PulseApp(this.ctx.storage.kv, this.env);
+  private app = new PulseApp(this.ctx.storage.kv, this.env, (work) =>
+    this.ctx.storage.transactionSync(work),
+  );
   fetch(request: Request) {
     return this.app.fetch(request);
   }

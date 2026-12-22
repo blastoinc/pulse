@@ -719,6 +719,7 @@ export function html(lang: Language, preferred?: Language) {
         }
         const { settings: s } = await api("settings"),
           { license, checklist } = await api("setup/walkthrough");
+        const recovery = user.role === "owner" ? await recoveryCard() : "";
         const labels = {
           owner: t("owner"),
           core: t("coreName"),
@@ -731,7 +732,9 @@ export function html(lang: Language, preferred?: Language) {
           esc(user.email) +
           "</small><h1>" +
           t("settings") +
-          '</h1><div class="grid"><div><article><h2>' +
+          "</h1>" +
+          recovery +
+          '<div class="grid"><div><article><h2>' +
           t("connections") +
           '</h2><form id="settings">' +
           field(t("coreUrl"), "core_url", t("offlineHint"), "url", s.core_url, true) +
@@ -766,6 +769,36 @@ export function html(lang: Language, preferred?: Language) {
           "</p>" +
           btn(t("logout"), "logout") +
           "</aside></div>";
+      }
+      async function recoveryCard() {
+        const status = await api("migrations/status");
+        const { snapshots } = await api("recovery/snapshots");
+        const watch = status.watchdog;
+        const options = snapshots.map((s) => {
+          const before = /^Before schema ([0-9]+)$/.exec(s.label);
+          const label = before
+            ? t("beforeSchema", { version: before[1] })
+            : s.label === "Manual snapshot" ? t("manualSnapshot") : s.label;
+          return '<option value="' + esc(s.id) + '"' + (s.is_last_known_good ? " selected" : "") + ">" +
+            (s.is_last_known_good ? t("lastGood") + " · " : "") + esc(label) +
+            (s.schema_only ? " (" + t("schemaOnly") + ")" : "") + " · v" +
+            s.schema_version + " · " + esc(dateTime(s.created_at)) + "</option>";
+        });
+        return "<article><small>" + human("recovery." + status.recovery_status) +
+          "</small><h2>" + t("recoveryTitle") + '</h2><div class="row"><b>' +
+          t("schemaVersion", { version: status.schema_version }) + "</b><span>" +
+          t("migrations") + " · " + human("migration." + status.migration_status) +
+          "</span><span>" + t("watchdog", { crashes: watch.crashes, threshold: watch.threshold }) +
+          "</span></div>" +
+          (options.length
+            ? "<p><label>" + t("snapshots", { count: options.length }) +
+              '<select id="snapshot">' + options.join("") + "</select></label></p>"
+            : "<p>" + t("noSnapshots") + "</p>") +
+          '<div class="row">' +
+          (status.safe_mode ? "" : btn(t("createSnapshot"), "snapshot", "", true)) +
+          btn(t("runMigrations"), "migrate") +
+          (options.length ? btn(t("rollback"), "rollback") : "") +
+          "</div><p>" + t("rollbackWarning") + "</p></article>";
       }
       function cards() {
         if (!$("#cards")) return;
@@ -884,6 +917,24 @@ export function html(lang: Language, preferred?: Language) {
         if (action === "auth") return auth(k);
         if (action === "review") return page(1, k);
         if (action === "shares") return sharing(k);
+        if (["snapshot","migrate","rollback"].includes(action)) {
+          if (action === "snapshot") await api("recovery/snapshots",{});
+          if (action === "migrate") {
+            try {
+              await api("migrations/run", {});
+            } catch (error) {
+              await page(3);
+              throw error;
+            }
+          }
+          if (action === "rollback") await api("recovery/rollback",{snapshot_id:$("#snapshot").value});
+          await page(3);
+          return notice({
+            snapshot: t("snapshotCreated"),
+            migrate: t("migrationsComplete"),
+            rollback: t("snapshotRestored"),
+          }[action]);
+        }
         if (action === "logout") {
           await api("auth/logout", {});
           return auth("login");
