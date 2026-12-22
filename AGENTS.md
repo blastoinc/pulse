@@ -13,3 +13,7 @@ Every PR must localize all user-facing copy in both en and es under src/i18n/loc
 ## Help and documentation
 
 Ship the six articles in both locale catalogs with matching IDs. Update the release stamp in src/help.ts and spec/service.json together. Keep retrieval local and use only the signed-in user's origin-bound Blasto Core token for Help. Never include credentials in snapshots, chat storage or responses. Exercise both Help views in each language and theme in CI.
+
+## Invite-only signup
+
+Keep setup and registration gated by server-side Admin redemption. Preserve invite-free login and recovery. Use BLASTO_INVITE_CODES only in local or CI fixtures and mock Admin for redemption and waitlist tests. Limit public signup CORS to the two waitlist paths documented in spec/service.json.

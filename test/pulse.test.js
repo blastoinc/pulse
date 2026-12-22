@@ -19,7 +19,7 @@ const manual = {
 };
 function fixture(env = {}) {
   const db = new KV(),
-    app = new PulseApp(db, env);
+    app = new PulseApp(db, { BLASTO_INVITE_CODES: "TEST", ...env });
   async function call(
     path,
     data,
@@ -48,7 +48,7 @@ function fixture(env = {}) {
     app,
     call,
     db,
-    setup: async () => (await call("auth/setup", owner)).token,
+    setup: async () => (await call("auth/setup", { ...owner, invite_code: "TEST" })).token,
   };
 }
 test("public service and authenticated boundary", async () => {
@@ -66,10 +66,10 @@ test("public service and authenticated boundary", async () => {
 });
 test("owner setup, cookies, bearer logout and password rotation", async () => {
   const { app, db, call } = fixture();
-  const { token, cookie } = await call("auth/setup", owner);
+  const { token, cookie } = await call("auth/setup", { ...owner, invite_code: "TEST" });
   assert.match(cookie, /HttpOnly.*Secure/);
   assert.equal((await call("auth/me", null, cookie)).user.role, "owner");
-  await call("auth/setup", other, null, 409);
+  await call("auth/setup", { ...other, invite_code: "TEST" }, null, 409);
   await call("auth/logout", {}, token);
   await call("auth/me", null, token, 401);
   await call("auth/login", { ...owner, password: "incorrect" }, null, 401);
@@ -99,7 +99,7 @@ test("owner setup, cookies, bearer logout and password rotation", async () => {
 test("workspace isolation, viewer and editor permissions, cascade deletion", async () => {
   const { call, setup } = fixture(),
     a = await setup(),
-    b = (await call("auth/register", other)).token;
+    b = (await call("auth/register", { ...other, invite_code: "TEST" })).token;
   const {
     run,
     opportunities: [o],
@@ -154,7 +154,7 @@ test("deterministic domain research, history and counter-evidence", async () => 
     "verdict",
   ])
     assert.ok(result[key].length);
-  assert.match(result.validation_experiments.at(-1), /6–7/);
+  assert.match(result.validation_experiments.at(-1), /6-7/);
   assert.deepEqual(
     (await call("opportunities/" + opportunities[0].id, null, t)).opportunity
       .stress_test,
@@ -448,6 +448,20 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
   assert.match(elements.main.innerHTML, /Iniciar sesión/);
   await elements["#language"].onchange({ target: { value: "en" } });
   assert.match(elements.main.innerHTML, /Sign in/);
+  for (const dark of [true, false]) {
+    guest.theme(dark);
+    for (const language of ["en", "es"]) {
+      await elements["#language"].onchange({ target: { value: language } });
+      for (const mode of ["setup", "register"]) {
+        guest.auth(mode);
+        assert.match(elements.main.innerHTML, /name="invite_code"[^>]*required/);
+        assert.match(elements.main.innerHTML, /id="waitlist"/);
+        assert.match(elements.main.innerHTML, language === "es" ? /Código de invitación/ : /Invite code/);
+      }
+      guest.auth("login");
+      assert.doesNotMatch(elements.main.innerHTML, /invite_code|waitlist/);
+    }
+  }
 });
 
 test("language negotiation, account precedence and shared project isolation", async () => {
@@ -467,7 +481,7 @@ test("language negotiation, account precedence and shared project isolation", as
   );
   assert.match(await (await page("fr, es;q=0")).text(), /<html lang="en"/);
   const a = await setup(),
-    b = (await call("auth/register", other)).token;
+    b = (await call("auth/register", { ...other, invite_code: "TEST" })).token;
   const { settings } = await call(
     "settings",
     { locale: "ES-mx", email_notifications: true },
@@ -575,7 +589,7 @@ test("help validates the full conversation window and cites localized excerpts",
 test("help delegates only with the caller's origin-bound token and local docs", async (t) => {
   const core_url = "https://core.blasto.dev";
   const { call, setup } = fixture({ CORE_URL: core_url, CORE_API_TOKEN: "deployment" });
-  const a = await setup(), b = (await call("auth/register", other)).token;
+  const a = await setup(), b = (await call("auth/register", { ...other, invite_code: "TEST" })).token;
   const core_token = crypto.randomUUID();
   const saved = await call("settings", { core_token }, a, 200, "PATCH");
   assert.equal(saved.settings.help_connected, true);
@@ -619,4 +633,73 @@ test("help delegates only with the caller's origin-bound token and local docs", 
   await call("settings", { core_url: "https://example.org" }, a, 200, "PATCH");
   assert.equal((await ask(a)).ai_configured, false);
   assert.equal(requests.length, 3);
+});
+
+test("setup and registration require invites, login does not", async () => {
+  const { call } = fixture({ BLASTO_INVITE_CODES: "FIRST, SECOND" });
+  const { capabilities } = await call("capabilities");
+  assert.equal(capabilities.invite_only_signup, true);
+  assert.equal(capabilities.waitlist_enabled, true);
+  for (const [path, account, invite] of [
+    ["auth/setup", owner, { invite_code: " first " }],
+    ["auth/register", other, { inviteCode: "SECOND" }],
+  ]) {
+    assert.equal((await call(path, account, null, 400)).error, "INVITE_REQUIRED");
+    assert.equal((await call(path, { ...account, invite_code: "BAD" }, null, 404)).error, "INVITE_INVALID");
+    assert.ok((await call(path, { ...account, ...invite })).token);
+    assert.ok((await call("auth/login", account)).token);
+  }
+});
+
+test("Admin must confirm redemption before Pulse creates the account", async (t) => {
+  const { call } = fixture({ BLASTO_INVITE_CODES: undefined, ADMIN_API_URL: "https://admin.example.org/" });
+  const requests = [];
+  const replies = [
+    Response.json({ ok: false, error: "INVITE_EXPIRED" }, { status: 410 }),
+    Response.json({ ok: true, data: { redeemed: false } }),
+    Response.json({ ok: true, data: { redeemed: true } }),
+  ];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    requests.push([url, init.redirect, JSON.parse(init.body)]);
+    return replies.shift();
+  });
+  const body = { ...owner, invite_code: " sample " };
+  assert.equal((await call("auth/setup", body, null, 410)).error, "INVITE_EXPIRED");
+  await call("auth/setup", body, null, 503);
+  assert.ok((await call("auth/setup", body)).token);
+  await call("auth/setup", body, null, 409);
+  await call("auth/login", owner);
+  assert.deepEqual(requests, Array(3).fill([
+    "https://admin.example.org/api/v1/invites/redeem", "manual",
+    { code: "SAMPLE", email: owner.email, product: "pulse" },
+  ]));
+});
+
+test("public waitlist validates, permits CORS and forwards only public fields", async (t) => {
+  const { app, call } = fixture();
+  const request = { id: "entry", status: "pending" };
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push([url, init.redirect, JSON.parse(init.body)]);
+    return Response.json({ ok: true, data: { request: { ...request, note: "private" } } });
+  });
+  await call("waitlist", { name: " ", email: owner.email }, null, 400);
+  await call("v1/waitlist", { name: "Ada", email: "bad" }, null, 400);
+  for (const path of ["/api/waitlist", "/api/v1/waitlist"]) {
+    const url = "https://pulse.blasto.dev" + path;
+    const headers = { Origin: "https://blasto.dev", "Content-Type": "application/json" };
+    const preflight = await app.fetch(new Request(url, { method: "OPTIONS", headers }));
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), "*");
+    const res = await app.fetch(new Request(url, {
+      method: "POST", headers,
+      body: JSON.stringify({ name: " Ada ", email: owner.email.toUpperCase(), password: "private", language: "es" }),
+    }));
+    assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+    assert.deepEqual(await res.json(), { api_version: "1", ok: true, data: { request } });
+  }
+  assert.deepEqual(calls, Array(2).fill([
+    "https://admin.blasto.dev/api/v1/waitlist", "manual",
+    { name: "Ada", email: owner.email, company: "", use_case: "", language: "es", source: "pulse" },
+  ]));
 });

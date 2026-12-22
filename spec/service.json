@@ -47,6 +47,10 @@
     "bearer"
   ],
   "capabilities": [
+    "invite_codes",
+    "invite_only_signup",
+    "waitlist",
+    "waitlist_enabled",
     "workspace_isolation",
     "project_sharing",
     "password_reset",
@@ -135,19 +139,49 @@
       "authenticated": false,
       "produces": "application/json",
       "additional_capabilities": {
+        "invite_codes": true,
+        "invite_only_signup": true,
+        "waitlist": true,
+        "waitlist_enabled": true,
         "in_app_docs": true,
         "help_assistant": true
       }
     },
     {
       "method": "POST",
+      "path": "/api/v1/waitlist",
+      "authenticated": false,
+      "cors": {"origin": "*", "preflight": "OPTIONS", "headers": ["Content-Type"]},
+      "required": ["name", "email"],
+      "optional": ["company", "use_case", "language", "source"],
+      "produces": "application/json",
+      "response_example": {"ok": true, "api_version": "1", "data": {"request": {"id": "example", "status": "pending"}}}
+    },
+    {
+      "method": "POST",
+      "path": "/api/waitlist",
+      "authenticated": false,
+      "cors": {"origin": "*", "preflight": "OPTIONS", "headers": ["Content-Type"]},
+      "required": ["name", "email"],
+      "optional": ["company", "use_case", "language", "source"],
+      "produces": "application/json",
+      "response_example": {"ok": true, "api_version": "1", "data": {"request": {"id": "example", "status": "pending"}}}
+    },
+    {
+      "method": "POST",
       "path": "/api/auth/setup",
+      "required": ["email", "password", "invite_code"],
+      "invite_code_alias": "inviteCode",
+      "invite_errors": {"400": "INVITE_REQUIRED", "404": "INVITE_INVALID", "410": ["INVITE_REVOKED", "INVITE_EXPIRED", "INVITE_EXHAUSTED"]},
       "authenticated": false,
       "produces": "application/json"
     },
     {
       "method": "POST",
       "path": "/api/auth/register",
+      "required": ["email", "password", "invite_code"],
+      "invite_code_alias": "inviteCode",
+      "invite_errors": {"400": "INVITE_REQUIRED", "404": "INVITE_INVALID", "410": ["INVITE_REVOKED", "INVITE_EXPIRED", "INVITE_EXHAUSTED"]},
       "authenticated": false,
       "produces": "application/json"
     },
@@ -426,7 +460,7 @@
         "model"
       ],
       "body": {
-        "messages": "1–24 user or assistant messages with 1–4000 trimmed characters each, ending with user"
+        "messages": "1-24 user or assistant messages with 1-4000 trimmed characters each, ending with user"
       },
       "optional_body": {
         "language": "en|es",
