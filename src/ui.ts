@@ -1,9 +1,16 @@
-export const html = String.raw`<!doctype html>
-<html lang="en">
+import { catalogs, messageFor, translate } from "./i18n/catalog.ts";
+import { normalizeLanguage, type Language } from "./i18n/languages.ts";
+import { INTL_LOCALES } from "./i18n/locale-format.ts";
+import { formatLocalized } from "./i18n/datetime.ts";
+
+export function html(lang: Language, preferred?: Language) {
+  const t = (key: string) => translate(lang, key);
+  return String.raw`<!doctype html>
+<html lang="${lang}" dir="ltr">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Blasto Pulse · Opportunity research</title>
+    <title>${t("title")}</title>
     <style>
       :root {
         --bg: #f7f6f2;
@@ -35,6 +42,7 @@ export const html = String.raw`<!doctype html>
         font: 15px/1.55 system-ui;
         overflow-wrap: anywhere;
       }
+      #language { width: auto; }
       header {
         background: var(--card);
         border-bottom: 1px solid var(--line);
@@ -286,12 +294,18 @@ export const html = String.raw`<!doctype html>
           >Blasto Pulse
         </div>
         <nav></nav>
-        <button id="theme" aria-label="Toggle dark mode">◐</button>
+        <div class="row">
+          <select id="language" aria-label="${t("language")}">
+            <option value="en" lang="en">${t("english")}</option>
+            <option value="es" lang="es" ${lang === "es" ? "selected" : ""}>${t("spanish")}</option>
+          </select>
+          <button id="theme" aria-label="${t("theme")}">◐</button>
+        </div>
       </div>
     </header>
     <main></main>
     <div id="message" role="status"></div>
-    <footer>Blasto Inc · Powered by Blasto Core</footer>
+    <footer>${t("footer")}</footer>
     <script>
       const $ = (s) => document.querySelector(s),
         main = $("main");
@@ -302,7 +316,86 @@ export const html = String.raw`<!doctype html>
           .replaceAll(">", "&gt;")
           .replaceAll('"', "&quot;")
           .replaceAll("'", "&#39;");
-      const human = (v) => esc(v.replaceAll("_", " "));
+      const catalogs = ${JSON.stringify(catalogs).replaceAll("<", "\\u003c")};
+      const locales = ${JSON.stringify(INTL_LOCALES)};
+      const normalize = ${normalizeLanguage};
+      const formatLocalized = ${formatLocalized};
+      const device = globalThis.navigator;
+      let lang =
+        ${JSON.stringify(preferred ?? null)} ||
+        normalize(localStorage.locale) ||
+        [...(device?.languages || []), device?.language]
+          .map(normalize)
+          .find(Boolean) ||
+        "${lang}";
+      const messageFor = ${messageFor};
+      const t = (key, vars) => messageFor(catalogs[lang], key, vars);
+      const dateTime = (value) => formatLocalized(value, locales[lang]);
+      function syncLanguage() {
+        document.documentElement.lang = lang;
+        document.documentElement.dir = "ltr";
+        document.title = t("title");
+        $("footer").textContent = t("footer");
+        $("#theme").ariaLabel = t("theme");
+        $("#language").ariaLabel = t("language");
+        $("#language").value = lang;
+        $("#message").textContent = "";
+      }
+      syncLanguage();
+      let currentTab, currentKey, authMode, pendingLanguage, sharedProject;
+      $("#language").onchange = async (event) => {
+        lang = localStorage.locale = normalize(event.target.value);
+        syncLanguage();
+        // Keep unsaved form values while replacing translated markup.
+        const controls = () => [
+          ...(main.querySelectorAll?.("input, select, textarea") ?? []),
+        ];
+        const previous = controls();
+        if (!user) {
+          pendingLanguage = lang;
+          if (authMode) auth(authMode);
+        } else {
+          const project = sharedProject;
+          try {
+            await Promise.all([saveLanguage(), page(currentTab, currentKey)]);
+            if (project && currentTab === 3) await sharing(project);
+          } catch (e) {
+            return report(e);
+          }
+        }
+        controls().forEach((field, i) => {
+          const old = previous[i];
+          if (
+            !old ||
+            old.name !== field.name ||
+            old.id !== field.id ||
+            old.type !== field.type
+          )
+            return;
+          if (field.type === "checkbox") field.checked = old.checked;
+          else field.value = old.value;
+        });
+        if (user && currentTab === 1) cards();
+      };
+      async function saveLanguage() {
+        try {
+          await api("settings", { preferred_language: lang }, "PATCH");
+        } catch (e) {
+          report(e);
+        }
+      }
+      async function signedIn(account) {
+        user = account;
+        if (pendingLanguage) {
+          await saveLanguage();
+          pendingLanguage = null;
+        } else if (user.preferred_language) {
+          lang = user.preferred_language;
+          syncLanguage();
+        }
+        return page(0);
+      }
+      const human = (v) => esc(t(v));
       const btn = (label, action, key = "", primary = false) =>
         '<button type="button" data-action="' +
         action +
@@ -342,7 +435,7 @@ export const html = String.raw`<!doctype html>
         ">" +
         esc(t) +
         "</option>";
-      const check = (name, v, on) =>
+      const check = (name, v, on, label = t(v)) =>
         '<label class="choice"><input type="checkbox" name="' +
         name +
         '" value="' +
@@ -350,14 +443,14 @@ export const html = String.raw`<!doctype html>
         '" ' +
         (on ? "checked" : "") +
         ">" +
-        human(v) +
+        esc(label) +
         "</label>";
       const submit = (t) => '<button class="primary">' + t + "</button>";
-      const tabs = [
-        "Discover",
-        "Opportunities",
-        "Worksheets",
-        "Settings / Setup",
+      const tabs = () => [
+        t("discover"),
+        t("opportunities"),
+        t("worksheets"),
+        t("settings"),
       ];
       let cap,
         user,
@@ -384,77 +477,80 @@ export const html = String.raw`<!doctype html>
       async function api(path, data, method = data ? "POST" : "GET") {
         const response = await fetch("/api/" + path, {
           method,
-          headers: { "Content-Type": "application/json" },
+          headers: { "Accept-Language": lang, "Content-Type": "application/json" },
           body: data ? JSON.stringify(data) : undefined,
         });
         const result = await response.json();
         if (!response.ok) {
-          if (response.status === 401 && !path.startsWith("auth/"))
-            auth("login");
+          if (response.status === 401 && !path.startsWith("auth/")) auth("login");
           throw Object.assign(new Error(result.error), result);
         }
         return result;
       }
       function auth(mode) {
+        user = null;
+        authMode = mode;
         $("nav").innerHTML = "";
         const names = {
-          setup: "Create owner account",
-          login: "Sign in",
-          register: "Create workspace",
-          "forgot-password": "Request reset link",
-          "reset-password": "Reset password",
+          setup: t("ownerSetup"),
+          login: t("login"),
+          register: t("register"),
+          "forgot-password": t("requestReset"),
+          "reset-password": t("reset"),
         };
         main.innerHTML =
           '<article class="login"><small>Blasto Pulse</small><h1>' +
           names[mode] +
-          '</h1><p>Find workflow problems worth solving. Test the evidence and plan a first release.</p><form id="auth" data-mode="' +
+          "</h1><p>" +
+          t("intro") +
+          '</p><form id="auth" data-mode="' +
           mode +
           '">' +
           (mode === "reset-password"
             ? ""
-            : field("Email", "email", "you@company.com", "email")) +
+            : field(t("email"), "email", t("exampleEmail"), "email")) +
           (mode === "forgot-password"
             ? ""
-            : field(
-                "Password",
-                "password",
-                "8 or more characters",
-                "password",
-              )) +
+            : field(t("password"), "password", t("passwordHint"), "password")) +
           submit(names[mode]) +
           '</form><hr><div class="row">' +
           (mode === "login"
-            ? btn("Create workspace", "auth", "register") +
-              btn("Forgot password?", "auth", "forgot-password")
+            ? btn(t("register"), "auth", "register") +
+              btn(t("forgot"), "auth", "forgot-password")
             : mode === "setup"
               ? ""
-              : btn("Sign in", "auth", "login")) +
+              : btn(t("login"), "auth", "login")) +
           "</div></article>";
       }
       function questions(list, w = {}) {
         return list
           .map((s) => {
+            const label = (x) => (s.id === "scope" ? x : t(x));
             const selected = w.selections?.[s.id] ?? s.defaults;
             return (
               '<section id="sec-' +
               s.id +
               '"><fieldset><legend>' +
-              esc(s.label) +
+              human(s.label) +
               "</legend>" +
               (s.type === "dropdown"
                 ? '<select name="' +
                   s.id +
                   '">' +
                   s.options
-                    .map((x) => option(x, x, selected.includes(x)))
+                    .map((x) => option(x, label(x), selected.includes(x)))
                     .join("") +
                   "</select>"
                 : s.options
-                    .map((x) => check(s.id, x, selected.includes(x)))
+                    .map((x) => check(s.id, x, selected.includes(x), label(x)))
                     .join("")) +
-              "<p>Suggested · " +
-              esc(s.defaults.join(", ")) +
-              '</p><label>Custom notes<textarea rows="2" name="note-' +
+              "<p>" +
+              t("suggested") +
+              " · " +
+              esc(s.defaults.map(label).join(", ")) +
+              "</p><label>" +
+              t("notes") +
+              '<textarea rows="2" name="note-' +
               s.id +
               '">' +
               esc(w.notes?.[s.id]) +
@@ -473,27 +569,49 @@ export const html = String.raw`<!doctype html>
         return { selections, notes };
       }
       async function page(tab, key) {
-        $("nav").innerHTML = tabs
+        main.oninput = null;
+        sharedProject = null;
+        currentTab = tab;
+        currentKey = key;
+        $("nav").innerHTML = tabs()
           .map((t, i) => btn(t, "tab", i, tab === i))
           .join("");
-        main.innerHTML = "<p>Loading…</p>";
+        main.innerHTML = "<p>" + t("loading") + "</p>";
         scrollTo(0, 0);
         if (tab === 0) {
           const { runs } = await api("research/runs");
           main.innerHTML =
-            '<small>Problem discovery</small><h1>What slows people down?</h1><p>Start with a recurring task. Explore the friction from several angles.</p><div class="grid"><article><form id="run"><h2>New research run</h2><div class="fields">' +
-            field("Industry", "industry", "Healthcare") +
-            field("Persona", "persona", "Clinic manager") +
+            "<small>" +
+            t("discovery") +
+            "</small><h1>" +
+            t("friction") +
+            "</h1><p>" +
+            t("start") +
+            '</p><div class="grid"><article><form id="run"><h2>' +
+            t("newRun") +
+            '</h2><div class="fields">' +
+            field(t("industry"), "industry", t("health")) +
+            field(t("persona"), "persona", t("manager")) +
             "</div>" +
-            field("Workflow", "workflow", "Coordinating referrals") +
-            "<fieldset><legend>Research lenses</legend>" +
+            field(t("workflow"), "workflow", t("referrals")) +
+            "<fieldset><legend>" +
+            t("lenses") +
+            "</legend>" +
             cap.lenses.map((l) => check("lenses", l, true)).join("") +
-            '</fieldset><label>Blasto Core model<select name="model">' +
-            cap.models.map((x) => option(x, x)).join("") +
-            "</select></label><hr><h2>Clarifying questions</h2>" +
+            "</fieldset><label>" +
+            t("model") +
+            '<select name="model">' +
+            cap.models.map((x) => option(x, t(x))).join("") +
+            "</select></label><hr><h2>" +
+            t("questions") +
+            "</h2>" +
             questions(cap.prompts) +
-            submit("Run research →") +
-            "</form></article><div><aside><small>Research history</small><h2>Recent runs</h2>" +
+            submit(t("run")) +
+            "</form></article><div><aside><small>" +
+            t("history") +
+            "</small><h2>" +
+            t("recent") +
+            "</h2>" +
             (runs
               .slice(0, 8)
               .map(
@@ -503,32 +621,41 @@ export const html = String.raw`<!doctype html>
                   "</b><p>" +
                   esc(r.industry) +
                   " · " +
-                  r.source +
+                  human(r.source) +
                   " · " +
-                  r.opportunity_ids.length +
-                  " ideas</p>" +
-                  btn("Review", "review", r.id),
+                  (r.opportunity_ids.length === 1
+                    ? t("idea")
+                    : t("ideas", { count: r.opportunity_ids.length })) +
+                  "<br>" +
+                  dateTime(r.created_at) +
+                  "</p>" +
+                  btn(t("review"), "review", r.id),
               )
-              .join("") || "<p>Your first research run will appear here.</p>") +
-            "</aside><aside><h2>Reading a Pulse Score</h2><p>Severity carries 30%, frequency and willingness to pay 20% each, market gap and feasibility 15% each. Verify hypotheses with customers before building.</p></aside></div></div>";
+              .join("") || "<p>" + t("noRuns") + "</p>") +
+            "</aside><aside><h2>" +
+            t("scoreGuide") +
+            "</h2><p>" +
+            t("weights") +
+            "</p></aside></div></div>";
           return;
         }
         opps = (await api("opportunities")).opportunities;
         if (tab === 1) {
           main.innerHTML =
-            '<small>Ranked by Pulse Score</small><h1>Opportunities</h1><div class="fields">' +
-            field(
-              "Search",
-              "search",
-              "Title, customer or tag",
-              "search",
-              "",
-              true,
-            ) +
-            '<label>Minimum score<select id="min">' +
+            "<small>" +
+            t("ranked") +
+            "</small><h1>" +
+            t("opportunities") +
+            '</h1><div class="fields">' +
+            field(t("search"), "search", t("searchHint"), "search", "", true) +
+            "<label>" +
+            t("minimum") +
+            '<select id="min">' +
             [0, 60, 75, 85, 90].map((x) => option(x, x)).join("") +
-            '</select></label><label>Research<select id="source">' +
-            option("", "All runs") +
+            "</select></label><label>" +
+            t("research") +
+            '<select id="source">' +
+            option("", t("allRuns")) +
             (await api("research/runs")).runs
               .map((r) => option(r.id, r.workflow, key === r.id))
               .join("") +
@@ -537,14 +664,19 @@ export const html = String.raw`<!doctype html>
           cards();
           return;
         }
-        main.oninput = null;
         if (tab === 2) {
           sheets = (await api("worksheets")).worksheets;
           const w = sheets.find((x) => x.id === key) ?? sheets[0];
           main.innerHTML =
-            "<small>Project planning</small><h1>Worksheets</h1>" +
+            "<small>" +
+            t("planning") +
+            "</small><h1>" +
+            t("worksheets") +
+            "</h1>" +
             (w
-              ? '<div class="grid"><article><label>Opportunity<select id="sheet">' +
+              ? '<div class="grid"><article><label>' +
+                t("opportunity") +
+                '<select id="sheet">' +
                 sheets
                   .map((x) =>
                     option(
@@ -558,105 +690,115 @@ export const html = String.raw`<!doctype html>
                 w.id +
                 '">' +
                 questions(w.sections, w) +
-                submit("Save decisions") +
+                submit(t("savePlan")) +
                 "</form></article><aside><h2>" +
+                t("complete", { percent: w.completion_pct }) +
+                '</h2><progress max="100" value="' +
                 w.completion_pct +
-                '% complete</h2><progress max="100" value="' +
-                w.completion_pct +
-                '"></progress><p>Save to confirm the suggested choices.</p>' +
+                '"></progress><p>' +
+                t("confirm") +
+                "</p>" +
                 w.sections
                   .map(
                     (s) =>
-                      '<p><a href="#sec-' +
-                      s.id +
-                      '">' +
-                      esc(s.label) +
-                      "</a></p>",
+                      '<p><a href="#sec-' + s.id + '">' + human(s.label) + "</a></p>",
                   )
                   .join("") +
                 '<a class="button" href="/api/worksheets/' +
                 w.id +
-                '/export">Export Markdown</a></aside></div>'
-              : "<article>Open an opportunity to start a worksheet. " +
-                btn("Opportunities", "tab", 1) +
+                '/export">' +
+                t("export") +
+                "</a></aside></div>"
+              : "<article>" +
+                t("open") +
+                " " +
+                btn(t("opportunities"), "tab", 1) +
                 "</article>");
-          if (w)
-            $("#sheet").onchange = (e) => page(2, e.target.value).catch(report);
+          if (w) $("#sheet").onchange = (e) => page(2, e.target.value).catch(report);
           return;
         }
         const { settings: s } = await api("settings"),
           { license, checklist } = await api("setup/walkthrough");
         const recovery = user.role === "owner" ? await recoveryCard() : "";
         const labels = {
-          owner: "Owner account",
-          core: "Blasto Core",
-          vibe: "Blasto Vibe",
-          email: "Cloudflare Email",
-          license: "License",
+          owner: t("owner"),
+          core: t("coreName"),
+          vibe: t("vibeName"),
+          email: t("mailName"),
+          license: t("license"),
         };
         main.innerHTML =
           "<small>" +
           esc(user.email) +
-          '</small><h1>Settings / Setup</h1>' + recovery + '<div class="grid"><div><article><h2>Connections</h2><form id="settings">' +
-          field(
-            "Blasto Core URL",
-            "core_url",
-            "Offline research",
-            "url",
-            s.core_url,
-            true,
-          ) +
-          field(
-            "Blasto Vibe URL",
-            "vibe_url",
-            "Download brief",
-            "url",
-            s.vibe_url,
-            true,
-          ) +
-          check(
-            "notify",
-            "Email me when research is ready",
-            s.email_notifications,
-          ) +
-          "<p>Without Cloudflare Email, notices stay in memory.</p>" +
-          submit("Save settings") +
-          "</form></article><article><h2>Project sharing</h2>" +
+          "</small><h1>" +
+          t("settings") +
+          "</h1>" +
+          recovery +
+          '<div class="grid"><div><article><h2>' +
+          t("connections") +
+          '</h2><form id="settings">' +
+          field(t("coreUrl"), "core_url", t("offlineHint"), "url", s.core_url, true) +
+          field(t("vibeUrl"), "vibe_url", t("download"), "url", s.vibe_url, true) +
+          check("notify", "notify", s.email_notifications) +
+          "<p>" +
+          t("memory") +
+          "</p>" +
+          submit(t("save")) +
+          "</form></article><article><h2>" +
+          t("sharing") +
+          "</h2>" +
           opps
             .map((o) =>
               o.workspace_id === user.workspace_id
                 ? "<p>" + btn(o.title, "shares", o.id) + "</p>"
-                : "<p>Shared with you · " + esc(o.title) + "</p>",
+                : "<p>" + t("shared") + " · " + esc(o.title) + "</p>",
             )
             .join("") +
-          '<div id="sharing"></div></article></div><aside><h2>Setup walkthrough</h2>' +
+          '<div id="sharing"></div></article></div><aside><h2>' +
+          t("setup") +
+          "</h2>" +
           Object.entries(checklist)
             .map(([k, v]) => "<p>" + (v ? "✓ " : "○ ") + labels[k] + "</p>")
             .join("") +
-          "<hr><b>License · " +
-          esc(license.status) +
+          "<hr><b>" +
+          t("license") +
+          " · " +
+          human(license.status) +
           "</b><p>" +
-          esc(license.expires_at) +
+          dateTime(license.expires_at) +
           "</p>" +
-          btn("Sign out", "logout") +
+          btn(t("logout"), "logout") +
           "</aside></div>";
       }
       async function recoveryCard() {
         const status = await api("migrations/status");
         const { snapshots } = await api("recovery/snapshots");
         const watch = status.watchdog;
-        return '<article><small>' + (status.safe_mode ? "Safe mode · Writes paused" : human(status.recovery_status)) +
-          '</small><h2>System Health &amp; Recovery</h2><div class="row"><b>Schema v' +
-          status.schema_version + '</b><span>Migrations · ' + human(status.migration_status) +
-          '</span><span>Watchdog · ' + watch.crashes + '/' + watch.threshold + ' crashes in 5 min</span></div>' +
-          (snapshots.length ? '<p><label>Snapshots (' + snapshots.length + ')<select id="snapshot">' +
-            snapshots.map(s => '<option value="' + esc(s.id) + '"' + (s.is_last_known_good ? ' selected' : '') +
-              '>' + (s.is_last_known_good ? 'Last known good · ' : '') + esc(s.label) + (s.schema_only ? ' (schema only)' : '') + ' · v' +
-              s.schema_version + ' · ' + esc(new Date(s.created_at).toLocaleString()) + '</option>').join('') +
-            '</select></label></p>' : '<p>No snapshots available</p>') +
-          '<div class="row">' + (status.safe_mode ? '' : btn("Create Snapshot","snapshot","",true)) +
-          btn("Run Migrations","migrate") + (snapshots.length ? btn("Rollback","rollback") : '') +
-          '</div><p>Rollback affects all workspaces. Changes since the selected snapshot will be lost.</p></article>';
+        const options = snapshots.map((s) => {
+          const before = /^Before schema ([0-9]+)$/.exec(s.label);
+          const label = before
+            ? t("beforeSchema", { version: before[1] })
+            : s.label === "Manual snapshot" ? t("manualSnapshot") : s.label;
+          return '<option value="' + esc(s.id) + '"' + (s.is_last_known_good ? " selected" : "") + ">" +
+            (s.is_last_known_good ? t("lastGood") + " · " : "") + esc(label) +
+            (s.schema_only ? " (" + t("schemaOnly") + ")" : "") + " · v" +
+            s.schema_version + " · " + esc(dateTime(s.created_at)) + "</option>";
+        });
+        return "<article><small>" + human("recovery." + status.recovery_status) +
+          "</small><h2>" + t("recoveryTitle") + '</h2><div class="row"><b>' +
+          t("schemaVersion", { version: status.schema_version }) + "</b><span>" +
+          t("migrations") + " · " + human("migration." + status.migration_status) +
+          "</span><span>" + t("watchdog", { crashes: watch.crashes, threshold: watch.threshold }) +
+          "</span></div>" +
+          (options.length
+            ? "<p><label>" + t("snapshots", { count: options.length }) +
+              '<select id="snapshot">' + options.join("") + "</select></label></p>"
+            : "<p>" + t("noSnapshots") + "</p>") +
+          '<div class="row">' +
+          (status.safe_mode ? "" : btn(t("createSnapshot"), "snapshot", "", true)) +
+          btn(t("runMigrations"), "migrate") +
+          (options.length ? btn(t("rollback"), "rollback") : "") +
+          "</div><p>" + t("rollbackWarning") + "</p></article>";
       }
       function cards() {
         if (!$("#cards")) return;
@@ -683,7 +825,12 @@ export const html = String.raw`<!doctype html>
                 esc(o.problem) +
                 "</p>" +
                 o.tags
-                  .map((t) => '<span class="tag">' + esc(t) + "</span>")
+                  .map(
+                    (tag) =>
+                      '<span class="tag">' +
+                      (cap.lenses.includes(tag) ? human(tag) : esc(tag)) +
+                      "</span>",
+                  )
                   .join("") +
                 '<hr><div class="fields">' +
                 Object.entries(o.score)
@@ -699,13 +846,17 @@ export const html = String.raw`<!doctype html>
                       '"></progress></label>',
                   )
                   .join("") +
-                "</div><details><summary>Evidence & MVP</summary>" +
+                "</div><details><summary>" +
+                t("evidence") +
+                "</summary>" +
                 [...o.evidence, ...o.mvp_scope]
                   .map((x) => "<p>" + esc(x) + "</p>")
                   .join("") +
                 "</details>" +
                 (o.stress_test
-                  ? "<aside><h2>Devil’s Advocate</h2>" +
+                  ? "<aside><h2>" +
+                    t("stress") +
+                    "</h2>" +
                     Object.entries(o.stress_test)
                       .map(
                         ([k, v]) =>
@@ -721,37 +872,45 @@ export const html = String.raw`<!doctype html>
                     "</aside>"
                   : "") +
                 '<div class="row">' +
-                btn("Devil’s Advocate", "stress", o.id) +
-                btn("Worksheet", "worksheet", o.id) +
+                btn(t("stress"), "stress", o.id) +
+                btn(t("worksheet"), "worksheet", o.id) +
                 (o.workspace_id === user.workspace_id
-                  ? btn("Send to Vibe", "send", o.id, true)
+                  ? btn(t("send"), "send", o.id, true)
                   : "") +
                 "</div></article>",
             )
             .join("") ||
-          "<article>No matching opportunities. " +
-            btn("Discover", "tab", 0) +
+          "<article>" +
+            t("noMatches") +
+            " " +
+            btn(t("discover"), "tab", 0) +
             "</article>";
       }
       async function sharing(k) {
         const { shares } = await api("projects/" + k + "/shares");
+        sharedProject = k;
         $("#sharing").innerHTML =
           "<hr><h3>" +
           esc(opps.find((o) => o.id === k).title) +
           "</h3>" +
           shares
-            .map((s) => "<p>" + esc(s.email) + " · " + s.role + "</p>")
+            .map((s) => "<p>" + esc(s.email) + " · " + human(s.role) + "</p>")
             .join("") +
           '<form id="share" data-key="' +
           k +
           '">' +
-          field("Existing account", "email", "", "email") +
-          '<label>Access<select name="role"><option>viewer</option><option>editor</option></select></label>' +
-          submit("Share project") +
+          field(t("account"), "email", "", "email") +
+          "<label>" +
+          t("access") +
+          '<select name="role">' +
+          option("viewer", t("viewer")) +
+          option("editor", t("editor")) +
+          "</select></label>" +
+          submit(t("share")) +
           "</form>";
       }
       function report(e) {
-        notice(e.message);
+        notice(e.error || t("failed"));
       }
       async function click({ action, key: k }) {
         if (action === "tab") return page(Number(k));
@@ -770,7 +929,11 @@ export const html = String.raw`<!doctype html>
           }
           if (action === "rollback") await api("recovery/rollback",{snapshot_id:$("#snapshot").value});
           await page(3);
-          return notice({snapshot:"Snapshot created",migrate:"Migrations complete",rollback:"Snapshot restored"}[action]);
+          return notice({
+            snapshot: t("snapshotCreated"),
+            migrate: t("migrationsComplete"),
+            rollback: t("snapshotRestored"),
+          }[action]);
         }
         if (action === "logout") {
           await api("auth/logout", {});
@@ -790,10 +953,8 @@ export const html = String.raw`<!doctype html>
           );
           return page(
             2,
-            (
-              existing ??
-              (await api("worksheets", { opportunity_id: k })).worksheet
-            ).id,
+            (existing ?? (await api("worksheets", { opportunity_id: k })).worksheet)
+              .id,
           );
         }
         if (action === "send") {
@@ -801,7 +962,7 @@ export const html = String.raw`<!doctype html>
             "opportunities/" + k + "/send-to-vibe",
             {},
           );
-          if (sent) return notice("Sent to Blasto Vibe");
+          if (sent) return notice(t("sent"));
           const a = document.createElement("a");
           a.href = URL.createObjectURL(
             new Blob([JSON.stringify(bundle, null, 2)], {
@@ -811,7 +972,7 @@ export const html = String.raw`<!doctype html>
           a.download = "blasto-vibe.json";
           a.click();
           setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-          notice("Brief downloaded for Blasto Vibe");
+          notice(t("downloaded"));
         }
       }
       async function save(form) {
@@ -822,18 +983,13 @@ export const html = String.raw`<!doctype html>
           const mode = form.dataset.mode,
             result = await api("auth/" + mode, { ...b, token: reset });
           if (!result.user) {
-            notice(
-              mode === "forgot-password"
-                ? "If registered, check your email."
-                : "Password changed",
-            );
+            notice(mode === "forgot-password" ? t("checkMail") : t("changed"));
             return auth("login");
           }
-          user = result.user;
-          return page(0);
+          return signedIn(result.user);
         }
         if (form.id === "run") {
-          notice("Researching…");
+          notice(t("running"));
           const { run } = await api("research/runs", {
             industry: b.industry,
             persona: b.persona,
@@ -842,11 +998,7 @@ export const html = String.raw`<!doctype html>
             lenses: data.getAll("lenses"),
             ...answers(data, cap.prompts),
           });
-          notice(
-            run.source === "offline"
-              ? "Offline hypotheses ready"
-              : "Blasto Core research ready",
-          );
+          notice(run.source === "offline" ? t("offlineReady") : t("coreReady"));
           return page(1, run.id);
         }
         if (form.id === "settings") {
@@ -859,7 +1011,7 @@ export const html = String.raw`<!doctype html>
             },
             "PATCH",
           );
-          notice("Saved");
+          notice(t("saved"));
           return page(3);
         }
         if (form.id === "plan") {
@@ -900,10 +1052,11 @@ export const html = String.raw`<!doctype html>
         } catch (e) {
           return auth(e.setup_required ? "setup" : "login");
         }
-        await page(0);
+        await signedIn(user);
       }
       init().catch(report);
     </script>
   </body>
 </html>
 `;
+}

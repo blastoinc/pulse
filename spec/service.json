@@ -7,6 +7,32 @@
   "repository": "blastoinc/pulse",
   "origin": "https://pulse.blasto.dev",
   "api_version": "1",
+  "i18n": {
+    "version": 5,
+    "contract": "Blasto v5",
+    "service": "blasto-pulse",
+    "supported_languages": [
+      "en",
+      "es"
+    ],
+    "default_language": "en",
+    "intl_locales": {
+      "en": "en-US",
+      "es": "es-ES"
+    },
+    "invariants": [
+      "Localize all user-facing copy. No hardcoded UI copy. Require 100% key and placeholder parity and nonempty translations.",
+      "Prefer explicit account or device preferences, then negotiate device languages or Accept-Language by primary BCP-47 subtag, descending nonzero q and original order. Fall back to en.",
+      "Synchronize html lang and ltr direction with the active language.",
+      "Use Intl.DateTimeFormat for locale-aware English and Spanish dates and times. No hardcoded English-only dates or times or raw ISO display. Preserve calendar dates and wall times in UTC.",
+      "API v1 fields are backward-compatible and additive. Preserve timestamps, selection values and provenance."
+    ],
+    "api": {
+      "GET /api/auth/me": "locale is the effective language. user.preferred_language is optional.",
+      "GET /api/settings": "settings.locale is effective. settings.preferred_language is the optional saved account preference.",
+      "PATCH /api/settings": "Accept optional preferred_language or locale alias. Normalize supported regional tags and reject unsupported preferences with 400."
+    }
+  },
   "runtime": "Cloudflare Worker",
   "storage": {
     "binding": "PULSE",

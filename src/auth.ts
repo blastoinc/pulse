@@ -7,6 +7,8 @@ import {
   type Session,
   type Body,
 } from "./types.ts";
+import { translate } from "./i18n/catalog.ts";
+import type { Language } from "./i18n/languages.ts";
 import type { Client } from "./core_client.ts";
 const encode = (s: string) => new TextEncoder().encode(s);
 const hex = (b: ArrayBuffer) =>
@@ -45,8 +47,14 @@ export function address(input: unknown) {
     throw new Failure(400, "Invalid email");
   return email;
 }
-export function profile({ id, email, role, workspace_id }: User) {
-  return { id, email, role, workspace_id };
+export function profile({
+  id,
+  email,
+  role,
+  workspace_id,
+  preferred_language,
+}: User) {
+  return { id, email, role, workspace_id, preferred_language };
 }
 export class Auth {
   db: SyncKvStorage;
@@ -70,7 +78,7 @@ export class Auth {
     }
     if (s) this.db.delete(key);
   }
-  async action(action: string, b: Body, req: Request) {
+  async action(action: string, b: Body, req: Request, lang: Language) {
     const secure = req.url.startsWith("https:") ? "; Secure" : "";
     const cookie = (token: string, age: number) =>
       "pulse=" +
@@ -119,10 +127,10 @@ export class Auth {
         await this.client
           .mail({
             to: email,
-            subject: "Reset your Blasto Pulse password",
-            text:
-              "Use this link within 30 minutes: https://pulse.blasto.dev/#reset=" +
-              token,
+            subject: translate(user.preferred_language ?? lang, "resetSubject"),
+            text: translate(user.preferred_language ?? lang, "resetBody", {
+              url: "https://pulse.blasto.dev/#reset=" + token,
+            }),
           })
           .catch(() => console.error("Password email failed"));
       }

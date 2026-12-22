@@ -30,6 +30,13 @@ import {
   version,
   type Transaction,
 } from "./migrations.ts";
+import {
+  DEFAULT_LANGUAGE,
+  languageFromAcceptLanguage,
+  normalizeLanguage,
+  type Language,
+} from "./i18n/languages.ts";
+import { translate } from "./i18n/catalog.ts";
 import { html } from "./ui.ts";
 
 function json(body: object, status = 200, cookie?: string) {
@@ -64,6 +71,9 @@ export class PulseApp {
     return Array.from(this.db.list<T>({ prefix }), ([, v]) => v);
   }
   async fetch(req: Request) {
+    let lang: Language =
+      languageFromAcceptLanguage(req.headers.get("Accept-Language")) ??
+      DEFAULT_LANGUAGE;
     const path = new URL(req.url).pathname;
     const system = /^\/api\/(migrations|recovery)\//.test(path);
     const error = (message: string, status: number) =>
@@ -83,34 +93,43 @@ export class PulseApp {
         throw new Failure(503, "Writes paused for recovery");
       if (write) this.writing++;
       try {
-        return await this.route(req, system);
+        return await this.route(req, system, lang);
       } finally {
         if (write) this.writing--;
       }
     } catch (e) {
-      if (e instanceof Failure) return error(e.message, e.status);
+      if (e instanceof Failure) {
+        lang = (await this.auth.current(req))?.preferred_language ?? lang;
+        return error(translate(lang, e.message), e.status);
+      }
       console.error(
         "Unexpected Blasto Pulse error",
         e instanceof Error ? e.name : "unknown",
       );
-      return error("Internal error", 500);
+      return error(translate(lang, "Internal error"), 500);
     }
   }
-  private async route(req: Request, recoveryRoute: boolean) {
+  private async route(req: Request, recoveryRoute: boolean, lang: Language) {
     const url = new URL(req.url),
       p = url.pathname,
       m = req.method,
       get = m === "GET",
       post = m === "POST",
       db = this.db;
-    if (get && p === "/")
-      return new Response(html, {
+    if (get && p === "/") {
+      const u = await this.auth.current(req);
+      lang = u?.preferred_language ?? lang;
+      return new Response(html(lang, u?.preferred_language), {
         headers: {
+          "Cache-Control": "private, no-store",
+          "Content-Language": lang,
+          Vary: "Accept-Language, Cookie, Authorization",
           "Content-Type": "text/html; charset=utf-8",
           "Content-Security-Policy":
             "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         },
       });
+    }
     if (get && p === "/api/health")
       return json({
         ok: true,
@@ -160,14 +179,23 @@ export class PulseApp {
       /^\/api\/auth\/(setup|register|login|logout|forgot-password|reset-password)$/,
     );
     if (action && post) {
-      const { cookie, ...result } = await this.auth.action(action[1], b, req);
+      const { cookie, ...result } = await this.auth.action(
+        action[1],
+        b,
+        req,
+        lang,
+      );
       return json(result, 200, cookie);
     }
     const u = await this.auth.current(req);
     if (!u && recoveryRoute) throw new Failure(401, "Sign in required");
+    lang = u?.preferred_language ?? lang;
     if (!u)
       return json(
-        { error: "Sign in required", setup_required: !db.get("owner") },
+        {
+          error: translate(lang, "Sign in required"),
+          setup_required: !db.get("owner"),
+        },
         401,
       );
     if (recoveryRoute) {
@@ -209,7 +237,8 @@ export class PulseApp {
       throw missing();
     }
     const ws = u.workspace_id;
-    if (get && p === "/api/auth/me") return json({ user: profile(u) });
+    if (get && p === "/api/auth/me")
+      return json({ user: profile(u), locale: lang });
     const settingsKey = "settings:" + ws;
     const env = this.client.env;
     const settings = db.get<Settings>(settingsKey) ?? {
@@ -226,9 +255,21 @@ export class PulseApp {
             throw new Failure(400, "Expected boolean");
           settings.email_notifications = b.email_notifications;
         }
+        if (b.preferred_language !== undefined || b.locale !== undefined) {
+          const preferred = normalizeLanguage(b.preferred_language ?? b.locale);
+          if (!preferred) throw new Failure(400, "Invalid language");
+          lang = u.preferred_language = preferred;
+          db.put("user:" + u.email, u);
+        }
         db.put(settingsKey, settings);
       } else if (!get) throw missing();
-      return json({ settings });
+      return json({
+        settings: {
+          ...settings,
+          locale: lang,
+          preferred_language: u.preferred_language,
+        },
+      });
     }
     if (
       get &&
@@ -273,7 +314,12 @@ export class PulseApp {
       });
     if (p === runs && post) {
       const data = input(b);
-      const { source, items } = await this.client.research(data, ws, settings);
+      const { source, items } = await this.client.research(
+        data,
+        ws,
+        settings,
+        lang,
+      );
       const run: ResearchRun = {
         ...data,
         id: id(),
@@ -292,8 +338,8 @@ export class PulseApp {
         await this.client
           .mail({
             to: u.email,
-            subject: "Blasto Pulse research ready",
-            text: items.length + " opportunities at https://pulse.blasto.dev/",
+            subject: translate(lang, "readySubject"),
+            text: translate(lang, "readyBody", { count: items.length }),
           })
           .catch(() => console.warn("Notification failed"));
       return json({ run, opportunities: items }, 201);
@@ -310,7 +356,7 @@ export class PulseApp {
       if (sub === "stress-test" && post) {
         run.stress_tests = {};
         for (const o of opportunities) {
-          o.stress_test = stress(o);
+          o.stress_test = stress(o, lang);
           run.stress_tests[o.id] = o.stress_test;
           db.put("opp:" + o.id, o);
         }
@@ -358,7 +404,7 @@ export class PulseApp {
           });
         }
         if (post) {
-          const o = opportunity(b, ws);
+          const o = opportunity(b, ws, undefined, lang);
           db.put("opp:" + o.id, o);
           return json({ opportunity: o }, 201);
         }
@@ -370,13 +416,13 @@ export class PulseApp {
         if (ws !== o.workspace_id) throw denied();
         return json(
           await this.client.send(
-            bundle(o, sheets(key), run && input({ ...run })),
+            bundle(o, sheets(key), run && input({ ...run }), lang),
             settings,
           ),
         );
       }
       if (post && sub === "stress-test") {
-        o.stress_test = stress(o);
+        o.stress_test = stress(o, lang);
         db.put("opp:" + key, o);
         return json({ opportunity: o });
       }
@@ -425,7 +471,7 @@ export class PulseApp {
       if (!w) throw missing();
       const o = project(w.opportunity_id, !get);
       if (get && sub === "export")
-        return new Response("# " + o.title + "\n\n" + markdown(w), {
+        return new Response("# " + o.title + "\n\n" + markdown(w, lang), {
           headers: {
             "Content-Type": "text/markdown; charset=utf-8",
             "Content-Disposition": 'attachment; filename="pulse.md"',

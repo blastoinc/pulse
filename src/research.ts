@@ -1,3 +1,5 @@
+import { translate, type catalogs } from "./i18n/catalog.ts";
+import type { Language } from "./i18n/languages.ts";
 import {
   Failure,
   id,
@@ -121,7 +123,9 @@ export function opportunity(
   b: Body,
   workspace_id: string,
   old?: Opportunity,
+  lang: Language = "en",
 ): Opportunity {
+  const t = (key: string) => translate(lang, key);
   if (Array.isArray(b.mvp_scope) && !b.mvp_scope.length)
     throw new Failure(400, "Include at least one MVP feature");
   return {
@@ -131,26 +135,30 @@ export function opportunity(
     title: required(b.title ?? old?.title),
     problem: required(b.problem ?? old?.problem),
     target_customer: required(
-      b.target_customer ?? old?.target_customer ?? "Workflow owner",
+      b.target_customer ?? old?.target_customer ?? t("Workflow owner"),
     ),
     tags: strings(b.tags, old?.tags),
-    evidence: strings(b.evidence, old?.evidence ?? ["Unverified hypothesis"]),
+    evidence: strings(
+      b.evidence,
+      old?.evidence ?? [t("Unverified hypothesis")],
+    ),
     mvp_scope: strings(
       b.mvp_scope,
       old?.mvp_scope ?? [
-        "Import a sample",
-        "Flag one exception",
-        "Record resolution",
+        t("Import a sample"),
+        t("Flag one exception"),
+        t("Record resolution"),
       ],
     ),
     architecture: required(
       b.architecture ??
         old?.architecture ??
-        "Cloudflare Worker API, isolated SQLite storage and a review queue",
+        t("Cloudflare Worker API, isolated SQLite storage and a review queue"),
     ),
     score: score({ ...old?.score, ...record(b.score ?? {}) }),
   };
 }
+type MessageKey = keyof typeof catalogs.en;
 const patterns = [
   [
     "Recovery queue",
@@ -207,55 +215,60 @@ const patterns = [
     84,
     61,
   ],
-] as const;
-export function generate(r: ResearchInput, workspace: string) {
+] as const satisfies readonly (readonly [
+  MessageKey,
+  MessageKey,
+  MessageKey,
+  MessageKey,
+  ...number[],
+])[];
+export function generate(
+  r: ResearchInput,
+  workspace: string,
+  lang: Language = "en",
+) {
+  const label = (key: string) => translate(lang, key);
   const domain = r.industry + " " + r.workflow;
-  const artifact = /health|clinic|medical|hospital/i.test(domain)
-    ? "referral records"
-    : /finance|bank|account|invoice/i.test(domain)
-      ? "ledger entries"
-      : /construction|building/i.test(domain)
-        ? "change orders"
-        : /retail|commerce/i.test(domain)
-          ? "return requests"
-          : /logistics|freight/i.test(domain)
-            ? "delivery manifests"
-            : "work records";
+  const artifact: MessageKey =
+    /salud|sanidad|clínica|health|clinic|medical|hospital/i.test(domain)
+      ? "referral records"
+      : /banco|factura|finanzas|finance|bank|account|invoice/i.test(domain)
+        ? "ledger entries"
+        : /construcción|construction|building/i.test(domain)
+          ? "change orders"
+          : /comercio|retail|commerce/i.test(domain)
+            ? "return requests"
+            : /logística|logistics|freight/i.test(domain)
+              ? "delivery manifests"
+              : "work records";
   const buyer = r.selections.buyer?.[0] ?? "Team lead";
   return r.lenses.map((l) => {
     const [title, pain, metric, feature, a, b, c, d, e] =
       patterns[lenses.indexOf(l)];
+    const vars = {
+      workflow: r.workflow,
+      persona: r.persona,
+      industry: r.industry,
+      title: label(title),
+      pain: label(pain),
+      artifact: label(artifact),
+      metric: label(metric),
+      buyer: label(buyer),
+      signals: (r.selections.signals ?? ["Interviews"]).map(label).join(", "),
+    };
+    const t = (key: string) => translate(lang, key, vars);
     return opportunity(
       {
-        title: title + " for " + r.workflow,
-        problem:
-          "Hypothesis for " +
-          r.persona +
-          " in " +
-          r.industry +
-          ": during " +
-          r.workflow +
-          ", " +
-          pain +
-          " across " +
-          artifact +
-          ".",
+        title: t("projectTitle"),
+        problem: t("problem"),
         target_customer: r.persona,
         tags: [r.industry, l],
         evidence: [
-          "Unverified. Sample 20 " + artifact + " and " + metric + ".",
-          "Ask " +
-            buyer +
-            " for " +
-            (r.selections.signals ?? ["Interviews"]).join(", ") +
-            ".",
+          t("sample"),
+          t("ask"),
           ...Object.values(r.notes).filter(Boolean),
         ],
-        mvp_scope: [
-          feature,
-          "Review flagged " + artifact,
-          "Export weekly findings for " + buyer,
-        ],
+        mvp_scope: [label(feature), t("flagged"), t("weekly")],
         score: {
           pain_severity: a,
           frequency: b,
@@ -265,36 +278,24 @@ export function generate(r: ResearchInput, workspace: string) {
         },
       },
       workspace,
+      undefined,
+      lang,
     );
   });
 }
-export function stress(o: Opportunity): StressTest {
+export function stress(o: Opportunity, lang: Language = "en"): StressTest {
+  const t = (key: string) =>
+    translate(lang, key, {
+      title: o.title,
+      customer: o.target_customer,
+      feature: o.mvp_scope[0],
+    });
   return {
-    failure_modes: [
-      "The workaround costs less than adopting " + o.title,
-      "False alerts could add work for " + o.target_customer,
-    ],
-    distribution_hurdles: [
-      "Reach five " + o.target_customer + " through specialist groups",
-      "Secure buyer approval for access to sample data",
-    ],
-    why_unsolved:
-      "Exceptions vary between teams. Existing vendors may lack incentives to support “" +
-      o.mvp_scope[0] +
-      "” while customers resist migration.",
-    validation_experiments: [
-      "Days 1–2: ask five " +
-        o.target_customer +
-        " to show the last incident. Require three weekly examples.",
-      "Days 3–5: manually pilot “" +
-        o.mvp_scope[0] +
-        "” on ten cases. Target 25% less work.",
-      "Days 6–7: request two paid pilot commitments from five buyers.",
-    ],
-    verdict:
-      o.score.pulse_score >= 75
-        ? "Test this week. Proceed only with two paid pilots."
-        : "Hold until repeated pain is observed.",
+    failure_modes: [t("workaround"), t("alerts")],
+    distribution_hurdles: [t("reach"), t("approval")],
+    why_unsolved: t("unsolved"),
+    validation_experiments: [t("days12"), t("days35"), t("days67")],
+    verdict: o.score.pulse_score >= 75 ? t("proceed") : t("hold"),
   };
 }
 export function worksheet(
@@ -327,19 +328,26 @@ export function worksheet(
     ),
   };
 }
-export function markdown(w: PlanningWorksheet) {
+export function markdown(w: PlanningWorksheet, lang: Language = "en") {
+  const t = (key: string) => translate(lang, key);
   return (
-    "## Planning worksheet (" +
+    "## " +
+    t("planningSheet") +
+    " (" +
     w.completion_pct +
     "%)\n\n" +
     w.sections
       .map(
         (s) =>
           "### " +
-          s.label +
+          t(s.label) +
           "\n" +
-          (w.selections[s.id]?.join(", ") ||
-            "Suggested: " + s.defaults.join(", ")) +
+          (w.selections[s.id]
+            ?.map((x) => (s.id === "scope" ? x : t(x)))
+            .join(", ") ||
+            t("suggested") +
+              ": " +
+              s.defaults.map((x) => (s.id === "scope" ? x : t(x))).join(", ")) +
           "\n" +
           (w.notes[s.id] ?? ""),
       )
@@ -350,24 +358,25 @@ export function bundle(
   o: Opportunity,
   worksheets: PlanningWorksheet[],
   research?: ResearchInput,
+  lang: Language = "en",
 ): VibeHandoffBundle {
   return {
     api_version: "1",
     project: { ...o, worksheets, research },
     markdown: [
       "# " + o.title,
-      "## Problem",
+      "## " + translate(lang, "problemHeading"),
       o.problem,
-      "## Customer",
+      "## " + translate(lang, "customer"),
       o.target_customer,
-      "## Evidence",
+      "## " + translate(lang, "proof"),
       ...o.evidence,
-      "## MVP",
+      "## " + translate(lang, "mvp"),
       ...o.mvp_scope.map((x) => "- " + x),
-      "## Architecture",
+      "## " + translate(lang, "architecture"),
       o.architecture,
-      "Pulse Score " + o.score.pulse_score,
-      ...worksheets.map(markdown),
+      translate(lang, "score") + " " + o.score.pulse_score,
+      ...worksheets.map((w) => markdown(w, lang)),
     ].join("\n\n"),
   };
 }
