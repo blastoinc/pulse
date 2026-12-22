@@ -7,6 +7,7 @@
   "intl_locales": { "en": "en-US", "es": "es-ES" },
   "invariants": [
     "Localize all user-facing copy. No hardcoded UI copy. Require 100% key and placeholder parity and nonempty translations.",
+    "Use neutral, formal Spanish (usted) throughout the UI, messages and bundled Help. Reserve em dashes for empty-value symbols.",
     "Prefer explicit account or device preferences, then negotiate device languages or Accept-Language by primary BCP-47 subtag, descending nonzero q and original order. Fall back to en.",
     "Synchronize html lang and ltr direction with the active language.",
     "Use Intl.DateTimeFormat for locale-aware English and Spanish dates and times. No hardcoded English-only dates or times or raw ISO display. Preserve calendar dates and wall times in UTC.",
