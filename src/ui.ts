@@ -1251,7 +1251,8 @@ export function billing(lang: Language, renewUrl: string, nonce: string, preferr
   return `<!doctype html><html lang="${lang}" dir="ltr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${translate(lang, "title")}</title>
-<style>html{color-scheme:light dark}body{font:1.2rem/1.6 system-ui;max-width:32rem;margin:18vh auto;padding:2rem}a{display:inline-block;background:#a43f24;color:white;padding:.6rem 1rem;border-radius:.5rem}</style>
+<style>
+html{color-scheme:light dark}body{font:1.2rem/1.6 system-ui;max-width:32rem;margin:18vh auto;padding:2rem}a{display:inline-block;background:#a43f24;color:white;padding:.6rem 1rem;border-radius:.5rem}</style>
 <main><h1>Blasto Pulse</h1><p>${translate(lang, "billing.lock")}</p>
 <a href="${renewUrl}">${translate(lang, "billing.renew")}</a></main>
 <script nonce="${nonce}">
