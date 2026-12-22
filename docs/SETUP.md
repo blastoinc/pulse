@@ -2,13 +2,13 @@
 
 ## Local setup
 
-Use a current Node 22 release. Run `npm ci`, copy `.dev.vars.example` to `.dev.vars` and run `npm run dev`. Leave optional values empty for offline operation. Wrangler maintains local state under `.wrangler`. Local and deployed accounts are separate.
+Use a current Node 22 release. Run `npm ci`, copy `.dev.vars.example` to `.dev.vars` and run `npm run dev`. Configure licensing per [self-hosting](self-hosting.md). Wrangler maintains local state under `.wrangler`. Local and deployed accounts are separate.
 
 The first successful setup creates the owner. Complete setup in a restricted environment before allowing public traffic. After setup, Create workspace registers another account with its own private data. Registration is open and email ownership is not verified. Restrict access and rate-limit auth routes at the edge for a private installation. Confirm the identity of each recipient before sharing.
 
 ## Deploy
 
-1. Authenticate Wrangler with the intended Cloudflare account. Set the service origins as Worker variables and add credentials with `npx wrangler secret put CORE_API_TOKEN`, repeating for VIBE_API_TOKEN and ADMIN_API_TOKEN as needed. Use HTTPS origins without paths. Local development also accepts HTTP on localhost.
+1. Authenticate Wrangler with the intended Cloudflare account. Set the service origins as Worker variables and add credentials with `npx wrangler secret put CORE_API_TOKEN`, repeating for VIBE_API_TOKEN as needed. Use HTTPS origins without paths. Local development also accepts HTTP on localhost.
 2. For email, enable the commented EMAIL binding in wrangler.jsonc, configure the sending domain, set EMAIL_FROM and verify delivery to intended recipients. The optional R2_BUCKET is reserved for future attachments.
 3. Run `npm run deploy` to apply migration v1 and deploy. Assign pulse.blasto.dev as the Worker custom domain. Protect all entry points during owner setup, including any workers.dev URL.
 4. Check `GET /api/health`, finish setup, and review Settings / Setup. Connection checks indicate configuration. Run a sample research request and import to verify connectivity.
@@ -21,7 +21,7 @@ These are the wire formats assumed by this repository. Confirm them against your
 | --- | --- | --- |
 | Blasto Core | POST CORE_URL/api/v1/ai/route with api_version, model, task pulse.research and input | Expects an opportunities array directly or under result. Each item needs title and problem. Invalid or unreachable responses use offline generation. |
 | Blasto Vibe | POST VIBE_URL/api/projects/import with api_version, project and markdown | A successful HTTP response confirms import. A missing origin returns the bundle. A failed import returns 502. Check the destination before retrying. |
-| Blasto Admin | GET ADMIN_URL/api/license/status?service=blasto-pulse | Reads status and optional expires_at directly or under license. Without Admin a workspace starts a 14-day local trial. A failed lookup reports unknown. Status is informational. |
+| Blasto Admin | POST ADMIN_PUBLIC_URL/api/v1/licenses/check-in | Required signed license. See [self-hosting](self-hosting.md). |
 
 Service tokens use bearer authorization and stay bound to the configured origin. Workspace overrides receive no deployment token if the origin changes. Only connect services trusted to handle project data. Research completion notifications are opt-in. Password resets always attempt delivery. Without EMAIL, notices are available only in the running client's in-memory outbox for development and tests. Reset links target pulse.blasto.dev and expire in 30 minutes. For local tests use the fragment on your local origin.
 

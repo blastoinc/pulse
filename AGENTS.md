@@ -13,3 +13,7 @@ Every PR must localize all user-facing copy in both en and es under src/i18n/loc
 ## Help and documentation
 
 Ship the six articles in both locale catalogs with matching IDs. Update the release stamp in src/help.ts and spec/service.json together. Keep retrieval local and use only the signed-in user's origin-bound Blasto Core token for Help. Never include credentials in snapshots, chat storage or responses. Exercise both Help views in each language and theme in CI.
+
+## Deployment
+
+Keep both src/index.ts and src/server.ts behind src/runtime.ts before PulseApp construction. Gate any future scheduled work with the same signed authorization. Local mode changes only loopback transport behavior. Keep host imports isolated, preserve the synchronous storage contract and ship minified bundles without maps. See docs/self-hosting.md and test/runtime.test.js.

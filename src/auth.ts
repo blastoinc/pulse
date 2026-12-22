@@ -1,3 +1,4 @@
+import { local } from "./local.ts";
 import {
   Failure,
   id,
@@ -63,23 +64,26 @@ export class Auth {
     this.db = db;
     this.client = client;
   }
-  async key(req: Request) {
+  static async key(req: Request) {
     const token =
       req.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1] ??
       req.headers.get("cookie")?.match(/(?:^|;\s*)pulse=([^;]+)/)?.[1];
     return token ? "session:" + (await digest(token)) : "";
   }
-  async current(req: Request) {
+  static async lookup(db: SyncKvStorage, req: Request, cleanup = false) {
     const key = await this.key(req);
-    const s = key && this.db.get<Session>(key);
+    const s = key && db.get<Session>(key);
     if (s && s.expires > Date.now()) {
-      const u = this.db.get<User>("user:" + s.email);
+      const u = db.get<User>("user:" + s.email);
       if (u?.revision === s.revision) return u;
     }
-    if (s) this.db.delete(key);
+    if (cleanup && s) db.delete(key);
+  }
+  current(req: Request) {
+    return Auth.lookup(this.db, req, true);
   }
   async action(action: string, b: Body, req: Request, lang: Language) {
-    const secure = req.url.startsWith("https:") ? "; Secure" : "";
+    const secure = local(req, this.client.env) && req.url.startsWith("http:") ? "" : "; Secure";
     const cookie = (token: string, age: number) =>
       "pulse=" +
       token +
@@ -87,7 +91,7 @@ export class Auth {
       age +
       secure;
     if (action === "logout") {
-      const k = await this.key(req);
+      const k = await Auth.key(req);
       if (k) this.db.delete(k);
       return { cookie: cookie("", 0), ok: true };
     }

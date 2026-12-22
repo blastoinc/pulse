@@ -14,4 +14,24 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm run test:i18n
-      - run: npm test
+      - name: Run Node tests with an isolated PostgreSQL database
+        run: |
+          export POSTGRES_PASSWORD=$(openssl rand -hex 24)
+          docker run -d --name pulse-db -e POSTGRES_PASSWORD -p 127.0.0.1:5432:5432 postgres:16
+          trap 'docker rm -f pulse-db' EXIT
+          for attempt in {1..30}; do
+            docker exec pulse-db pg_isready -h 127.0.0.1 -U postgres && break
+            sleep 1
+          done
+          export PULSE_TEST_DATABASE_URL="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/postgres?sslmode=disable"
+          npm test
+      - name: Verify packaged Node server fails closed in local mode
+        run: |
+          docker build -t pulse-ci .
+          docker run -d --name pulse-ci -p 127.0.0.1:18080:8080 -e BLASTO_LOCAL_MODE=true pulse-ci
+          trap 'docker logs pulse-ci && docker rm -f pulse-ci' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:18080/healthz
+          status=$(curl -sS -o response.json -w '%{http_code}' -X POST http://127.0.0.1:18080/api/research/runs)
+          test "$status" = 402
+          grep -q LICENSE_SUSPENDED response.json
+          docker stop pulse-ci

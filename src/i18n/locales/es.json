@@ -1,4 +1,6 @@
 {
+  "billing.lock": "El acceso está suspendido. Renueve su licencia para continuar. Sus datos se conservan.",
+  "billing.renew": "Renovar licencia",
   "title": "Blasto Pulse · Investigación de oportunidades",
   "theme": "Alternar modo oscuro",
   "footer": "Blasto Inc · Con tecnología de Blasto Core",

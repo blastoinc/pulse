@@ -134,6 +134,7 @@ export class Client {
     }
   }
   async license(created: number): Promise<LicenseStatus> {
+    if (this.env.licenseStatus) return this.env.licenseStatus();
     if (!this.env.ADMIN_URL) {
       const end = created + 14 * 86400000;
       return {
@@ -160,12 +161,11 @@ export class Client {
     return { source: "unavailable", status: "unknown", expires_at: null };
   }
   async mail(n: EmailNotice) {
-    if (!this.env.EMAIL) {
+    if (!this.env.MAIL) {
       this.outbox.push(n);
       if (this.outbox.length > 100) this.outbox.shift();
       return;
     }
-    const { EmailMessage } = await import("cloudflare:email");
     const from = this.env.EMAIL_FROM ?? "pulse@blasto.dev";
     const raw = [
       "From: Blasto Pulse <" + from + ">",
@@ -176,6 +176,6 @@ export class Client {
       "",
       n.text,
     ].join("\r\n");
-    await this.env.EMAIL.send(new EmailMessage(from, n.to, raw));
+    await this.env.MAIL(from, n.to, raw);
   }
 }

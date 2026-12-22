@@ -1,0 +1,23 @@
+# Self-hosting Blasto Pulse
+
+Obtain a commercial license, installation ID and trusted Ed25519 public key from Blasto Inc. Copy .env.example to .env, restrict permissions and fill in the licensing settings. Protect the configuration and system clock. Keep the signing key on Admin. Restrict access until the first owner completes setup.
+
+## Launch
+
+* On current Node 22 (22.18 or newer), run `node --env-file=.env src/server.ts`. The default listener is 127.0.0.1:8080. The native server needs no Cloudflare packages.
+* For a private image, authenticate to Docker Hub, pin PULSE_IMAGE to your approved tag or digest and run `docker compose up -d --no-build`. For a local image use `docker compose up -d --build --pull never`. Compose binds the host port to loopback and persists /data. The builder uses pinned esbuild. The release stage contains the minified application bundle and system runtime tools. Minification cannot prevent inspection by a host administrator.
+* On a VPS, AWS or Kubernetes, use one instance with persistent writable storage owned by UID 1000. Use a recreate deployment strategy. Terminate HTTPS at a trusted reverse proxy, preserve the external Host and Origin and restrict direct backend access. Limit body sizes and rate-limit authentication. SIGTERM and SIGINT drain HTTP connections. GET /healthz reports process liveness even while suspended. GET /api/health requires a valid license.
+* For plain HTTP development set BLASTO_LOCAL_MODE=true and open http://localhost:8080. HTTP cookies omit Secure only on localhost, its subdomains, 127.0.0.1 and ::1. Local mode trusts loopback browser origins on those hosts. SameSite=Strict still applies. Keep this disabled on public deployments.
+* Workers use the cloudflare and r2 adapters automatically through PULSE and optional R2_BUCKET bindings. Set the same license variables in Wrangler or .dev.vars. See [Worker setup](SETUP.md).
+
+## Admin integration contract
+
+Confirm this assumed wire contract with your Admin deployment before release. Pulse posts JSON `{"service":"blasto-pulse","id":"<LICENSE_ID>"}` to ADMIN_PUBLIC_URL/api/v1/licenses/check-in over HTTPS. Treat the ID as an installation identifier. Admin returns JSON with payload and signature in standard base64. Sign the exact decoded UTF-8 payload bytes with Ed25519. The payload is JSON containing service, id, status, issuedAt and expiresAt. Both dates are Unix milliseconds. Use a fresh timestamp on each check-in. LICENSE_ED25519_PUBLIC_KEY is the base64 raw 32-byte verification key.
+
+Only a verified active manifest grants access. Reads refresh authorization after 60 seconds or at expiry, whichever comes first. Writes check in before execution and research checks again before saving results. There is no background scheduler. Transport failures and HTTP 5xx permit a previously verified grant until the earlier of expiry or issuedAt plus LICENSE_OFFLINE_GRACE_HOURS (default 72). Offline retries occur on traffic after 30 seconds. Zero disables offline use. Invalid signatures, missing configuration, definitive denials and non-active statuses lock access. A blocked request retries Admin so renewal can take effect immediately. The root displays a billing page linking to /billing on Admin. APIs return HTTP 402 with api_version 1, status suspended_unpaid, code LICENSE_SUSPENDED, error and renewUrl. No customer records are removed. Keep outbound HTTPS available even for offline research.
+
+## Persistence and mail
+
+SQLite uses SQLITE_PATH. PostgreSQL needs psql on PATH (included in Docker), a dedicated database and CREATE TABLE privileges. Set STORAGE_BACKEND=postgres and DATABASE_URL to a percent-encoded PostgreSQL URL including username, password, host and database. Supported options are sslmode (default verify-full) and sslrootcert. The adapter loads a single JSON snapshot from pulse_state and saves changed state with a revision check before responding. It serializes requests, holds the dataset in memory and has a 64 MiB client read limit. Use small installations with one writer. A write conflict stops the process. Back up the database and object volume together before upgrades. Switching backends does not migrate data.
+
+Object storage is reserved for attachments. Use a private directory or configure path-style S3/MinIO with an endpoint origin, bucket, region and dedicated access keys. Use HTTPS outside a trusted local network. For mail configure implicit TLS with SMTP_SECURE=true and AUTH PLAIN, or use an unauthenticated private SMTP relay with SMTP_SECURE=false. STARTTLS is unsupported. See .env.example for all variables and SETUP.md for optional Core and Vibe connections.
