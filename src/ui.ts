@@ -5,6 +5,10 @@ import { formatLocalized } from "./i18n/datetime.ts";
 
 export function html(lang: Language, preferred?: Language) {
   const t = (key: string) => translate(lang, key);
+  // Fetch article text through the authenticated endpoint only.
+  const uiCatalogs = JSON.stringify(catalogs, (key, value) =>
+    key.startsWith("doc.") ? undefined : value,
+  ).replaceAll("<", "\\u003c");
   return String.raw`<!doctype html>
 <html lang="${lang}" dir="ltr">
   <head>
@@ -254,6 +258,15 @@ export function html(lang: Language, preferred?: Language) {
         padding: 20px;
         color: var(--muted);
       }
+      #helpPanel { max-width: 790px; margin: auto; }
+      #helpPanel summary { font-size: 19px; }
+      #helpPanel summary p { font-size: 15px; font-weight: 400; margin-bottom: 0; }
+      .helpText { white-space: pre-wrap; margin-top: 12px; }
+      #chat { max-height: 46vh; overflow-y: auto; }
+      #chat article { padding: 16px 20px; }
+      #chat article:nth-child(odd) { margin-left: 10%; }
+      .sources { gap: 6px; }
+      .sources button { margin-top: 10px; border-radius: 20px; font-size: 13px; padding: 6px 12px; }
       @media (max-width: 850px) {
         .grid {
           display: block;
@@ -316,7 +329,7 @@ export function html(lang: Language, preferred?: Language) {
           .replaceAll(">", "&gt;")
           .replaceAll('"', "&quot;")
           .replaceAll("'", "&#39;");
-      const catalogs = ${JSON.stringify(catalogs).replaceAll("<", "\\u003c")};
+      const catalogs = ${uiCatalogs};
       const locales = ${JSON.stringify(INTL_LOCALES)};
       const normalize = ${normalizeLanguage};
       const formatLocalized = ${formatLocalized};
@@ -355,6 +368,7 @@ export function html(lang: Language, preferred?: Language) {
           pendingLanguage = lang;
           if (authMode) auth(authMode);
         } else {
+          if (chatKey !== chatPrefix + user.id + "." + lang) loadChat();
           const project = sharedProject;
           try {
             await Promise.all([saveLanguage(), page(currentTab, currentKey)]);
@@ -372,10 +386,12 @@ export function html(lang: Language, preferred?: Language) {
             old.type !== field.type
           )
             return;
+          if (field.id === "helpCategory" || field.name === "question") return;
           if (field.type === "checkbox") field.checked = old.checked;
           else field.value = old.value;
         });
         if (user && currentTab === 1) cards();
+        if (user && currentTab === 4) $('#helpPanel input')?.oninput?.();
       };
       async function saveLanguage() {
         try {
@@ -393,7 +409,9 @@ export function html(lang: Language, preferred?: Language) {
           lang = user.preferred_language;
           syncLanguage();
         }
-        return page(0);
+        loadChat();
+        const target = helpTarget();
+        return target ? page(4, target) : page(0);
       }
       const human = (v) => esc(t(v));
       const btn = (label, action, key = "", primary = false) =>
@@ -451,6 +469,7 @@ export function html(lang: Language, preferred?: Language) {
         t("opportunities"),
         t("worksheets"),
         t("settings"),
+        t("helpTitle"),
       ];
       let cap,
         user,
@@ -477,7 +496,12 @@ export function html(lang: Language, preferred?: Language) {
       async function api(path, data, method = data ? "POST" : "GET") {
         const response = await fetch("/api/" + path, {
           method,
-          headers: { "Accept-Language": lang, "Content-Type": "application/json" },
+          headers: {
+            "Accept-Language": lang,
+            "Content-Type": "application/json",
+            ...(user && (path === "help/ask" || path === "settings")
+              ? { "X-Pulse-User": user.id } : {}),
+          },
           body: data ? JSON.stringify(data) : undefined,
         });
         const result = await response.json();
@@ -489,6 +513,7 @@ export function html(lang: Language, preferred?: Language) {
       }
       function auth(mode) {
         user = null;
+        loadChat();
         authMode = mode;
         $("nav").innerHTML = "";
         const names = {
@@ -568,7 +593,141 @@ export function html(lang: Language, preferred?: Language) {
         }
         return { selections, notes };
       }
-      async function page(tab, key) {
+      const chatPrefix = "pulse.help.";
+      let chat = [], sending = false, chatKey;
+      function loadChat() {
+        const prefix = user && chatPrefix + user.id + ".";
+        chatKey = prefix && prefix + lang;
+        chat = [];
+        sending = false;
+        try {
+          for (const key of Object.keys(sessionStorage)) {
+            if (key.startsWith(chatPrefix) && (!prefix || !key.startsWith(prefix)))
+              sessionStorage.removeItem(key);
+          }
+          if (chatKey) chat = JSON.parse(sessionStorage.getItem(chatKey) || "[]");
+          if (!Array.isArray(chat)) chat = [];
+          chat = chat.filter(m => m && ["user", "assistant"].includes(m.role) &&
+            typeof m.content === "string" && m.content.trim() &&
+            (!m.citations || (Array.isArray(m.citations) &&
+              m.citations.every(c => c && typeof c.id === "string" && typeof c.title === "string")))
+          ).slice(-24);
+        } catch { chat = []; }
+      }
+      function storeChat() {
+        chat = chat.slice(-24);
+        try { sessionStorage.setItem(chatKey, JSON.stringify(chat)); } catch {}
+      }
+      function helpTarget() {
+        return location.hash.match(/^#help\/(docs|assistant)$/)?.[1] ||
+          location.search?.match(/[?&]help=(docs|assistant)(?:&|$)/)?.[1];
+      }
+      if (typeof window !== "undefined") {
+        window.addEventListener("hashchange", () => {
+          const target = helpTarget();
+          if (user && target) return page(4, target).catch(report);
+        });
+      }
+      function navigateHelp(view, article) {
+        if (typeof history !== "undefined") {
+          const url = new URL(location.href);
+          url.searchParams.delete("help");
+          url.hash = view ? "help/" + view : "";
+          history.replaceState(null, "", url);
+        }
+        if (view) return page(4, view, article);
+      }
+      async function helpView(view, article) {
+        const assistant = view === "assistant";
+        main.innerHTML = "<h1>" + t("helpTitle") + '</h1><div class="row">' +
+          btn(t("helpDocs"), "help", "docs", !assistant) +
+          btn(t("helpAssistant"), "help", "assistant", assistant) +
+          '</div><section id="helpPanel"></section>';
+        const panel = $("#helpPanel");
+        if (assistant) return renderChat();
+        panel.textContent = t("loading");
+        const data = await api("help/docs?lang=" + lang);
+        if (panel !== $("#helpPanel")) return;
+        panel.innerHTML = '<p>' + t("helpVersion", { version: esc(data.app_version) }) +
+          '</p><div class="fields">' + field(t("search"), "query", "", "search", "", true) +
+          '<label>' + t("helpCategory") + '<select id="helpCategory">' +
+          option("", t("helpAll")) + data.categories.map(c => option(c, c)).join("") +
+          '</select></label></div><div id="helpResults"></div>';
+        const search = $('#helpPanel input'), category = $("#helpCategory");
+        const fold = v => v.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+        function filter() {
+          const terms = fold(search.value.trim()).split(/\s+/);
+          $("#helpResults").innerHTML = data.articles.filter(doc => {
+            const text = fold([doc.title, doc.category, doc.summary, doc.body, ...doc.keywords].join(" "));
+            return (!category.value || doc.category === category.value) &&
+              terms.every(term => text.includes(term));
+          }).map(doc =>
+            '<article><small>' + esc(doc.category) + '</small><details id="doc-' +
+            esc(doc.id) + '"' + (article === doc.id ? " open" : "") +
+            '><summary>' + esc(doc.title) + '<p>' + esc(doc.summary) +
+            '</p></summary><div class="helpText">' + esc(doc.body) +
+            '</div></details></article>'
+          ).join("") || "<p>" + t("helpNone") + "</p>";
+        }
+        search.oninput = category.onchange = filter;
+        filter();
+        if (article) {
+          const details = document.getElementById("doc-" + article);
+          details?.querySelector("summary").focus();
+          details?.scrollIntoView();
+        }
+      }
+      function renderChat() {
+        const panel = $("#helpPanel");
+        panel.innerHTML = '<p>' + t("helpIntro") + '</p><div id="chat" role="log">' +
+          chat.map(m => '<article><small>' +
+            (m.role === "user" ? t("helpYou") : t("helpAssistant")) +
+            '</small><div class="helpText">' + esc(m.content) +
+            '</div><div class="row sources">' +
+            (m.citations || []).map(c => btn(c.title, "citation", c.id)).join("") +
+            '</div></article>').join("") +
+          (sending ? "<p>" + t("loading") + "</p>" : "") +
+          '</div><form id="ask"><label>' + t("helpQuestion") +
+          '<textarea rows="3" name="question" maxlength="4000" required' +
+          (sending ? " disabled" : "") + '></textarea></label><div class="row">' +
+          (sending ? "" : submit(t("helpSend")) + btn(t("helpClear"), "clearChat")) +
+          '</div></form>';
+        $("#chat").scrollTop = $("#chat").scrollHeight;
+      }
+      async function ask(question) {
+        if (sending) return;
+        const content = question.trim();
+        if (!content || content.length > 4000) return notice(t("invalidHelp"));
+        const thread = chat;
+        thread.push({ role: "user", content });
+        sending = true;
+        renderChat();
+        let failed = false;
+        try {
+          const result = await api("help/ask", {
+            messages: thread.slice(-24).map(m => ({
+              role: m.role, content: m.content.slice(0, 4000).trim(),
+            })),
+            language: lang, platform: "web", page: "help/assistant",
+          });
+          if (thread !== chat) return;
+          thread.push({ role: "assistant", content: result.answer, citations: result.citations });
+        } catch (e) {
+          if (thread !== chat) return;
+          thread.pop();
+          failed = true;
+          report(e);
+        }
+        sending = false;
+        storeChat();
+        if (currentTab === 4 && currentKey === "assistant") {
+          renderChat();
+          const input = $("#ask textarea");
+          if (failed) input.value = content;
+          input.focus();
+        }
+      }
+      async function page(tab, key, article) {
         main.oninput = null;
         sharedProject = null;
         currentTab = tab;
@@ -578,8 +737,10 @@ export function html(lang: Language, preferred?: Language) {
           .join("");
         main.innerHTML = "<p>" + t("loading") + "</p>";
         scrollTo(0, 0);
+        if (tab === 4) return helpView(key, article);
         if (tab === 0) {
           const { runs } = await api("research/runs");
+          if (currentTab !== tab) return;
           main.innerHTML =
             "<small>" +
             t("discovery") +
@@ -640,7 +801,10 @@ export function html(lang: Language, preferred?: Language) {
           return;
         }
         opps = (await api("opportunities")).opportunities;
+        if (currentTab !== tab) return;
         if (tab === 1) {
+          const { runs } = await api("research/runs");
+          if (currentTab !== tab) return;
           main.innerHTML =
             "<small>" +
             t("ranked") +
@@ -656,7 +820,7 @@ export function html(lang: Language, preferred?: Language) {
             t("research") +
             '<select id="source">' +
             option("", t("allRuns")) +
-            (await api("research/runs")).runs
+            runs
               .map((r) => option(r.id, r.workflow, key === r.id))
               .join("") +
             '</select></label></div><div id="cards"></div>';
@@ -666,6 +830,7 @@ export function html(lang: Language, preferred?: Language) {
         }
         if (tab === 2) {
           sheets = (await api("worksheets")).worksheets;
+          if (currentTab !== tab) return;
           const w = sheets.find((x) => x.id === key) ?? sheets[0];
           main.innerHTML =
             "<small>" +
@@ -720,6 +885,7 @@ export function html(lang: Language, preferred?: Language) {
         const { settings: s } = await api("settings"),
           { license, checklist } = await api("setup/walkthrough");
         const recovery = user.role === "owner" ? await recoveryCard() : "";
+        if (currentTab !== tab) return;
         const labels = {
           owner: t("owner"),
           core: t("coreName"),
@@ -738,6 +904,9 @@ export function html(lang: Language, preferred?: Language) {
           t("connections") +
           '</h2><form id="settings">' +
           field(t("coreUrl"), "core_url", t("offlineHint"), "url", s.core_url, true) +
+          '<label>' + t("helpToken") + '<input type="password" autocomplete="off" name="core_token" placeholder="' +
+          esc(s.help_connected ? t("helpSaved") : t("helpOptional")) + '"></label>' +
+          (s.help_connected ? check("disconnect", "yes", false, t("helpDisconnect")) : "") +
           field(t("vibeUrl"), "vibe_url", t("download"), "url", s.vibe_url, true) +
           check("notify", "notify", s.email_notifications) +
           "<p>" +
@@ -913,7 +1082,18 @@ export function html(lang: Language, preferred?: Language) {
         notice(e.error || t("failed"));
       }
       async function click({ action, key: k }) {
-        if (action === "tab") return page(Number(k));
+        if (action === "help") return navigateHelp(k);
+        if (action === "citation") return navigateHelp("docs", k);
+        if (action === "clearChat") {
+          chat = [];
+          storeChat();
+          return renderChat();
+        }
+        if (action === "tab") {
+          if (Number(k) === 4) return navigateHelp("docs");
+          if (helpTarget()) navigateHelp();
+          return page(Number(k));
+        }
         if (action === "auth") return auth(k);
         if (action === "review") return page(1, k);
         if (action === "shares") return sharing(k);
@@ -979,6 +1159,7 @@ export function html(lang: Language, preferred?: Language) {
         const data = new FormData(form),
           b = Object.fromEntries(data),
           k = form.dataset.key;
+        if (form.id === "ask") return ask(b.question);
         if (form.id === "auth") {
           const mode = form.dataset.mode,
             result = await api("auth/" + mode, { ...b, token: reset });
@@ -1006,6 +1187,7 @@ export function html(lang: Language, preferred?: Language) {
             "settings",
             {
               core_url: b.core_url,
+              core_token: data.has("disconnect") ? "" : b.core_token || undefined,
               vibe_url: b.vibe_url,
               email_notifications: data.has("notify"),
             },

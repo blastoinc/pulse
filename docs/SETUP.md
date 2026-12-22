@@ -44,3 +44,11 @@ curl "$base/opportunities?min_score=70&tag=workflow_bottlenecks" -H "Authorizati
 Use an opportunity ID as the project ID. POST an email and role (viewer or editor) to its shares endpoint. Reposting changes that role. Viewers can read the opportunity and export associated worksheets. Editors can also update the opportunity, run its stress test and edit worksheets. The owner controls deletion, sharing and import. Run history remains private.
 
 Create a worksheet with `{"opportunity_id":"…"}`. PATCH it with `{"selections":{"buyer":["Founder"]},"notes":{"scope":"Pilot with one site"}}`. Use section IDs from the response. Unmentioned decisions are preserved. The export route returns text/markdown.
+
+## Help & Docs
+
+The reader serves this release's bundled English and Spanish articles without a website request. Open `#help/docs` or `#help/assistant` after signing in. Desktop menus can also use `?help=docs` and `?help=assistant`.
+
+For AI answers, configure your provider and model in Blasto Core. In Blasto Pulse Settings / Setup, save the trusted Blasto Core origin and a personal Blasto Core bearer token. The origin also controls research routing. The token is stored in the service database under the account ID, outside workspace snapshots. Protect access to that database. Clear the token through Settings or PATCH /api/settings with an empty core_token. Changing the origin removes the previous credential.
+
+Help sends the recent conversation and matching articles to POST /api/help/ask at that origin. Blasto Core must use the token owner's AI configuration, answer only from the supplied documentation and return answer, ai_configured, provider and model. Pulse builds citations locally. Without a usable connection, Pulse returns localized excerpts. Chat history stays in tab session storage per account and language and clears on sign-out.

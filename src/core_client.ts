@@ -1,3 +1,4 @@
+import type { HelpRequest } from "./help.ts";
 import type { Language } from "./i18n/languages.ts";
 import {
   Failure,
@@ -56,6 +57,25 @@ export class Client {
   outbox: EmailNotice[] = [];
   constructor(env: Config) {
     this.env = env;
+  }
+  async askHelp(origin: string, token: string, request: HelpRequest) {
+    try {
+      const response = await call(origin, "/api/help/ask", token, request);
+      const body = record(await response.json());
+      if (body.ok === false || body.ai_configured !== true ||
+          typeof body.answer !== "string" || !body.answer.trim()) return null;
+      const result = {
+        answer: body.answer.trim(),
+        ai_configured: true,
+        provider: value(body.provider ?? "") || null,
+        model: value(body.model ?? "") || null,
+      };
+      if ([result.answer, result.provider, result.model].some((v) => v?.includes(token)))
+        return null;
+      return result;
+    } catch {
+      return null;
+    }
   }
   async research(
     r: ResearchInput,

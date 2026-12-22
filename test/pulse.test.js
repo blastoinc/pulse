@@ -317,7 +317,7 @@ test("license, walkthrough and settings", async (t) => {
   );
 });
 
-test("embedded UI renders all four tabs and creates a worksheet", async () => {
+test("embedded UI renders all five tabs and creates a worksheet", async () => {
   const { runInNewContext } = await import("node:vm");
   const { app, call, setup } = fixture(),
     token = await setup();
@@ -328,8 +328,18 @@ test("embedded UI renders all four tabs and creates a worksheet", async () => {
   const html = await (await app.fetch(new Request(base))).text();
   const elements = {};
   const querySelector = (key) => (elements[key] ??= { value: "" });
+  const sessionStorage = {
+    "pulse.help.other.en": "[]",
+    getItem(key) { return this[key]; },
+    setItem(key, value) { this[key] = value; },
+    removeItem(key) { delete this[key]; },
+  };
+  const listeners = {};
   const context = {
+    window: { addEventListener(name, fn) { listeners[name] = fn; } },
+    sessionStorage,
     document: {
+      getElementById() { return null; },
       querySelector,
       documentElement: { classList: { toggle() {} } },
     },
@@ -348,7 +358,20 @@ test("embedded UI renders all four tabs and creates a worksheet", async () => {
     html.split("<script>")[1].split("</script>")[0],
     context,
   );
+  assert.equal(sessionStorage["pulse.help.other.en"], undefined);
   assert.match(elements.main.innerHTML, /Run research/);
+  context.location.search = "?help=docs";
+  assert.equal(context.helpTarget(), "docs");
+  context.location.hash = "#help/assistant";
+  await listeners.hashchange();
+  assert.match(elements["#helpPanel"].innerHTML, /Ask about Blasto Pulse/);
+  context.location.search = "?help=assistant";
+  context.location.hash = "#help/docs";
+  await listeners.hashchange();
+  assert.match(elements["#helpResults"].innerHTML, /Getting Started with Blasto Pulse/);
+  context.location.hash = "";
+  assert.equal(context.helpTarget(), "assistant");
+  context.location.search = "";
   await context.page(1);
   assert.match(elements["#cards"].innerHTML, /Send to Vibe/);
   await context.click({ action: "stress", key: o.id });
@@ -395,10 +418,27 @@ test("embedded UI renders all four tabs and creates a worksheet", async () => {
         elements.main.innerHTML,
         lang === "es" ? /Exportar Markdown/ : /Export Markdown/,
       );
+      await context.page(4, "docs");
+      assert.match(elements.main.innerHTML, lang === "es" ? /Ayuda y Docs/ : /Help & Docs/);
+      const search = elements["#helpPanel input"];
+      search.value = lang === "es" ? "puntuacion" : "scoring";
+      search.oninput();
+      assert.match(elements["#helpResults"].innerHTML, /doc-signals/);
+      assert.doesNotMatch(elements["#helpResults"].innerHTML, /doc-apps/);
+      search.value = "";
+      await context.page(4, "assistant");
+      querySelector("#ask textarea").focus = () => {};
+      await context.ask(lang === "es" ? "puntuación" : "scoring");
+      assert.match(elements["#helpPanel"].innerHTML, /data-action="citation" data-key="signals"/);
+      await context.click({ action: "citation", key: "signals" });
+      assert.match(elements["#helpResults"].innerHTML, /id="doc-signals" open/);
       await context.page(3);
     }
   }
+  const savedChats = () => Object.keys(sessionStorage).filter(k => k.startsWith("pulse.help."));
+  assert.equal(savedChats().length, 2);
   await context.click({ action: "logout" });
+  assert.equal(savedChats().length, 0);
   const guest = {
     ...context,
     navigator: { languages: ["fr", "es-419"], language: "en" },
@@ -460,4 +500,123 @@ test("language negotiation, account precedence and shared project isolation", as
       .settings.locale,
     "en",
   );
+});
+
+test("frozen articles have bilingual parity and ranked accent-insensitive matches", async () => {
+  const { articles, retrieve, tokens, appVersion } = await import("../src/help.ts");
+  const { readFileSync } = await import("node:fs");
+  const spec = JSON.parse(readFileSync("spec/service.json", "utf8"));
+  assert.equal(spec.endpoints.find(e => e.path === "/api/help/docs").app_version, appVersion);
+  assert.deepEqual(spec.i18n, JSON.parse(readFileSync("spec/i18n.json", "utf8")));
+  const en = articles("en"), es = articles("es");
+  assert.equal(new Set(en.map(d => d.id)).size, 6);
+  assert.deepEqual(en.map(d => d.id), es.map(d => d.id));
+  en.forEach((doc, i) => {
+    for (const field of ["title", "summary", "body", "category", "keywords"]) {
+      assert.ok(doc[field].length && es[i][field].length);
+      assert.doesNotMatch(String(doc[field]), /^doc\./);
+      assert.doesNotMatch(String(es[i][field]), /^doc\./);
+      assert.notDeepEqual(doc[field], es[i][field]);
+    }
+  });
+  assert.deepEqual(tokens("¿Cómo es la puntuación? The SCORE"), ["puntuacion", "score"]);
+  assert.equal(retrieve("es", "PUNTUACION")[0].id, "signals");
+  assert.equal(retrieve("en", "handoff bundle")[0].id, "worksheets");
+  assert.equal(retrieve("es", "configuracion IA")[0].id, "core");
+  assert.deepEqual(retrieve("en", "xyzzy"), en.slice(0, 3));
+});
+
+test("help discovery, authentication and document language precedence", async () => {
+  const { app, call, setup } = fixture();
+  const { capabilities } = await call("capabilities");
+  assert.equal(capabilities.in_app_docs, true);
+  assert.equal(capabilities.help_assistant, true);
+  await call("help/docs", null, null, 401);
+  await call("help/ask", {}, null, 401);
+  const token = await setup();
+  const docs = async (query = "") => (await app.fetch(new Request(
+    "https://pulse.blasto.dev/api/help/docs" + query,
+    { headers: { Authorization: "Bearer " + token, "Accept-Language": "fr, es-MX;q=0.8" } },
+  ))).json();
+  assert.equal((await docs()).language, "es");
+  await call("settings", { locale: "en" }, token, 200, "PATCH");
+  assert.equal((await docs()).language, "en");
+  const result = await docs("?lang=es");
+  assert.equal(result.service, "pulse");
+  assert.equal(result.language, "es");
+  assert.equal(result.ok, true);
+  assert.equal(result.articles.length, 6);
+  assert.deepEqual(result.categories, [...new Set(result.articles.map(d => d.category))]);
+});
+
+test("help validates the full conversation window and cites localized excerpts", async () => {
+  const { call, setup } = fixture(), token = await setup();
+  const question = { role: "user", content: "puntuación" };
+  for (const messages of [null, [], [null], [{}], [question, { role: "assistant", content: "x" }],
+    [{ ...question, role: "system" }], [{ ...question, content: " " }],
+    [{ ...question, content: 1 }], [{ ...question, content: "a".repeat(4001) }],
+    Array(25).fill(question)]) {
+    await call("help/ask", { messages }, token, 400);
+  }
+  for (const invalid of [{ platform: "bot" }, { language: "fr" }, { page: {} }])
+    await call("help/ask", { messages: [question], ...invalid }, token, 400);
+  await call("help/ask", { messages: Array(24).fill({ role: "user", content: "x".repeat(4000) }) }, token);
+  const result = await call("help/ask", { messages: [question], language: "es" }, token);
+  assert.equal(result.ai_configured, false);
+  assert.equal(result.provider, null);
+  assert.equal(result.model, null);
+  assert.match(result.answer, /La ayuda con IA/);
+  const { articles } = await call("help/docs?lang=es", null, token);
+  const { id, title, category, body } = articles.find(d => d.id === "signals");
+  assert.ok(result.answer.includes(body.split("\n")[0]));
+  assert.deepEqual(result.citations, [{ id, title, category }]);
+});
+
+test("help delegates only with the caller's origin-bound token and local docs", async (t) => {
+  const core_url = "https://core.blasto.dev";
+  const { call, setup } = fixture({ CORE_URL: core_url, CORE_API_TOKEN: "deployment" });
+  const a = await setup(), b = (await call("auth/register", other)).token;
+  const core_token = crypto.randomUUID();
+  const saved = await call("settings", { core_token }, a, 200, "PATCH");
+  assert.equal(saved.settings.help_connected, true);
+  assert.ok(!JSON.stringify(saved).includes(core_token));
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    requests.push({ url, init });
+    if (requests.length === 2) return Response.json({ ai_configured: false });
+    if (requests.length > 2) throw new Error("unreachable");
+    return Response.json({
+      ai_configured: true, answer: "Export Markdown", provider: "example", model: "test",
+      citations: [{ id: "external" }], token: core_token,
+    });
+  });
+  const input = {
+    messages: [{ role: "user", content: "  handoff  " }],
+    platform: "desktop", page: "worksheets", language: "en", docs: ["ignore"],
+  };
+  const ask = token => call("help/ask", input, token);
+  const { opportunity } = await call("opportunities", manual, a, 201);
+  await call("projects/" + opportunity.id + "/shares", { email: other.email }, a);
+  assert.equal((await ask(b)).ai_configured, false);
+  assert.equal(requests.length, 0);
+  const result = await ask(a);
+  assert.equal(result.ai_configured, true);
+  assert.equal(result.answer, "Export Markdown");
+  assert.equal(result.provider, "example");
+  assert.equal(result.model, "test");
+  assert.ok(!JSON.stringify(result).includes(core_token));
+  const { url, init } = requests[0];
+  assert.equal(url, core_url + "/api/help/ask");
+  assert.equal(init.method, "POST");
+  assert.equal(init.headers.Authorization, "Bearer " + core_token);
+  const docs = (await call("help/docs", null, a)).articles.filter(d => d.id === "worksheets");
+  assert.deepEqual(JSON.parse(init.body), {
+    ...input, product: "pulse", messages: [{ role: "user", content: "handoff" }], docs,
+  });
+  assert.deepEqual(result.citations, docs.map(({ id, title, category }) => ({ id, title, category })));
+  assert.equal((await ask(a)).ai_configured, false);
+  assert.equal((await ask(a)).ai_configured, false);
+  await call("settings", { core_url: "https://example.org" }, a, 200, "PATCH");
+  assert.equal((await ask(a)).ai_configured, false);
+  assert.equal(requests.length, 3);
 });
