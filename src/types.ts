@@ -1,3 +1,5 @@
+import type { Language } from "./i18n/languages.ts";
+
 export interface Config {
   CORE_URL?: string;
   CORE_API_TOKEN?: string;
@@ -23,6 +25,7 @@ export interface Workspace {
   created_at: number;
 }
 export interface User {
+  preferred_language?: Language;
   id: string;
   email: string;
   workspace_id: string;

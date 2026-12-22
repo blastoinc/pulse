@@ -1,3 +1,4 @@
+import type { Language } from "./i18n/languages.ts";
 import {
   Failure,
   record,
@@ -56,7 +57,12 @@ export class Client {
   constructor(env: Config) {
     this.env = env;
   }
-  async research(r: ResearchInput, workspace: string, s: Settings) {
+  async research(
+    r: ResearchInput,
+    workspace: string,
+    s: Settings,
+    lang: Language,
+  ) {
     if (s.core_url)
       try {
         const res = await call(
@@ -68,6 +74,7 @@ export class Client {
           {
             api_version: "1",
             task: "pulse.research",
+            locale: lang,
             model: r.model,
             input: r,
           },
@@ -77,12 +84,14 @@ export class Client {
         if (Array.isArray(items) && items.length && items.length <= 20)
           return {
             source: "core" as const,
-            items: items.map((item) => opportunity(record(item), workspace)),
+            items: items.map((item) =>
+              opportunity(record(item), workspace, undefined, lang),
+            ),
           };
       } catch {
         console.warn("Blasto Core unavailable. Using offline research.");
       }
-    return { source: "offline" as const, items: generate(r, workspace) };
+    return { source: "offline" as const, items: generate(r, workspace, lang) };
   }
   async send(bundle: VibeHandoffBundle, s: Settings) {
     if (!s.vibe_url) return { sent: false, bundle };
