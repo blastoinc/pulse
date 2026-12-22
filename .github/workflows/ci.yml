@@ -30,7 +30,7 @@ jobs:
           docker build -t pulse-ci .
           docker run -d --name pulse-ci -p 127.0.0.1:18080:8080 -e BLASTO_LOCAL_MODE=true pulse-ci
           trap 'docker logs pulse-ci && docker rm -f pulse-ci' EXIT
-          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:18080/healthz
+          curl --retry 15 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:18080/healthz
           status=$(curl -sS -o response.json -w '%{http_code}' -X POST http://127.0.0.1:18080/api/research/runs)
           test "$status" = 402
           grep -q LICENSE_SUSPENDED response.json
