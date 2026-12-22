@@ -700,7 +700,7 @@ test("automatic signals count occurrences once and preserve offline provenance",
   core.reply = () => { throw Error("unavailable"); };
   assert.equal(await run(), "offline");
   core.reply = () => ({ tripped: true });
-  await call("recovery/crash-report", {}, token);
+  assert.equal((await app.fetch(new Request("https://pulse.blasto.dev/api/recovery/crash-report", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: "{}" }))).status, 200);
   await call("health");
   await call("health");
   db.put("boot_pending", true);
