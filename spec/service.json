@@ -7,6 +7,15 @@
   "repository": "blastoinc/pulse",
   "origin": "https://pulse.blasto.dev",
   "api_version": "1",
+  "invite_redemption": {
+    "admin_path": "/api/v1/invites/redeem",
+    "worker_secret": "BLASTO_INVITE_SERVICE_SECRET",
+    "header": "X-Blasto-Service-Secret",
+    "redirect": "manual",
+    "offline_ci_override": "BLASTO_INVITE_CODES",
+    "unavailable": "Missing secret without override or Admin 401 or 503",
+    "rate_limit_header": "Retry-After"
+  },
   "i18n": {
     "version": 5,
     "contract": "Blasto v5",
@@ -172,7 +181,7 @@
       "path": "/api/auth/setup",
       "required": ["email", "password", "invite_code"],
       "invite_code_alias": "inviteCode",
-      "invite_errors": {"400": "INVITE_REQUIRED", "404": "INVITE_INVALID", "410": ["INVITE_REVOKED", "INVITE_EXPIRED", "INVITE_EXHAUSTED"]},
+      "invite_errors": {"400": "INVITE_REQUIRED", "404": "INVITE_INVALID", "410": ["INVITE_REVOKED", "INVITE_EXPIRED", "INVITE_EXHAUSTED"], "429": "RATE_LIMITED", "503": "INVITE_SERVICE_UNAVAILABLE"},
       "authenticated": false,
       "produces": "application/json"
     },
@@ -181,7 +190,7 @@
       "path": "/api/auth/register",
       "required": ["email", "password", "invite_code"],
       "invite_code_alias": "inviteCode",
-      "invite_errors": {"400": "INVITE_REQUIRED", "404": "INVITE_INVALID", "410": ["INVITE_REVOKED", "INVITE_EXPIRED", "INVITE_EXHAUSTED"]},
+      "invite_errors": {"400": "INVITE_REQUIRED", "404": "INVITE_INVALID", "410": ["INVITE_REVOKED", "INVITE_EXPIRED", "INVITE_EXHAUSTED"], "429": "RATE_LIMITED", "503": "INVITE_SERVICE_UNAVAILABLE"},
       "authenticated": false,
       "produces": "application/json"
     },

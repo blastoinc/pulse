@@ -17,3 +17,5 @@ Ship the six articles in both locale catalogs with matching IDs. Update the rele
 ## Invite-only signup
 
 Keep setup and registration gated by server-side Admin redemption. Preserve invite-free login and recovery. Use BLASTO_INVITE_CODES only in local or CI fixtures and mock Admin for redemption and waitlist tests. Limit public signup CORS to the two waitlist paths documented in spec/service.json.
+
+Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Admin. Send it only to Admin redemption in `X-Blasto-Service-Secret` with manual redirects and no browser headers. Never expose it to clients or commit it. Without the secret or the local/CI override, setup and registration return 503 `INVITE_SERVICE_UNAVAILABLE`. Login and recovery remain available.

@@ -17,6 +17,8 @@ npm run dev
 
 Open the local URL and enter an invite code to create the owner account. Additional accounts also require an invite. Existing users can sign in and reset passwords as before. To request an invitation, use the signup form or [join the waitlist](https://blasto.dev/#waitlist).
 
+Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Admin. Send it only to Admin redemption in `X-Blasto-Service-Secret` with manual redirects and no browser headers. Never expose it to clients or commit it. Without the secret or the local/CI override, setup and registration return 503 `INVITE_SERVICE_UNAVAILABLE`. Login and recovery remain available. Admin 401 and 503 also return this 503 error. On 429 `RATE_LIMITED`, wait for the number of seconds in `Retry-After` before trying again.
+
 Pulse sends the code, email and product name to Blasto Admin at `ADMIN_API_URL`, falling back to `BLASTO_ADMIN_URL` and then `https://admin.blasto.dev`. Each successful redemption consumes a use. For offline development or CI only, set `BLASTO_INVITE_CODES` locally to a comma-separated list of reusable uppercase codes. Leave it unset in production and keep local values out of Git. Waitlist submissions always require Admin.
 
 Both `POST /api/auth/setup` and `POST /api/auth/register` accept `invite_code` or `inviteCode`. Public clients can submit JSON with `name` and `email` to `POST /api/v1/waitlist` or `POST /api/waitlist`. Both support credential-free CORS and return a pending request under `data.request`.

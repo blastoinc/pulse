@@ -15,6 +15,8 @@
   "joinWaitlist": "Inscribirse en la lista de espera",
   "waitlistSite": "Abrir la lista de espera en blasto.dev",
   "waitlistSent": "Su solicitud está pendiente de revisión.",
+  "INVITE_SERVICE_UNAVAILABLE": "El servicio de invitaciones no está disponible. Inténtelo de nuevo más tarde.",
+  "RATE_LIMITED": "Ha realizado demasiados intentos. Espere antes de volver a intentarlo.",
   "INVITE_REQUIRED": "Introduzca un código de invitación.",
   "INVITE_INVALID": "El código de invitación no es válido.",
   "INVITE_REVOKED": "Se ha revocado esta invitación.",

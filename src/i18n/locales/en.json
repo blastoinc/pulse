@@ -15,6 +15,8 @@
   "joinWaitlist": "Join the waitlist",
   "waitlistSite": "Open the waitlist on blasto.dev",
   "waitlistSent": "Your request is pending review.",
+  "INVITE_SERVICE_UNAVAILABLE": "The invite service is unavailable. Please try again later.",
+  "RATE_LIMITED": "Too many attempts. Please wait before trying again.",
   "INVITE_REQUIRED": "Enter an invite code.",
   "INVITE_INVALID": "Invalid invite code.",
   "INVITE_REVOKED": "This invite was revoked.",

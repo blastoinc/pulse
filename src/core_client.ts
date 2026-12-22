@@ -52,24 +52,47 @@ async function call(
   if (!response.ok) throw new Error("Service unavailable");
   return response;
 }
-export class SignupError extends Failure {}
+let warnedInviteOverride = false;
+
+export class SignupError extends Failure {
+  retryAfter?: string;
+}
 export class Client {
   env: Config;
   outbox: EmailNotice[] = [];
   constructor(env: Config) {
     this.env = env;
+    if (env.BLASTO_INVITE_CODES?.trim() && !warnedInviteOverride) {
+      warnedInviteOverride = true;
+      console.warn("BLASTO_INVITE_CODES enables offline/CI override mode. Pulse skips Admin invite redemption.");
+    }
   }
   private async signup(path: "invites/redeem" | "waitlist", payload: object) {
-    const unavailable = new Failure(503, "signupUnavailable");
+    const headers = new Headers({ "Content-Type": "application/json" });
+    const unavailable = path === "invites/redeem"
+      ? new SignupError(503, "INVITE_SERVICE_UNAVAILABLE")
+      : new Failure(503, "signupUnavailable");
     try {
+      if (path === "invites/redeem") {
+        const secret = this.env.BLASTO_INVITE_SERVICE_SECRET?.trim();
+        if (!secret) throw unavailable;
+        headers.set("X-Blasto-Service-Secret", secret);
+      }
       const origin = endpoint(this.env.ADMIN_API_URL || this.env.BLASTO_ADMIN_URL || "https://admin.blasto.dev");
       const response = await fetch(origin + "/api/v1/" + path, {
         method: "POST",
         redirect: "manual",
         signal: AbortSignal.timeout(10000),
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(payload),
       });
+      if (response.status === 429) {
+        const error = new SignupError(429, "RATE_LIMITED");
+        const seconds = response.headers.get("Retry-After");
+        if (seconds && /^\d+$/.test(seconds)) error.retryAfter = seconds;
+        throw error;
+      }
+      if (response.status === 401 || response.status === 503) throw unavailable;
       const body = record(await response.json());
       if (response.status === 200 && body.ok === true) return record(body.data);
       if (path === "invites/redeem" && typeof body.error === "string") {
@@ -95,7 +118,7 @@ export class Client {
       return;
     }
     const data = await this.signup("invites/redeem", { code, email, product: "pulse" });
-    if (data.redeemed !== true) throw new Failure(503, "signupUnavailable");
+    if (data.redeemed !== true) throw new SignupError(503, "INVITE_SERVICE_UNAVAILABLE");
   }
   async waitlist(payload: object) {
     const { request } = await this.signup("waitlist", payload);

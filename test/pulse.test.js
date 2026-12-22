@@ -651,8 +651,22 @@ test("setup and registration require invites, login does not", async () => {
   }
 });
 
+test("missing invite secret blocks setup and registration without calling Admin", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  const { call, app } = fixture({ BLASTO_INVITE_CODES: undefined });
+  const body = { ...owner, invite_code: "SAMPLE" };
+  assert.equal((await call("auth/setup", body, null, 503)).error, "INVITE_SERVICE_UNAVAILABLE");
+  app.client.env.BLASTO_INVITE_CODES = "SAMPLE";
+  await call("auth/setup", body);
+  delete app.client.env.BLASTO_INVITE_CODES;
+  await call("auth/login", owner);
+  const result = await call("auth/register", { ...other, invite_code: "SAMPLE" }, null, 503);
+  assert.equal(result.error, "INVITE_SERVICE_UNAVAILABLE");
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
 test("Admin must confirm redemption before Pulse creates the account", async (t) => {
-  const { call } = fixture({ BLASTO_INVITE_CODES: undefined, ADMIN_API_URL: "https://admin.example.org/" });
+  const { call } = fixture({ BLASTO_INVITE_CODES: undefined, BLASTO_INVITE_SERVICE_SECRET: "fixture-secret", ADMIN_API_URL: "https://admin.example.org/" });
   const requests = [];
   const replies = [
     Response.json({ ok: false, error: "INVITE_EXPIRED" }, { status: 410 }),
@@ -660,6 +674,10 @@ test("Admin must confirm redemption before Pulse creates the account", async (t)
     Response.json({ ok: true, data: { redeemed: true } }),
   ];
   t.mock.method(globalThis, "fetch", async (url, init) => {
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get("X-Blasto-Service-Secret"), "fixture-secret");
+    assert.equal(headers.has("Origin"), false);
+    assert.equal(headers.has("Sec-Fetch-Mode"), false);
     requests.push([url, init.redirect, JSON.parse(init.body)]);
     return replies.shift();
   });
@@ -675,11 +693,34 @@ test("Admin must confirm redemption before Pulse creates the account", async (t)
   ]));
 });
 
+test("Admin authentication and availability errors are private and rate limits pass through", async (t) => {
+  const { app } = fixture({ BLASTO_INVITE_CODES: undefined, BLASTO_INVITE_SERVICE_SECRET: "fixture-secret" });
+  const replies = [
+    [401, "INVITE_SERVICE_UNAUTHORIZED"],
+    [503, "INVITE_SERVICE_UNAVAILABLE"],
+    [429, "RATE_LIMITED"],
+  ];
+  t.mock.method(globalThis, "fetch", async () => {
+    const [status, error] = replies.shift();
+    return Response.json({ ok: false, error }, { status, headers: { "Retry-After": "45" } });
+  });
+  for (const status of [503, 503, 429]) {
+    const response = await app.fetch(new Request("https://pulse.blasto.dev/api/auth/setup", {
+      method: "POST",
+      body: JSON.stringify({ ...owner, invite_code: "SAMPLE" }),
+    }));
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get("Retry-After"), status === 429 ? "45" : null);
+    assert.equal((await response.json()).error, status === 429 ? "RATE_LIMITED" : "INVITE_SERVICE_UNAVAILABLE");
+  }
+});
+
 test("public waitlist validates, permits CORS and forwards only public fields", async (t) => {
-  const { app, call } = fixture();
+  const { app, call } = fixture({ BLASTO_INVITE_SERVICE_SECRET: "fixture-secret" });
   const request = { id: "entry", status: "pending" };
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(new Headers(init.headers).has("X-Blasto-Service-Secret"), false);
     calls.push([url, init.redirect, JSON.parse(init.body)]);
     return Response.json({ ok: true, data: { request: { ...request, note: "private" } } });
   });

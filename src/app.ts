@@ -116,6 +116,8 @@ export class PulseApp {
           ok: false, locale: lang, message,
           error: e instanceof SignupError ? failure.message : message,
         }, failure.status);
+        if (e instanceof SignupError && e.retryAfter)
+          response.headers.set("Retry-After", e.retryAfter);
         if (isWaitlist(path))
           for (const [key, val] of Object.entries(cors)) response.headers.set(key, val);
         return response;

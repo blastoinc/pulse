@@ -3,6 +3,7 @@ import type { Language } from "./i18n/languages.ts";
 export interface Config {
   ADMIN_API_URL?: string;
   BLASTO_ADMIN_URL?: string;
+  BLASTO_INVITE_SERVICE_SECRET?: string;
   BLASTO_INVITE_CODES?: string;
   CORE_URL?: string;
   CORE_API_TOKEN?: string;
