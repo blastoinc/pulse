@@ -37,6 +37,41 @@ test("complete bilingual catalogs with matching placeholders", () => {
   }
   assert.equal(translate("es", "ideas", { count: 5 }), "5 ideas");
 });
+test("Spanish copy uses formal usted and reserves em dashes for empty values", () => {
+  const word = (list, prefix = String.raw`(?<![\p{L}\p{N}_])`) =>
+    new RegExp(prefix + "(?:" + list.trim().split(/\s+/).join("|") + String.raw`)(?![\p{L}\p{N}_])`, "iu");
+  const informal = word(`
+    tú tu tus ti contigo tuyo tuya tuyos tuyas te puedes quieres tienes decides
+    necesitas debes sabes haces eliges cambias cambiáis digas puedas quieras
+    tengas hagas necesites suscribes olvidaste pegues desconectarte inténtalo
+    pruébalo úsalo expórtalo
+  `);
+  // Check command positions, not descriptions like "Blasto Core usa la cuenta".
+  const command = word(`
+    identifica verifica planifica empieza comienza explora guarda abre revisa
+    restablece usa elige selecciona incluye completa evita envía termina introduce
+    deja crea realiza indica inicia comparte conecta configura haz marca compara
+    interpreta filtra busca convierte delimita exporta recupera diagnostica vuelve
+    solicita pide comprueba omite contacta instala escribe pon pulsa lee descubre
+    conoce cambia añade agrega ejecuta conserva toma observa espera ahorra
+  `, "^");
+  // These can also be nouns or adjectives, as in "Prueba gratuita" and "activa".
+  const ambiguous = word(
+    "el la los las un una unos unas este esta esto su sus con sobre cómo ahora gratis Blasto",
+    String.raw`^(?:prueba|descarga|consulta|pregunta|activa)\s+`,
+  );
+
+  // The catalog includes UI, email, assistant messages and all six Help articles.
+  for (const [key, value] of Object.entries({ ...es, atTimeWord: atTimeWord("es") })) {
+    const copy = value.normalize("NFC").replace(/\{\{?\w+\}?\}/g, "").trim();
+    if (!/^(?:·\s*)?—$/.test(copy)) assert.doesNotMatch(copy, /—/, key);
+    assert.doesNotMatch(copy, informal, key);
+    for (const phrase of copy.split(/(?:[.!?:,;¡¿·\n]\s*|\s[yeo]\s+)/iu)) {
+      assert.doesNotMatch(phrase, command, key);
+      assert.doesNotMatch(phrase, ambiguous, key);
+    }
+  }
+});
 test("UI, API, validation and research keys resolve in both catalogs", () => {
   function check(key) {
     for (const lang of SUPPORTED_LANGUAGES)
