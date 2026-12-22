@@ -383,4 +383,107 @@ test("embedded UI renders all four tabs and creates a worksheet", async () => {
   assert.match(elements.main.innerHTML, /Export Markdown/);
   await context.page(3);
   assert.match(elements.main.innerHTML, /Setup walkthrough/);
+  const { formatDateTime } = await import("../src/i18n/datetime.ts");
+  const { license } = await call("license/status", null, token);
+  for (const dark of [true, false]) {
+    context.theme(dark);
+    for (const lang of ["es", "en"]) {
+      await elements["#language"].onchange({ target: { value: lang } });
+      assert.equal(context.document.documentElement.lang, lang);
+      assert.equal(context.document.documentElement.dir, "ltr");
+      assert.equal(context.localStorage.locale, lang);
+      assert.equal(context.localStorage.theme, dark ? "dark" : "light");
+      assert.equal(
+        (await call("settings", null, token)).settings.preferred_language,
+        lang,
+      );
+      assert.ok(
+        elements.main.innerHTML.includes(
+          formatDateTime(license.expires_at, lang),
+        ),
+      );
+      assert.match(
+        elements.main.innerHTML,
+        lang === "es" ? /Guía de configuración/ : /Setup walkthrough/,
+      );
+      await context.page(0);
+      assert.match(
+        elements.main.innerHTML,
+        lang === "es" ? /¿Quién aprueba una compra/ : /Who approves a purchase/,
+      );
+      await context.page(1);
+      assert.match(
+        elements["#cards"].innerHTML,
+        lang === "es" ? /Enviar a Vibe/ : /Send to Vibe/,
+      );
+      await context.page(2);
+      assert.match(
+        elements.main.innerHTML,
+        lang === "es" ? /Exportar Markdown/ : /Export Markdown/,
+      );
+      await context.page(3);
+    }
+  }
+  await context.click({ action: "logout" });
+  const guest = {
+    ...context,
+    navigator: { languages: ["fr", "es-419"], language: "en" },
+    localStorage: { theme: "dark" },
+  };
+  await runInNewContext(html.split("<script>")[1].split("</script>")[0], guest);
+  assert.match(elements.main.innerHTML, /Iniciar sesión/);
+  await elements["#language"].onchange({ target: { value: "en" } });
+  assert.match(elements.main.innerHTML, /Sign in/);
+});
+
+test("language negotiation, account precedence and shared project isolation", async () => {
+  const { app, call, setup } = fixture();
+  const page = (language, token) =>
+    app.fetch(
+      new Request("https://pulse.blasto.dev/", {
+        headers: {
+          "Accept-Language": language,
+          ...(token ? { Authorization: "Bearer " + token } : {}),
+        },
+      }),
+    );
+  assert.match(
+    await (await page("fr, en;q=0.2, es-419;q=0.8")).text(),
+    /<html lang="es" dir="ltr">/,
+  );
+  assert.match(await (await page("fr, es;q=0")).text(), /<html lang="en"/);
+  const a = await setup(),
+    b = (await call("auth/register", other)).token;
+  const { settings } = await call(
+    "settings",
+    { locale: "ES-mx", email_notifications: true },
+    a,
+    200,
+    "PATCH",
+  );
+  assert.equal(settings.preferred_language, "es");
+  assert.equal((await page("en", a)).headers.get("content-language"), "es");
+  assert.equal((await call("auth/me", null, a)).user.preferred_language, "es");
+  assert.equal(
+    (await call("settings", { locale: "fr" }, a, 400, "PATCH")).error,
+    "Idioma no válido",
+  );
+  const {
+    run,
+    opportunities: [o],
+  } = await call("research/runs", research, a, 201);
+  assert.equal(run.source, "offline");
+  assert.match(o.problem, /Hipótesis/);
+  assert.match(app.client.outbox[0].subject, /Investigación/);
+  await call("projects/" + o.id + "/shares", { email: other.email }, a);
+  assert.equal((await call("settings", null, b)).settings.locale, "en");
+  assert.equal(
+    (await call("opportunities/" + o.id, manual, b, 403, "PATCH")).error,
+    "Access denied",
+  );
+  assert.equal(
+    (await call("settings", { preferred_language: "en-GB" }, a, 200, "PATCH"))
+      .settings.locale,
+    "en",
+  );
 });
