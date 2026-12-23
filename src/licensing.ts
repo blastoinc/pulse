@@ -77,11 +77,16 @@ export class License {
         !Number.isFinite(grace) || grace < 0) return false;
     let res: Response | undefined;
     try {
-      res = await fetch(this.origin + "/api/v1/licenses/checkin", {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
+      const url = this.origin + "/api/v1/licenses/checkin";
+      const init: RequestInit = {
+        // Workers reject redirect: "error" at this compatibility date.
+        method: "POST", redirect: "manual", signal: AbortSignal.timeout(5000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ license_key: env.BLASTO_LICENSE_KEY, tenant_id: env.LICENSE_TENANT_ID || undefined }),
-      });
+      };
+      // Same-account Workers must use a service binding to reach Admin.
+      res = await (env.ADMIN ? env.ADMIN.fetch(url, init) : fetch(url, init));
+      if (res.status >= 300 && res.status < 400) res = undefined;
     } catch { /* transport failure */ }
     const offline = !res || res.status >= 500;
     if (!offline) this.db.delete(key);

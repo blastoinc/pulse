@@ -197,6 +197,15 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
   assert.equal(checks, 2);
   assert.equal(store.db.list({ prefix: "run:" }).size, 0);
   assert.deepEqual(store.db.get("opp:keep"), { title: "saved" });
+
+  globalThis.fetch.mock.mockImplementation(async () => { throw Error("Global fetch used"); });
+  const calls = [];
+  const bound = runtime(memory(), { ...env, ADMIN: { fetch: async (url, init) => {
+    calls.push([url, init.method, init.redirect]);
+    return Response.json(issue("active"));
+  } } });
+  assert.equal((await bound(new Request("http://localhost/api/health"))).status, 200);
+  assert.deepEqual(calls, [["https://admin.blasto.dev/api/v1/licenses/checkin", "POST", "manual"]]);
 });
 
 test("PostgreSQL prefers TLS by default and honors explicit sslmode", () => {

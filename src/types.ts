@@ -29,6 +29,7 @@ export interface Config {
 export interface Env extends Config {
   PULSE: DurableObjectNamespace;
   EMAIL?: SendEmail;
+  ADMIN?: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> };
   ADMIN_PUBLIC_URL?: string;
   BLASTO_LICENSE_KEY?: string;
   LICENSE_TENANT_ID?: string;
