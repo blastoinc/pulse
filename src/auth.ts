@@ -1,6 +1,16 @@
-import { local } from "./local.ts";
+import { local, publicOrigin } from "./local.ts";
 import {
+  acceptBearer,
+  coreOrigin,
+  passwordLogin,
+  revokeAndLogout,
+  setCookie,
+  validateSession,
+} from "./core-sso.ts";
+import {
+  digest,
   Failure,
+  hex,
   id,
   required,
   type User,
@@ -12,12 +22,6 @@ import { translate } from "./i18n/catalog.ts";
 import type { Language } from "./i18n/languages.ts";
 import type { Client } from "./core_client.ts";
 const encode = (s: string) => new TextEncoder().encode(s);
-const hex = (b: ArrayBuffer) =>
-  Array.from(new Uint8Array(b), (v) => v.toString(16).padStart(2, "0")).join(
-    "",
-  );
-const digest = async (s: string) =>
-  hex(await crypto.subtle.digest("SHA-256", encode(s)));
 async function derive(password: string, salt: string) {
   const key = await crypto.subtle.importKey(
     "raw",
@@ -64,10 +68,14 @@ export class Auth {
     this.db = db;
     this.client = client;
   }
-  static async key(req: Request) {
-    const token =
+  static token(req: Request) {
+    return (
       req.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1] ??
-      req.headers.get("cookie")?.match(/(?:^|;\s*)pulse=([^;]+)/)?.[1];
+      req.headers.get("cookie")?.match(/(?:^|;\s*)pulse=([^;]+)/)?.[1]
+    );
+  }
+  static async key(req: Request) {
+    const token = this.token(req);
     return token ? "session:" + (await digest(token)) : "";
   }
   static async lookup(db: SyncKvStorage, req: Request, cleanup = false) {
@@ -79,11 +87,41 @@ export class Auth {
     }
     if (cleanup && s) db.delete(key);
   }
-  current(req: Request) {
+  async current(req: Request) {
+    const env = this.client.env,
+      key = await Auth.key(req);
+    if (coreOrigin(env)) {
+      if (!key) return;
+      const valid = this.db.get(key)
+        ? await validateSession(this.db, key, env)
+        : await acceptBearer(this.db, key, Auth.token(req)!, env);
+      if (!valid) return;
+    } else if (key && this.db.get<Session>(key)?.core_sid) {
+      // Without Core there is no way to check this session.
+      this.db.delete(key);
+    }
     return Auth.lookup(this.db, req, true);
   }
   async action(action: string, b: Body, req: Request, lang: Language) {
-    const secure = local(req, this.client.env) && req.url.startsWith("http:") ? "" : "; Secure";
+    const env = this.client.env;
+    if (coreOrigin(env)) {
+      if (action === "logout") {
+        const key = await Auth.key(req);
+        // Resolve an unseen Core access token to the session it belongs to.
+        if (key && !this.db.get(key)) await this.current(req).catch(() => undefined);
+        const { ok, logout_url } = await revokeAndLogout(this.db, key, env, publicOrigin(req));
+        return { cookie: setCookie(req, env, "pulse", "", 0), ok, logout_url };
+      }
+      if (action !== "login") throw new Failure(403, "ssoManaged");
+      const { token, user } = await passwordLogin(this.db, env, b);
+      return {
+        cookie: setCookie(req, env, "pulse", token, 86400),
+        ok: true,
+        user: profile(user),
+        token,
+      };
+    }
+    const secure = local(req, env) && req.url.startsWith("http:") ? "" : "; Secure";
     const cookie = (token: string, age: number) =>
       "pulse=" +
       token +

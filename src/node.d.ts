@@ -1,4 +1,8 @@
 // Narrow built-in contracts for the Worker-only TypeScript environment.
+// Node 22 provides this method. The default Workers types omit it.
+interface Headers {
+  getSetCookie(): string[];
+}
 declare module "node:sqlite" {
   export class DatabaseSync {
     constructor(file: string);
@@ -48,7 +52,7 @@ declare module "node:http" {
     url?: string; method?: string; rawHeaders: string[];
   }
   interface Outgoing {
-    writeHead(status: number, headers?: Record<string,string>): void;
+    writeHead(status: number, headers?: Record<string,string | string[]>): void;
     end(body?: Uint8Array): void;
   }
   export function createServer(fn: (req: Incoming, res: Outgoing) => void): {

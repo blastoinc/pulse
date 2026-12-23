@@ -9,6 +9,9 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PulseDO"] }]
   // ,"send_email": [{ "name": "EMAIL" }]
   // ,"r2_buckets": [{ "binding": "R2_BUCKET", "bucket_name": "blasto-pulse" }]
+  // Shared sign-in with Blasto Core. Add CORE_SSO_URL and CORE_SSO_CLIENT_ID to vars and set the
+  // CORE_SSO_CLIENT_SECRET secret. The service binding is optional. Use the name of your Core Worker:
+  // ,"services": [{ "binding": "CORE", "service": "<core-worker>" }]
   // Same-account license check-in through the Admin Worker:
   // ,"services": [{ "binding": "ADMIN", "service": "blasto-admin" }]
   // Run "npm run setup" to choose a database. It writes one of these sets of values.
