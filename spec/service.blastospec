@@ -152,7 +152,7 @@
     {
       "service": "blasto-core",
       "path": "/api/trust",
-      "contract": "blastoinc/core/spec/trust-guardrails.blasto.json",
+      "contract": "blastoinc/core/spec/trust-guardrails.blasto.blastospec",
       "optional": true,
       "authentication": "Origin-bound personal bearer with fleet:manage and X-Blasto-Surface pulse",
       "api_version": "v1"
