@@ -64,6 +64,38 @@ Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Adm
 3. Run `npm run deploy` to apply migration v1 and deploy. Assign your domain as the Worker custom domain. Protect all entry points during owner setup, including any workers.dev URL.
 4. Check `GET /api/health`, finish setup, and review Settings / Setup. Connection checks indicate configuration. Run a sample research request and import to verify connectivity.
 
+## Shared sign-in with Blasto Core
+
+Set `CORE_SSO_URL` to let Blasto Core manage accounts, sign-in and permissions. Leave it unset to keep local accounts.
+
+| Key | Value |
+| --- | --- |
+| `CORE_SSO_URL` | The public HTTPS origin of Core. It must equal the issuer in Core's `/.well-known/openid-configuration`. |
+| `CORE_SSO_CLIENT_ID` | The client ID registered in Core. The default is `pulse`. |
+| `CORE_SSO_CLIENT_SECRET` | The client secret. On Workers use `npx wrangler secret put CORE_SSO_CLIENT_SECRET`. |
+| `CORE` | Optional service binding to the Core Worker for server requests. See the comment in `wrangler.jsonc`. |
+
+Register Pulse with `POST /api/admin/sso/clients` in Core. Replace the origin with your own:
+
+```json
+{
+  "client_id": "pulse",
+  "app": "pulse",
+  "name": "Blasto Pulse",
+  "redirect_uris": ["https://pulse.example.com/api/auth/sso/callback"],
+  "post_logout_redirect_uris": ["https://pulse.example.com/"],
+  "backchannel_logout_uri": "https://pulse.example.com/api/auth/sso/backchannel-logout"
+}
+```
+
+Give people a Pulse role in Core. An admin becomes an owner in Pulse and can use migrations and recovery across all workspaces. An analyst becomes a member. A viewer can read, ask Help and change their language, but nothing else. Permissions allowed or denied in Core apply as well.
+
+The first sign-in links an existing Pulse account with the same email or creates one with its own workspace. Pulse trusts the email that Core sends, so check that the emails in Core belong to the right people before you turn this on. Existing local sessions end, and setup, registration and password reset return 403.
+
+Pulse checks each session with Core at most every 15 seconds. Removed access stops working within that time. While Core is unreachable, authenticated requests return 503. Signing out revokes the Core session and opens the Core sign-out page, which ends the session in every app.
+
+Older mobile and desktop apps can keep using `POST /api/auth/login`. Core checks the password. When Core requires a second factor, include `mfa_code`. This grant is refused while Core allows only SSO. Clients can also send a Core access token as the bearer token if it was issued to a client whose app is `pulse`.
+
 ## Service adapters
 
 These are the wire formats assumed by this repository. Confirm them against your deployed services before enabling production traffic.

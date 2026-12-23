@@ -1,5 +1,9 @@
 CORE_URL=""
 CORE_API_TOKEN=""
+# Optional shared sign-in with Blasto Core. Leave CORE_SSO_URL empty for local accounts.
+CORE_SSO_URL=""
+CORE_SSO_CLIENT_ID="pulse"
+CORE_SSO_CLIENT_SECRET=""
 VIBE_URL=""
 VIBE_API_TOKEN=""
 EMAIL_FROM="pulse@blasto.dev"

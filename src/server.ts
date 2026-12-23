@@ -77,7 +77,12 @@ async function start() {
       });
       const response = await serve(request);
       const body = new Uint8Array(await response.arrayBuffer());
-      res.writeHead(response.status, Object.fromEntries(response.headers));
+      const cookies = response.headers.getSetCookie();
+      res.writeHead(response.status, {
+        ...Object.fromEntries(response.headers),
+        // Object.fromEntries keeps only the last of several cookies.
+        ...(cookies.length ? { "set-cookie": cookies } : {}),
+      });
       res.end(body);
     } catch {
       res.writeHead(500);

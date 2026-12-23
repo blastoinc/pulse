@@ -7,6 +7,12 @@ export function local(req: Request, env: { BLASTO_LOCAL_MODE?: string }) {
   return env.BLASTO_LOCAL_MODE === "true" && loopback(new URL(req.url));
 }
 
+/** The origin that browsers use. A proxy may terminate HTTPS before the Node server. */
+export function publicOrigin(req: Request) {
+  const url = new URL(req.url);
+  return loopback(url) ? url.origin : url.origin.replace(/^http:/, "https:");
+}
+
 export function cors(req: Request, env: { BLASTO_LOCAL_MODE?: string }) {
   const origin = req.headers.get("Origin");
   if (!origin || !local(req, env)) return;

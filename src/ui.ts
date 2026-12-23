@@ -4,7 +4,7 @@ import { normalizeLanguage, type Language } from "./i18n/languages.ts";
 import { INTL_LOCALES } from "./i18n/locale-format.ts";
 import { formatLocalized } from "./i18n/datetime.ts";
 
-export function html(lang: Language, preferred?: Language) {
+export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoError = "") {
   const t = (key: string) => translate(lang, key);
   // Fetch article text through the authenticated endpoint only.
   const uiCatalogs = JSON.stringify(catalogs, (key, value) =>
@@ -356,6 +356,8 @@ export function html(lang: Language, preferred?: Language) {
         $("#message").textContent = "";
       }
       syncLanguage();
+      const ssoLogin = ${JSON.stringify(ssoLogin)}, ssoError = ${JSON.stringify(ssoError)};
+      if (ssoError) history.replaceState(null, "", "/");
       let currentTab, currentKey, authMode, pendingLanguage, sharedProject, setupDatabase;
       $("#language").onchange = async (event) => {
         lang = localStorage.locale = normalize(event.target.value);
@@ -466,6 +468,7 @@ export function html(lang: Language, preferred?: Language) {
         ">" +
         esc(label) +
         "</label>";
+      const canEdit = () => user?.role !== "viewer";
       const submit = (t) => '<button class="primary">' + t + "</button>";
       const tabs = () => [
         t("discover"),
@@ -533,6 +536,7 @@ export function html(lang: Language, preferred?: Language) {
         trustFlags = null;
         user = null;
         loadChat();
+        if (ssoLogin) mode = "login";
         authMode = mode;
         const creating = mode === "setup" || mode === "register";
         $("nav").innerHTML = "";
@@ -548,7 +552,14 @@ export function html(lang: Language, preferred?: Language) {
           names[mode] +
           "</h1><p>" +
           t("intro") +
-          '</p><form id="auth" data-mode="' +
+          "</p>" +
+          (ssoLogin
+            ? (ssoError ? '<p role="alert">' + t(ssoError) + "</p>" : "") +
+              '<a class="button primary" href="' + ssoLogin + '">' + t("ssoLogin") + "</a></article>"
+            : localAuth(mode, names, creating));
+      }
+      function localAuth(mode, names, creating) {
+        return '<form id="auth" data-mode="' +
           mode +
           '">' +
           (mode === "reset-password"
@@ -787,7 +798,8 @@ export function html(lang: Language, preferred?: Language) {
             t("friction") +
             "</h1><p>" +
             t("start") +
-            '</p><div class="grid"><article><form id="run"><h2>' +
+            '</p><div class="grid"><article>' +
+            (canEdit() ? '<form id="run"><h2>' +
             t("newRun") +
             '</h2><div class="fields">' +
             field(t("industry"), "industry", t("health")) +
@@ -807,7 +819,8 @@ export function html(lang: Language, preferred?: Language) {
             "</h2>" +
             questions(cap.prompts) +
             submit(t("run")) +
-            "</form></article><div><aside><small>" +
+            "</form>" : "<p>" + t("readOnly") + "</p>") +
+            "</article><div><aside><small>" +
             t("history") +
             "</small><h2>" +
             t("recent") +
@@ -894,7 +907,7 @@ export function html(lang: Language, preferred?: Language) {
                 w.id +
                 '">' +
                 questions(w.sections, w) +
-                submit(t("savePlan")) +
+                (canEdit() ? submit(t("savePlan")) : "") +
                 "</form></article><aside><h2>" +
                 t("complete", { percent: w.completion_pct }) +
                 '</h2><progress max="100" value="' +
@@ -954,14 +967,14 @@ export function html(lang: Language, preferred?: Language) {
           "<p>" +
           t("memory") +
           "</p>" +
-          submit(t("save")) +
+          (canEdit() ? submit(t("save")) : "<p>" + t("readOnly") + "</p>") +
           "</form></article><article><h2>" +
           t("sharing") +
           "</h2>" +
           opps
             .map((o) =>
               o.workspace_id === user.workspace_id
-                ? "<p>" + btn(o.title, "shares", o.id) + "</p>"
+                ? "<p>" + (canEdit() ? btn(o.title, "shares", o.id) : esc(o.title)) + "</p>"
                 : "<p>" + t("shared") + " · " + esc(o.title) + "</p>",
             )
             .join("") +
@@ -1084,13 +1097,16 @@ export function html(lang: Language, preferred?: Language) {
                       .join("") +
                     "</aside>"
                   : "") +
-                '<div class="row">' +
-                btn(t("stress"), "stress", o.id) +
-                btn(t("worksheet"), "worksheet", o.id) +
-                (o.workspace_id === user.workspace_id
-                  ? btn(t("send"), "send", o.id, true)
+                (canEdit()
+                  ? '<div class="row">' +
+                    btn(t("stress"), "stress", o.id) +
+                    btn(t("worksheet"), "worksheet", o.id) +
+                    (o.workspace_id === user.workspace_id
+                      ? btn(t("send"), "send", o.id, true)
+                      : "") +
+                    "</div>"
                   : "") +
-                "</div></article>",
+                "</article>",
             )
             .join("") ||
           "<article>" +
@@ -1161,8 +1177,11 @@ export function html(lang: Language, preferred?: Language) {
           }[action]);
         }
         if (action === "logout") {
-          await api("auth/logout", {});
-          return auth("login");
+          const { logout_url } = await api("auth/logout", {});
+          auth("login");
+          // Blasto Core ends the session in every app and returns here.
+          if (logout_url) location.href = logout_url;
+          return;
         }
         if (action === "stress") {
           const { opportunity } = await api(

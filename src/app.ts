@@ -3,6 +3,15 @@ import { appVersion, articles, excerpts, helpRequest } from "./help.ts";
 import { Auth, address, profile } from "./auth.ts";
 import { Client, endpoint, SignupError } from "./core_client.ts";
 import {
+  LOGIN_PATH,
+  STATE_COOKIE,
+  coreOrigin,
+  handleBackchannelLogout,
+  handleCallback,
+  setCookie,
+  startLogin,
+} from "./core-sso.ts";
+import {
   bundle,
   input,
   lenses,
@@ -131,7 +140,7 @@ export class PulseApp {
         !system &&
         // Remote Core controls must remain reachable during local recovery.
         !path.startsWith("/api/trust/") &&
-        !["/api/auth/login", "/api/auth/logout"].includes(path);
+        !["/api/auth/login", "/api/auth/logout", "/api/auth/sso/backchannel-logout"].includes(path);
       if (write && (this.engine.safe || this.engine.locked))
         throw new Failure(503, "Writes paused for recovery");
       if (write) this.writing++;
@@ -155,7 +164,7 @@ export class PulseApp {
         return response;
       }
       if (e instanceof Failure) {
-        lang = (await this.auth.current(req))?.preferred_language ?? lang;
+        lang = (await Auth.lookup(this.db, req, true))?.preferred_language ?? lang;
         if (e instanceof TrustFailure)
           return json({
             ok: false, code: e.code, error: translate(lang, e.message), ...e.details,
@@ -175,6 +184,41 @@ export class PulseApp {
       return error(translate(lang, "Internal error"), 500);
     }
   }
+  private async page(req: Request, lang: Language, error?: Failure) {
+    // Only the language is needed, so this skips the check with Core.
+    const u = await Auth.lookup(this.db, req, true);
+    lang = u?.preferred_language ?? lang;
+    const login = coreOrigin(this.client.env) && LOGIN_PATH;
+    return new Response(html(lang, u?.preferred_language, login, error?.message), {
+      status: error?.status ?? 200,
+      headers: {
+        "Cache-Control": "private, no-store",
+        "Content-Language": lang,
+        Vary: "Accept-Language, Cookie, Authorization",
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy":
+          "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      },
+    });
+  }
+  private async sso(req: Request, path: string, lang: Language) {
+    const env = this.client.env,
+      route = req.method + " " + path.slice("/api/auth/sso/".length);
+    if (!coreOrigin(env)) throw missing();
+    if (route === "GET login") return startLogin(req, env);
+    if (route === "POST backchannel-logout")
+      return json(await handleBackchannelLogout(req, this.db, env));
+    if (route !== "GET callback") throw missing();
+    try {
+      return await handleCallback(req, this.db, env);
+    } catch (e) {
+      if (!(e instanceof Failure)) throw e;
+      // People see this response in a browser, so explain it on the sign-in page.
+      const response = await this.page(req, lang, e);
+      response.headers.append("Set-Cookie", setCookie(req, env, STATE_COOKIE, "", 0));
+      return response;
+    }
+  }
   private async route(req: Request, recoveryRoute: boolean, lang: Language) {
     const url = new URL(req.url),
       p = url.pathname,
@@ -182,20 +226,7 @@ export class PulseApp {
       get = m === "GET",
       post = m === "POST",
       db = this.db;
-    if (get && p === "/") {
-      const u = await this.auth.current(req);
-      lang = u?.preferred_language ?? lang;
-      return new Response(html(lang, u?.preferred_language), {
-        headers: {
-          "Cache-Control": "private, no-store",
-          "Content-Language": lang,
-          Vary: "Accept-Language, Cookie, Authorization",
-          "Content-Type": "text/html; charset=utf-8",
-          "Content-Security-Policy":
-            "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-        },
-      });
-    }
+    if (get && p === "/") return this.page(req, lang);
     if (get && p === "/api/health")
       return json({
         ok: true,
@@ -232,6 +263,7 @@ export class PulseApp {
           crash_recovery_rollback: true,
         },
       });
+    if (p.startsWith("/api/auth/sso/")) return this.sso(req, p, lang);
     if (
       !get && !(post && isWaitlist(p)) &&
       req.headers.has("origin") &&
@@ -277,28 +309,43 @@ export class PulseApp {
       return json(result, 200, cookie);
     }
     const u = await this.auth.current(req);
+    const sso = !!coreOrigin(this.client.env);
+    if (get && p === "/api/auth/session")
+      return json({
+        authenticated: !!u,
+        user: u ? profile(u) : null,
+        sso_enabled: sso,
+        sso_login_url: LOGIN_PATH,
+      });
     if (!u && recoveryRoute) throw new Failure(401, "Sign in required");
     lang = u?.preferred_language ?? lang;
-    if (!u)
+    if (!u) {
+      const setup = !sso && !db.get("owner");
       return json(
         {
           error: translate(lang, "Sign in required"),
-          setup_required: !db.get("owner"),
-          ...(db.get("owner") ? {} : { database: databaseSetup(this.client.env.STORAGE_BACKEND) }),
+          setup_required: setup,
+          ...(setup ? { database: databaseSetup(this.client.env.STORAGE_BACKEND) } : {}),
         },
         401,
       );
+    }
     const trust = p.startsWith("/api/trust/");
     // A different tab may have replaced the session cookie since sign-in.
     const expected = req.headers.get("X-Pulse-User");
     if (expected && expected !== u.id && (trust || p === "/api/help/ask" || p === "/api/settings"))
       throw new Failure(401, "Sign in required");
+    // Viewers may read, ask Help and choose their own language.
+    const personal = p === "/api/help/ask" || (p === "/api/settings" &&
+      Object.keys(b).every((k) => k === "preferred_language" || k === "locale"));
+    if (u.role === "viewer" && !get && !personal) throw new Failure(403, "readOnly");
     if (trust) {
       const result = await trustRoute(this.connection(u), m, url, b);
       return result instanceof Response ? result : json({ ok: true, ...result });
     }
     if (recoveryRoute) {
-      if (u.role !== "owner" || db.get("owner") !== u.id) throw denied();
+      // With shared sign-in, Core decides who holds pulse:admin.
+      if (u.role !== "owner" || (!sso && db.get("owner") !== u.id)) throw denied();
       const engine = this.engine;
       const result = (data: object) =>
         json({

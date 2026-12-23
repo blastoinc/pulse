@@ -10,6 +10,12 @@ export interface Config {
   BLASTO_INVITE_CODES?: string;
   CORE_URL?: string;
   CORE_API_TOKEN?: string;
+  /** Turns on shared sign-in with Blasto Core. */
+  CORE_SSO_URL?: string;
+  CORE_SSO_CLIENT_ID?: string;
+  CORE_SSO_CLIENT_SECRET?: string;
+  /** Optional service binding for server requests to CORE_SSO_URL. */
+  CORE?: Fetcher;
   VIBE_URL?: string;
   VIBE_API_TOKEN?: string;
   BLASTO_LOCAL_MODE?: string;
@@ -47,15 +53,20 @@ export interface User {
   id: string;
   email: string;
   workspace_id: string;
-  role: "owner" | "member";
+  role: "owner" | "member" | "viewer";
   salt: string;
   hash: string;
   revision: number;
+  core_sub?: string;
 }
 export interface Session {
   email: string;
   expires: number;
   revision: number;
+  core_sid?: string;
+  checked_at?: number;
+  permissions?: string[];
+  app_role?: string;
 }
 export interface EmailNotice {
   to: string;
@@ -152,6 +163,12 @@ export class Failure extends Error {
   }
 }
 export const id = () => crypto.randomUUID();
+export const hex = (b: ArrayBuffer) =>
+  Array.from(new Uint8Array(b), (v) => v.toString(16).padStart(2, "0")).join(
+    "",
+  );
+export const digest = async (s: string) =>
+  hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
 export function value(x: unknown, fallback = ""): string {
   if (x === undefined) return fallback;
   if (typeof x !== "string" || x.length > 4000)

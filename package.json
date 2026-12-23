@@ -8,7 +8,7 @@
     "deploy": "npx wrangler deploy --minify",
     "typecheck": "tsc --noEmit",
     "test:i18n": "node --test test/i18n.test.js",
-    "test": "node --test test/pulse.test.js test/migrations.test.js test/runtime.test.js test/database.test.js"
+    "test": "node --test test/pulse.test.js test/sso.test.js test/migrations.test.js test/runtime.test.js test/database.test.js"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",
