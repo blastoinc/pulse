@@ -1,13 +1,13 @@
 # Self-hosting Blasto Pulse
 
-This page is for operators who run Pulse on their own servers. If you are not technical, start with [installation](SETUP.md#install-with-the-blasto-stack-installer). The separate Blasto Stack Installer is intended to handle these steps, but has not been released yet. Blasto Node installs compute and the AI worker.
+This page is for operators who run Pulse on their own servers. If you are not technical, start with [installation](SETUP.md#install-with-the-blasto-stack-installer). The separate [Blasto Stack Installer](https://github.com/blastoinc/stack-installer) handles these steps in GUI or CLI mode. Blasto Node installs compute and the AI worker.
 
 Obtain a commercial license key and trusted Ed25519 public key from Blasto Inc. Copy .env.example to .env, restrict permissions and fill in the licensing settings. Protect the configuration and system clock. Keep the signing key on Admin. Restrict access until the first owner completes setup.
 
 ## Launch
 
-* On current Node 22 (22.18 or newer), run `node --env-file=.env src/server.ts`. The default listener is 127.0.0.1:8080. The native server needs no Cloudflare packages.
-* For a private image, authenticate to Docker Hub, pin PULSE_IMAGE to your approved tag or digest and run `docker compose up -d --no-build`. For a local image use `docker compose up -d --build --pull never`. Compose binds the host port to loopback and persists /data. The builder uses pinned esbuild. The release stage contains the minified application bundle and system runtime tools. Minification cannot prevent inspection by a host administrator.
+* Run Pulse from the compiled Blasto packages. Use the [Blasto Stack Installer](https://github.com/blastoinc/stack-installer) or the licensed Blasto Pulse Docker image. You do not need to clone a repository or build anything.
+* For the Docker image, authenticate to Docker Hub, pin PULSE_IMAGE to your approved tag or digest and run `docker compose up -d --no-build`. Compose binds the host port to loopback and persists /data. The image contains only the minified application bundle and system runtime tools, with no TypeScript source or source maps. Minification cannot prevent inspection by a host administrator.
 * On a VPS, AWS or Kubernetes, use one instance with persistent writable storage owned by UID 1000. Use a recreate deployment strategy. Terminate HTTPS at a trusted reverse proxy, preserve the external Host and Origin and restrict direct backend access. Limit body sizes and rate-limit authentication. SIGTERM and SIGINT drain HTTP connections. GET /healthz reports process liveness even while suspended. GET /api/health requires a valid license.
 * For plain HTTP development set BLASTO_LOCAL_MODE=true and open http://localhost:8080. HTTP cookies omit Secure only on localhost, its subdomains, 127.0.0.1 and ::1. Local mode trusts loopback browser origins on those hosts. SameSite=Strict still applies. Keep this disabled on public deployments.
 * Workers store data in Hyperdrive with MySQL (recommended), D1 or PULSE, and objects in the optional R2_BUCKET binding. Set the same license variables in Wrangler or .dev.vars. See [Worker setup](SETUP.md).
@@ -20,14 +20,14 @@ Only a verified active or grace manifest grants access. Reads refresh authorizat
 
 ## Persistence and mail
 
-MySQL is recommended for self-hosted servers. Hyperdrive is a Cloudflare binding, so connect directly. Run `npm run setup -- --database hyperdrive --self-hosted`, or set these in .env:
+MySQL is recommended for self-hosted servers. Hyperdrive is a Cloudflare binding, so connect directly. Set these in .env:
 
 ```sh
 STORAGE_BACKEND=mysql
 DATABASE_URL=mysql://USER:PASSWORD@HOST:3306/DATABASE
 ```
 
-Percent-encode special characters in the URL. The connection verifies TLS certificates and host names by default. Set NODE_EXTRA_CA_CERTS for a private certificate authority. Append `?sslmode=require` to encrypt without verification or `?sslmode=disable` on a trusted private network. Native Node needs `npm ci --omit=dev` for the driver. Docker includes it. Use a dedicated database and a user with CREATE, SELECT, INSERT, UPDATE and DELETE. Run one instance. It holds the dataset in memory and stores changed keys in one transaction before responding. Conflicts return HTTP 409. Outages return HTTP 503 and recover on a later request.
+Percent-encode special characters in the URL. The connection verifies TLS certificates and host names by default. Set NODE_EXTRA_CA_CERTS for a private certificate authority. Append `?sslmode=require` to encrypt without verification or `?sslmode=disable` on a trusted private network. The Docker image includes the driver. Use a dedicated database and a user with CREATE, SELECT, INSERT, UPDATE and DELETE. Run one instance. It holds the dataset in memory and stores changed keys in one transaction before responding. Conflicts return HTTP 409. Outages return HTTP 503 and recover on a later request.
 
 SQLite uses SQLITE_PATH. PostgreSQL needs psql on PATH (included in Docker), a dedicated database and CREATE TABLE privileges. Set STORAGE_BACKEND=postgres and DATABASE_URL to a percent-encoded PostgreSQL URL including username, password, host and database. Supported options are sslmode (default prefer, use verify-full for remote databases) and sslrootcert. The adapter loads a single JSON snapshot from pulse_state and saves changed state with a revision check before responding. It serializes requests, holds the dataset in memory and has a 64 MiB client read limit. Use small installations with one writer. A write conflict reloads the persisted snapshot and returns HTTP 409. Back up the database and object volume together before upgrades. Switching backends does not migrate data.
 
