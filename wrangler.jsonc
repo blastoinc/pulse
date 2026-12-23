@@ -8,4 +8,6 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PulseDO"] }]
   // ,"send_email": [{ "name": "EMAIL" }]
   // ,"r2_buckets": [{ "binding": "R2_BUCKET", "bucket_name": "blasto-pulse" }]
+  // Same-account license check-in through the Admin Worker:
+  // ,"services": [{ "binding": "ADMIN", "service": "blasto-admin" }]
 }
