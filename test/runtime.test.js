@@ -99,7 +99,7 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const env = {
     LICENSE_ED25519_PUBLIC_KEY: publicKey.export({ format: "der", type: "spki" }).toString("base64url"),
-    BLASTO_LICENSE_KEY: "example", LICENSE_TENANT_ID: "tenant", BLASTO_LOCAL_MODE: "true",
+    BLASTO_LICENSE_KEY: "example", LICENSE_TENANT_ID: "tenant", BLASTO_LOCAL_MODE: "true", BLASTO_INVITE_CODES: "TEST",
   };
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
@@ -183,7 +183,7 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
       ...(token ? { Authorization: "Bearer " + token } : {}) },
     body: JSON.stringify(data),
   }));
-  const setup = await post("auth/setup", { email: "owner@example.org", password: "correct horse" });
+  const setup = await post("auth/setup", { email: "owner@example.org", password: "correct horse", invite_code: "TEST" });
   const { token } = await setup.json();
   assert.ok(token);
   const active = result;
