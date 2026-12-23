@@ -17,3 +17,9 @@ Ship the six articles in both locale catalogs with matching IDs. Update the rele
 ## Trust and Guardrails
 
 Follow the Blasto Core v1 contract in blastoinc/core/spec/trust-guardrails.blasto.json. Gate every operation on discovery and its feature flags. Keep management calls on the signed-in account's origin-bound bearer. Project shares never grant fleet access. Send a single signal per mapped incident and leave threshold decisions to Core. Never persist task tokens or retry decisions automatically. Cover unavailable Core, tenant boundaries and both localized Health views in CI.
+
+## Invite-only signup
+
+Keep setup and registration gated by server-side Admin redemption. Preserve invite-free login and recovery. Use BLASTO_INVITE_CODES only in local or CI fixtures and mock Admin for redemption and waitlist tests. Limit public signup CORS to the two waitlist paths documented in spec/service.json.
+
+Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Admin. Send it only to Admin redemption in `X-Blasto-Service-Secret` with manual redirects and no browser headers. Never expose it to clients or commit it. Without the secret or the local/CI override, setup and registration return 503 `INVITE_SERVICE_UNAVAILABLE`. Login and recovery remain available.

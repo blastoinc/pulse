@@ -523,6 +523,7 @@ export function html(lang: Language, preferred?: Language) {
         user = null;
         loadChat();
         authMode = mode;
+        const creating = mode === "setup" || mode === "register";
         $("nav").innerHTML = "";
         const names = {
           setup: t("ownerSetup"),
@@ -545,8 +546,19 @@ export function html(lang: Language, preferred?: Language) {
           (mode === "forgot-password"
             ? ""
             : field(t("password"), "password", t("passwordHint"), "password")) +
+          (creating ? field(t("inviteCode"), "invite_code") : "") +
           submit(names[mode]) +
-          '</form><hr><div class="row">' +
+          "</form>" +
+          (creating
+            ? '<details><summary>' + t("needInvite") +
+              '</summary><form id="waitlist">' +
+              field(t("waitlistName"), "name") +
+              field(t("email"), "email", t("exampleEmail"), "email") +
+              submit(t("joinWaitlist")) +
+              '</form><a href="https://blasto.dev/#waitlist" target="_blank" rel="noopener noreferrer">' +
+              t("waitlistSite") + "</a></details>"
+            : "") +
+          '<hr><div class="row">' +
           (mode === "login"
             ? btn(t("register"), "auth", "register") +
               btn(t("forgot"), "auth", "forgot-password")
@@ -1096,7 +1108,7 @@ export function html(lang: Language, preferred?: Language) {
           "</form>";
       }
       function report(e) {
-        notice(e.error || t("failed"));
+        notice((e.ok === false && e.message) || e.error || t("failed"));
       }
       async function click({ action, key: k }) {
         if (action.startsWith("trust.")) return trustClick(action.slice(6), k);
@@ -1179,6 +1191,11 @@ export function html(lang: Language, preferred?: Language) {
           k = form.dataset.key;
         if (form.id.startsWith("trust-")) return trustSubmit(form, b);
         if (form.id === "ask") return ask(b.question);
+        if (form.id === "waitlist") {
+          await api("v1/waitlist", { ...b, language: lang });
+          form.reset();
+          return notice(t("waitlistSent"));
+        }
         if (form.id === "auth") {
           const mode = form.dataset.mode,
             result = await api("auth/" + mode, { ...b, token: reset });

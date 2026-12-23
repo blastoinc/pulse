@@ -37,7 +37,7 @@ test("complete bilingual catalogs with matching placeholders", () => {
   }
   assert.equal(translate("es", "ideas", { count: 5 }), "5 ideas");
 });
-test("Spanish copy uses formal usted and reserves em dashes for empty values", () => {
+test("Spanish copy uses formal usted and excludes long dashes", () => {
   const word = (list, prefix = String.raw`(?<![\p{L}\p{N}_])`) =>
     new RegExp(prefix + "(?:" + list.trim().split(/\s+/).join("|") + String.raw`)(?![\p{L}\p{N}_])`, "iu");
   const informal = word(`
@@ -64,7 +64,7 @@ test("Spanish copy uses formal usted and reserves em dashes for empty values", (
   // The catalog includes UI, email, assistant messages and all six Help articles.
   for (const [key, value] of Object.entries({ ...es, atTimeWord: atTimeWord("es") })) {
     const copy = value.normalize("NFC").replace(/\{\{?\w+\}?\}/g, "").trim();
-    if (!/^(?:·\s*)?—$/.test(copy)) assert.doesNotMatch(copy, /—/, key);
+    assert.doesNotMatch(copy, /[\u2013\u2014]/, key);
     assert.doesNotMatch(copy, informal, key);
     for (const phrase of copy.split(/(?:[.!?:,;¡¿·\n]\s*|\s[yeo]\s+)/iu)) {
       assert.doesNotMatch(phrase, command, key);
