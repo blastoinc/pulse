@@ -670,7 +670,7 @@ async function connected(t) {
 
 test("trust discovery fails closed for old Core, partial flags and shared projects", async (t) => {
   const { app, call, token, core, personal } = await connected(t);
-  const member = (await call("auth/register", other)).token;
+  const member = (await call("auth/register", { ...other, invite_code: "TEST" })).token;
   const { opportunity } = await call("opportunities", manual, token, 201);
   await call("projects/" + opportunity.id + "/shares", { email: other.email, role: "editor" }, token);
   await call("trust/audit", null, null, 401);
