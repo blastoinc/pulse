@@ -28,7 +28,7 @@ Offer D1 and Hyperdrive with MySQL at setup and recommend Hyperdrive with MySQL.
 
 ## Trust and Guardrails
 
-Follow the Blasto Core v1 contract in blastoinc/core/spec/trust-guardrails.blasto.json. Gate every operation on discovery and its feature flags. Keep management calls on the signed-in account's origin-bound bearer. Project shares never grant fleet access. Send a single signal per mapped incident and leave threshold decisions to Core. Never persist task tokens or retry decisions automatically. Cover unavailable Core, tenant boundaries and both localized Health views in CI.
+Follow the Blasto Core v1 contract in blastoinc/core/spec/trust-guardrails.blasto.blastospec. Gate every operation on discovery and its feature flags. Keep management calls on the signed-in account's origin-bound bearer. Project shares never grant fleet access. Send a single signal per mapped incident and leave threshold decisions to Core. Never persist task tokens or retry decisions automatically. Cover unavailable Core, tenant boundaries and both localized Health views in CI.
 
 ## Invite-only signup
 
