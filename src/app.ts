@@ -1,4 +1,4 @@
-import { cors } from "./local.ts";
+import { cors as localCors } from "./local.ts";
 import { appVersion, articles, excerpts, helpRequest } from "./help.ts";
 import { Auth, address, profile } from "./auth.ts";
 import { Client, endpoint, SignupError } from "./core_client.ts";
@@ -235,7 +235,7 @@ export class PulseApp {
       !get && !(post && isWaitlist(p)) &&
       req.headers.has("origin") &&
       req.headers.get("origin") !== url.origin &&
-      !cors(req, this.client.env)
+      !localCors(req, this.client.env)
     )
       throw denied();
     let b: Body = {};
