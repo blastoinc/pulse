@@ -108,6 +108,8 @@ Help sends the recent conversation and matching articles to POST /api/help/ask a
 
 ## Trust and Guardrails
 
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. It screens research prompts, including those from scheduled runs.
+
 In Settings / Setup, save a personal Core token with `fleet:manage` at the trusted Core origin. This is the same personal connection used for Help. Core enforces tenant, role and MFA checks. Sharing a project gives no access to the owner's connection. Deployment research credentials stay separate. The Health & guardrails tab appears when Core advertises supported v1 controls through `GET /api/capabilities`.
 
 To enable automatic pauses, configure Core breaker rules for your bot with service `pulse` and separate `error` and `invariant` windows. Enter that bot ID in Pulse Settings. A failed research request, failed Vibe import or unexpected application error can signal an error. Malformed research results and watchdog crashes signal an invariant. The installation owner's mapping covers boot failures. Reports are best effort and contain only the bot ID, service, signal and source. Clear the ID to stop reporting. Core decides when to trip a breaker and pause the bot.
