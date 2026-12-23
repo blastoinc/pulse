@@ -46,11 +46,14 @@
       "/api/trust/*": "Localize errors by Core code and preserve wire enums. Format instants, usage and thresholds in the active locale. Exports preserve Core wire values."
     }
   },
-  "runtime": "Cloudflare Worker",
+  "runtime": "Cloudflare Worker or Node 22 (native or Docker)",
+  "licensing": { "algorithm": "Ed25519", "offline_grace_hours": 72, "http_status": 402, "code": "LICENSE_SUSPENDED", "status": "suspended_unpaid", "renewal_field": "renewUrl" },
   "storage": {
     "binding": "PULSE",
     "class": "PulseDO",
-    "engine": "SQLite"
+    "engine": "SQLite",
+    "backends": ["cloudflare", "sqlite", "postgres"],
+    "objects": ["r2", "local", "s3"]
   },
   "authentication": [
     "cookie:pulse",
@@ -101,10 +104,10 @@
     },
     {
       "service": "blasto-admin",
-      "method": "GET",
-      "path": "/api/license/status",
-      "fallback": "local trial when unconfigured",
-      "optional": true
+      "method": "POST",
+      "path": "/api/v1/licenses/checkin",
+      "fallback": "signed offline grace then suspension",
+      "optional": false
     },
     {
       "service": "blasto-core",
@@ -137,6 +140,7 @@
     "api_version": "1"
   },
   "endpoints": [
+    { "method": "GET", "path": "/healthz", "authenticated": false, "produces": "application/json" },
     {
       "method": "GET",
       "path": "/",

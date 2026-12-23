@@ -14,6 +14,10 @@ Every PR must localize all user-facing copy in both en and es under src/i18n/loc
 
 Ship the six articles in both locale catalogs with matching IDs. Update the release stamp in src/help.ts and spec/service.json together. Keep retrieval local and use only the signed-in user's origin-bound Blasto Core token for Help. Never include credentials in snapshots, chat storage or responses. Exercise both Help views in each language and theme in CI.
 
+## Deployment
+
+Keep both src/index.ts and src/server.ts behind src/runtime.ts before PulseApp construction. Gate any future scheduled work with the same signed authorization. Local mode changes only loopback transport behavior. Keep host imports isolated, preserve the synchronous storage contract and ship minified bundles without maps. See docs/self-hosting.md and test/runtime.test.js.
+
 ## Trust and Guardrails
 
 Follow the Blasto Core v1 contract in blastoinc/core/spec/trust-guardrails.blasto.json. Gate every operation on discovery and its feature flags. Keep management calls on the signed-in account's origin-bound bearer. Project shares never grant fleet access. Send a single signal per mapped incident and leave threshold decisions to Core. Never persist task tokens or retry decisions automatically. Cover unavailable Core, tenant boundaries and both localized Health views in CI.

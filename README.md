@@ -4,6 +4,8 @@
 
 ## Run locally
 
+See [self-hosting](docs/self-hosting.md) for native Node, Docker, PostgreSQL and localhost HTTP. Configure a signed commercial license before starting any runtime.
+
 Use Node 22 and npm. The development and deployment scripts invoke Wrangler through npx. The Worker has no runtime packages.
 
 ```sh
@@ -12,6 +14,8 @@ npm run typecheck
 npm test
 npm run dev
 ```
+
+Open the local URL and create the owner account. Offline research requires no Core or Vibe keys. License checks still apply.
 
 ## Invite-only signup
 

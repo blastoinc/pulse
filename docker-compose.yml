@@ -1,0 +1,21 @@
+services:
+  pulse:
+    image: ${PULSE_IMAGE:-blastoinc/pulse:latest}
+    build: .
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8080
+      SQLITE_PATH: /data/pulse.sqlite
+      OBJECT_STORAGE_PATH: /data/objects
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+    volumes:
+      - pulse-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1))"]
+      interval: 30s
+      timeout: 10s
+volumes:
+  pulse-data:

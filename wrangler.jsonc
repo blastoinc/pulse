@@ -1,6 +1,8 @@
 {
   "name": "blasto-pulse",
   "main": "src/index.ts",
+  "upload_source_maps": false,
+  "minify": true,
   "compatibility_date": "2026-05-01",
   "durable_objects": { "bindings": [{ "name": "PULSE", "class_name": "PulseDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PulseDO"] }]

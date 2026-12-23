@@ -1,0 +1,81 @@
+import { createServer } from "node:http";
+import { Buffer } from "node:buffer";
+import process from "node:process";
+import { smtp } from "./adapters/email.ts";
+import { disk, s3 } from "./adapters/object-storage.ts";
+import { postgres, PostgresConflict, sqlite } from "./adapters/storage.ts";
+import { runtime } from "./runtime.ts";
+
+async function start() {
+  const { env } = process;
+  const backend = env.STORAGE_BACKEND || "sqlite";
+  const objectBackend = env.OBJECT_STORAGE_BACKEND || "local";
+  if (!["postgres", "sqlite"].includes(backend) || !["local", "s3"].includes(objectBackend))
+    throw Error("Invalid Node backend");
+  const storage = backend === "postgres"
+    ? await postgres(env.DATABASE_URL ?? "")
+    : await sqlite(env.SQLITE_PATH || "pulse.sqlite");
+  const config = {
+    ...env,
+    objects: objectBackend === "s3" ? s3(env) : await disk(env.OBJECT_STORAGE_PATH || "objects"),
+    MAIL: env.SMTP_HOST ? smtp(env) : undefined,
+  };
+  let handle = runtime(storage, config);
+
+  // Serialize requests so a PostgreSQL flush is a complete request boundary.
+  let pending = Promise.resolve();
+  const server = createServer(async (req, res) => {
+    try {
+      const headers = new Headers();
+      for (let i = 0; i < req.rawHeaders.length; i += 2)
+        headers.append(req.rawHeaders[i], req.rawHeaders[i + 1]);
+      const host = headers.get("host") ?? "";
+      if (!/^(?:[\w.-]+|\[[\da-f:]+\])(?::\d+)?$/i.test(host) || !req.url?.startsWith("/")) {
+        res.writeHead(400);
+        return res.end();
+      }
+      const chunks: Uint8Array[] = [];
+      let length = 0;
+      for await (const chunk of req) {
+        length += chunk.length;
+        if (length > 16777216) {
+          res.writeHead(413);
+          return res.end();
+        }
+        chunks.push(chunk);
+      }
+      const scheme = headers.get("origin") === "https://" + host ? "https:" : "http:";
+      const request = new Request(scheme + "//" + host + req.url, {
+        method: req.method, headers, body: length ? Buffer.concat(chunks) : undefined,
+      });
+      const run = pending.then(async () => {
+        try { return await handle(request); }
+        finally {
+          try { storage.flush(); }
+          catch (error) {
+            if (!(error instanceof PostgresConflict)) process.exit(1);
+            handle = runtime(storage, config);
+            return new Response(null, { status: 409 });
+          }
+        }
+      });
+      pending = run.then(() => {}, () => {});
+      const response = await run;
+      const body = new Uint8Array(await response.arrayBuffer());
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(body);
+    } catch {
+      res.writeHead(500);
+      res.end();
+    }
+  });
+  server.listen(Number(env.PORT || 8080), env.HOST || "127.0.0.1");
+  const shutdown = () => server.close(() => { storage.close(); process.exit(0); });
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+}
+
+start().catch(() => {
+  console.error("Pulse startup failed");
+  process.exit(1);
+});

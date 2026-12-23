@@ -511,6 +511,7 @@ export function html(lang: Language, preferred?: Language) {
         if (download && response.ok) return response.blob();
         const result = await response.json();
         if (!response.ok) {
+          if (response.status === 402 && result.code === "LICENSE_SUSPENDED") location.reload();
           if (response.status === 401 && !result.code && !path.startsWith("auth/")) auth("login");
           throw Object.assign(new Error(result.error), result);
         }
@@ -1279,4 +1280,28 @@ export function html(lang: Language, preferred?: Language) {
   </body>
 </html>
 `;
+}
+
+export function billing(lang: Language, renewUrl: string, nonce: string, preferred?: Language) {
+  const labels = (language: Language) => ["title", "billing.lock", "billing.renew"]
+    .map(key => translate(language, key));
+  const copy = JSON.stringify({ en: labels("en"), es: labels("es") }).replaceAll("<", "\\u003c");
+  return `<!doctype html><html lang="${lang}" dir="ltr"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${translate(lang, "title")}</title>
+<style>
+html{color-scheme:light dark}body{font:1.2rem/1.6 system-ui;max-width:32rem;margin:18vh auto;padding:2rem}a{display:inline-block;background:#a43f24;color:white;padding:.6rem 1rem;border-radius:.5rem}</style>
+<main><h1>Blasto Pulse</h1><p>${translate(lang, "billing.lock")}</p>
+<a href="${renewUrl}">${translate(lang, "billing.renew")}</a></main>
+<script nonce="${nonce}">
+  const root = document.documentElement;
+  const normalize = ${normalizeLanguage};
+  const language = ${JSON.stringify(preferred ?? null)} || normalize(localStorage.locale) || root.lang;
+  const labels = ${copy}[language];
+  root.lang = language;
+  if (["light", "dark"].includes(localStorage.theme)) root.style.colorScheme = localStorage.theme;
+  document.title = labels[0];
+  document.querySelector("p").textContent = labels[1];
+  document.querySelector("a").textContent = labels[2];
+</script></html>`;
 }

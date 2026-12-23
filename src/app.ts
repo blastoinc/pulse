@@ -1,3 +1,4 @@
+import { cors as localCors } from "./local.ts";
 import { appVersion, articles, excerpts, helpRequest } from "./help.ts";
 import { Auth, address, profile } from "./auth.ts";
 import { Client, endpoint, SignupError } from "./core_client.ts";
@@ -233,7 +234,8 @@ export class PulseApp {
     if (
       !get && !(post && isWaitlist(p)) &&
       req.headers.has("origin") &&
-      req.headers.get("origin") !== url.origin
+      req.headers.get("origin") !== url.origin &&
+      !localCors(req, this.client.env)
     )
       throw denied();
     let b: Body = {};
@@ -428,7 +430,7 @@ export class PulseApp {
           owner: !!db.get("owner"),
           core: !!settings.core_url,
           vibe: !!settings.vibe_url,
-          email: !!env.EMAIL,
+          email: !!env.MAIL,
           license: ["trial", "active"].includes(license.status),
         },
       });
@@ -463,6 +465,8 @@ export class PulseApp {
         settings,
         lang,
       );
+      const suspended = await env.beforeResearchCommit?.(req);
+      if (suspended) return suspended;
       if (incident) await this.incident(u, incident);
       const run: ResearchRun = {
         ...data,

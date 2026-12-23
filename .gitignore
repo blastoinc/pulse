@@ -3,3 +3,7 @@ node_modules/
 .dev.vars
 .env
 *.log
+.env.*
+!.env.example
+*.sqlite*
+/objects/

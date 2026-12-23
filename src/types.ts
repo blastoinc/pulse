@@ -11,11 +11,21 @@ export interface Config {
   VIBE_API_TOKEN?: string;
   ADMIN_URL?: string;
   ADMIN_API_TOKEN?: string;
-  EMAIL?: SendEmail;
+  BLASTO_LOCAL_MODE?: string;
+  licenseStatus?: () => LicenseStatus;
+  beforeResearchCommit?: (request: Request) => Promise<Response | undefined>;
+  MAIL?: (from: string, to: string, raw: string) => Promise<void>;
+  objects?: import("./adapters/object-storage.ts").Objects;
   EMAIL_FROM?: string;
 }
 export interface Env extends Config {
   PULSE: DurableObjectNamespace;
+  EMAIL?: SendEmail;
+  ADMIN_PUBLIC_URL?: string;
+  BLASTO_LICENSE_KEY?: string;
+  LICENSE_TENANT_ID?: string;
+  LICENSE_ED25519_PUBLIC_KEY?: string;
+  LICENSE_OFFLINE_GRACE_HOURS?: string;
   R2_BUCKET?: R2Bucket;
 }
 export interface Settings {
