@@ -8,4 +8,12 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PulseDO"] }]
   // ,"send_email": [{ "name": "EMAIL" }]
   // ,"r2_buckets": [{ "binding": "R2_BUCKET", "bucket_name": "blasto-pulse" }]
+  // Run "npm run setup" to choose a database. It writes one of these sets of values.
+  // Hyperdrive with MySQL (recommended). Also set main to src/hyperdrive.ts:
+  // ,"vars": { "STORAGE_BACKEND": "hyperdrive" }
+  // ,"hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<hyperdrive-id>" }]
+  // ,"compatibility_flags": ["nodejs_compat"]
+  // D1:
+  // ,"vars": { "STORAGE_BACKEND": "d1" }
+  // ,"d1_databases": [{ "binding": "DB", "database_name": "blasto-pulse", "database_id": "<database-id>" }]
 }

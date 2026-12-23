@@ -1,22 +1,67 @@
-# Operating Blasto Pulse
+# Setting up Blasto Pulse
 
-## Local setup
+## Install with the Blasto Stack Installer
 
-Use a current Node 22 release. Run `npm ci`, copy `.dev.vars.example` to `.dev.vars` and run `npm run dev`. Configure licensing per [self-hosting](self-hosting.md). Wrangler maintains local state under `.wrangler`. Local and deployed accounts are separate.
+This is the intended path for everyone who is not a developer or system operator. The separate [Blasto Stack Installer](https://github.com/blastoinc/stack-installer) handles the technical setup in GUI or CLI mode. At most, you need to know your domain. You should not need to paste keys, edit files or run the commands on this page.
 
-Use a current Node 22 release. Run `npm ci`, copy `.dev.vars.example` to `.dev.vars` and run `npm run dev`. For offline signup only, set `BLASTO_INVITE_CODES` in `.dev.vars` to comma-separated reusable codes. This bypasses Admin redemption and logs a warning once per isolate. Never deploy this override. Wrangler maintains local state under `.wrangler`. Local and deployed accounts are separate.
+| You decide | Recommended | Alternative |
+| --- | --- | --- |
+| Domain | The address where people will open Pulse | |
+| Database | Hyperdrive with MySQL, more reliable than D1 | D1, supported and fine for many cases |
+
+Blasto Node is a separate product that installs compute and the AI worker. Pulse does not need it to start. Without a Blasto Core connection, research runs offline.
+
+After installation, open Pulse and create the owner account with your invite code. Settings / Setup shows the database in use.
+
+> **Status:** the Stack Installer has not been released yet. Until it is, a technical operator needs to complete the manual setup below.
+
+## Manual setup
+
+The rest of this page is for operators and developers. It lists the settings that the Stack Installer needs to manage.
+
+### Local development
+
+Use a current Node 22 release. Run `npm ci`, copy `.dev.vars.example` to `.dev.vars` and run `npm run dev`. Configure licensing per [self-hosting](self-hosting.md). For offline signup only, set `BLASTO_INVITE_CODES` in `.dev.vars` to comma-separated reusable codes. This bypasses Admin redemption and logs a warning once per isolate. Never deploy this override. Wrangler maintains local state under `.wrangler`. Local and deployed accounts are separate.
 
 The first successful setup creates the owner. Complete setup in a restricted environment before allowing public traffic. After setup, Create workspace registers another account with its own private data. Both steps require an invite code. Email ownership remains unverified. Restrict access and rate-limit auth routes at the edge for a private installation. Confirm the identity of each recipient before sharing.
 
-## Deploy
+## Database
 
-1. Authenticate Wrangler with the intended Cloudflare account. Set the service origins as Worker variables and add credentials with `npx wrangler secret put CORE_API_TOKEN`, repeating for VIBE_API_TOKEN as needed. Use HTTPS origins without paths. Local development also accepts HTTP on localhost.
+For a manual installation, run `npm run setup` before the first deployment. It asks for a database and updates `wrangler.jsonc`, or `.env` for a self-hosted server. Hyperdrive with MySQL is recommended because it is more reliable than D1. D1 is supported and fine for many cases.
+
+| Key | Hyperdrive with MySQL (recommended) | D1 |
+| --- | --- | --- |
+| `vars.STORAGE_BACKEND` | `hyperdrive` | `d1` |
+| Binding | `HYPERDRIVE` in `hyperdrive`, with `id` | `DB` in `d1_databases`, with `database_name` and `database_id` |
+| `main` | `src/hyperdrive.ts` | `src/index.ts` |
+| `compatibility_flags` | `nodejs_compat` | None |
+
+Create the resource first, then pass its ID to setup:
+
+```sh
+npx wrangler hyperdrive create blasto-pulse --caching-disabled \
+  --connection-string="mysql://USER:PASSWORD@HOST:3306/DATABASE"
+npm run setup -- --database hyperdrive --id HYPERDRIVE_ID
+
+npx wrangler d1 create blasto-pulse
+npm run setup -- --database d1 --id DATABASE_ID
+```
+
+Keep Hyperdrive caching disabled. Cached reads can return old sessions and permissions. Use a dedicated MySQL database and a user with CREATE, SELECT, INSERT, UPDATE and DELETE. Pulse creates the `pulse_meta` and `pulse_kv` tables on first use. For local development with Hyperdrive, set `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` to a `mysql://` URL before `npm run dev`.
+
+Self-hosted servers cannot use Hyperdrive or D1 bindings. Run `npm run setup -- --database hyperdrive --self-hosted` to select a direct MySQL connection. See [self-hosting](self-hosting.md#persistence-and-mail).
+
+An unset `STORAGE_BACKEND` (or `cloudflare`) keeps data in PulseDO storage, so existing Workers need no changes. Switching databases does not move data. An empty database opens owner setup again, so restrict access while you switch.
+
+PulseDO remains the single writer. It loads the dataset into memory, applies each request and stores changed keys in one transaction before responding. Keep the dataset well below the 128 MB Worker memory limit. If another writer changed the data, the request returns 409 `STORAGE_CONFLICT` and the next request reloads. An unreachable or misconfigured database returns 503 `STORAGE_UNAVAILABLE`.
+
+## Deploy
 
 Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Admin. Send it only to Admin redemption in `X-Blasto-Service-Secret` with manual redirects and no browser headers. Never expose it to clients or commit it. Without the secret or the local/CI override, setup and registration return 503 `INVITE_SERVICE_UNAVAILABLE`. Login and recovery remain available. Admin 401 and 503 also return this 503 error. On 429 `RATE_LIMITED`, wait for the number of seconds in `Retry-After` before trying again.
 
 1. Authenticate Wrangler with the intended Cloudflare account. Set the service origins as Worker variables and add credentials with `npx wrangler secret put CORE_API_TOKEN`, repeating for VIBE_API_TOKEN and ADMIN_API_TOKEN as needed. Use HTTPS origins without paths. Local development also accepts HTTP on localhost.
 2. For email, enable the commented EMAIL binding in wrangler.jsonc, configure the sending domain, set EMAIL_FROM and verify delivery to intended recipients. The optional R2_BUCKET is reserved for future attachments.
-3. Run `npm run deploy` to apply migration v1 and deploy. Assign pulse.blasto.dev as the Worker custom domain. Protect all entry points during owner setup, including any workers.dev URL.
+3. Run `npm run deploy` to apply migration v1 and deploy. Assign your domain as the Worker custom domain. Protect all entry points during owner setup, including any workers.dev URL.
 4. Check `GET /api/health`, finish setup, and review Settings / Setup. Connection checks indicate configuration. Run a sample research request and import to verify connectivity.
 
 ## Service adapters
@@ -31,7 +76,7 @@ These are the wire formats assumed by this repository. Confirm them against your
 
 The Worker and Node server use the signed check-in above. When running `PulseApp` directly without a `licenseStatus` provider, set `ADMIN_API_URL` for `GET /api/license/status?service=blasto-pulse` and use `ADMIN_API_TOKEN` for bearer authentication. The status check falls back to `BLASTO_ADMIN_URL`, then `ADMIN_URL`. With no configured origin, it reports a local 14-day trial.
 
-Service tokens use bearer authorization and stay bound to the configured origin. Workspace overrides receive no deployment token if the origin changes. Only connect services trusted to handle project data. Research completion notifications are opt-in. Password resets always attempt delivery. Without EMAIL, notices are available only in the running client's in-memory outbox for development and tests. Reset links target pulse.blasto.dev and expire in 30 minutes. For local tests use the fragment on your local origin.
+Service tokens use bearer authorization and stay bound to the configured origin. Workspace overrides receive no deployment token if the origin changes. Only connect services trusted to handle project data. Research completion notifications are opt-in. Password resets always attempt delivery. Without EMAIL, notices are available only in the running client's in-memory outbox for development and tests. Reset links expire in 30 minutes. They currently always point to pulse.blasto.dev, including on installations that use another domain. For local tests use the fragment on your local origin.
 
 ## API examples
 

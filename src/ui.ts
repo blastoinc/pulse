@@ -356,7 +356,7 @@ export function html(lang: Language, preferred?: Language) {
         $("#message").textContent = "";
       }
       syncLanguage();
-      let currentTab, currentKey, authMode, pendingLanguage, sharedProject;
+      let currentTab, currentKey, authMode, pendingLanguage, sharedProject, setupDatabase;
       $("#language").onchange = async (event) => {
         lang = localStorage.locale = normalize(event.target.value);
         syncLanguage();
@@ -518,6 +518,16 @@ export function html(lang: Language, preferred?: Language) {
         return result;
       }
       ${trustUI}
+      function databaseChoice(database) {
+        const name = (id) => human("database." + id);
+        return "<h2>" + t("databaseTitle") + "</h2><p>" + t("databaseCurrent") + " · " +
+          name(database.backend) + "</p>" +
+          database.options.map((o) =>
+            "<p><b>" + name(o.id) + (o.recommended ? " (" + t("recommended") + ")" : "") +
+            "</b><br>" + name(o.id + ".hint") + "</p>",
+          ).join("") +
+          "<p>" + t("databaseNotice") + "</p>";
+      }
       function auth(mode) {
         leaveHealth();
         trustFlags = null;
@@ -550,6 +560,8 @@ export function html(lang: Language, preferred?: Language) {
           (creating ? field(t("inviteCode"), "invite_code") : "") +
           submit(names[mode]) +
           "</form>" +
+          (mode === "setup" && setupDatabase
+            ? "<section>" + databaseChoice(setupDatabase) + "</section>" : "") +
           (creating
             ? '<details><summary>' + t("needInvite") +
               '</summary><form id="waitlist">' +
@@ -910,7 +922,7 @@ export function html(lang: Language, preferred?: Language) {
           return;
         }
         const { settings: s } = await api("settings"),
-          { license, checklist } = await api("setup/walkthrough");
+          { license, checklist, database } = await api("setup/walkthrough");
         const recovery = user.role === "owner" ? await recoveryCard() : "";
         if (currentTab !== tab) return;
         const labels = {
@@ -959,6 +971,8 @@ export function html(lang: Language, preferred?: Language) {
           Object.entries(checklist)
             .map(([k, v]) => "<p>" + (v ? "✓ " : "○ ") + labels[k] + "</p>")
             .join("") +
+          "<hr>" +
+          databaseChoice(database) +
           "<hr><b>" +
           t("license") +
           " · " +
@@ -1271,6 +1285,7 @@ export function html(lang: Language, preferred?: Language) {
         try {
           user = (await api("auth/me")).user;
         } catch (e) {
+          setupDatabase = e.database;
           return auth(e.setup_required ? "setup" : "login");
         }
         await signedIn(user);

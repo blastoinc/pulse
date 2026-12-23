@@ -52,7 +52,18 @@
     "binding": "PULSE",
     "class": "PulseDO",
     "engine": "SQLite",
-    "backends": ["cloudflare", "sqlite", "postgres"],
+    "backends": ["cloudflare", "hyperdrive", "d1", "mysql", "sqlite", "postgres"],
+    "setting": "STORAGE_BACKEND",
+    "setup": {
+      "command": "npm run setup",
+      "recommended": "hyperdrive",
+      "options": {
+        "hyperdrive": { "engine": "MySQL", "binding": "HYPERDRIVE", "main": "src/hyperdrive.ts", "compatibility_flags": ["nodejs_compat"], "query_caching": false },
+        "d1": { "engine": "D1", "binding": "DB", "main": "src/index.ts" }
+      },
+      "self_hosted": { "mysql": { "url": "DATABASE_URL", "sslmode": ["verify-full", "require", "disable"] } }
+    },
+    "errors": { "409": "STORAGE_CONFLICT", "503": "STORAGE_UNAVAILABLE" },
     "objects": ["r2", "local", "s3"]
   },
   "authentication": [
@@ -244,13 +255,15 @@
       "method": "GET",
       "path": "/api/auth/me",
       "authenticated": true,
-      "produces": "application/json"
+      "produces": "application/json",
+      "setup_fields": ["setup_required", "database.backend", "database.options"]
     },
     {
       "method": "GET",
       "path": "/api/setup/walkthrough",
       "authenticated": true,
-      "produces": "application/json"
+      "produces": "application/json",
+      "additional_fields": ["database.backend", "database.options"]
     },
     {
       "method": "GET",
@@ -473,7 +486,7 @@
         "body",
         "keywords"
       ],
-      "app_version": "2026-12-22.1"
+      "app_version": "2026-12-23.1"
     },
     {
       "method": "POST",

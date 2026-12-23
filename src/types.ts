@@ -13,6 +13,7 @@ export interface Config {
   VIBE_URL?: string;
   VIBE_API_TOKEN?: string;
   BLASTO_LOCAL_MODE?: string;
+  STORAGE_BACKEND?: string;
   licenseStatus?: () => LicenseStatus;
   beforeResearchCommit?: (request: Request) => Promise<Response | undefined>;
   MAIL?: (from: string, to: string, raw: string) => Promise<void>;
@@ -28,6 +29,8 @@ export interface Env extends Config {
   LICENSE_ED25519_PUBLIC_KEY?: string;
   LICENSE_OFFLINE_GRACE_HOURS?: string;
   R2_BUCKET?: R2Bucket;
+  DB?: D1Database;
+  HYPERDRIVE?: Hyperdrive;
 }
 export interface Settings {
   core_url: string;
