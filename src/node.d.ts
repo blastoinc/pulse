@@ -1,4 +1,8 @@
 // Narrow built-in contracts for the Worker-only TypeScript environment.
+// Node 22 provides this method. The default Workers types omit it.
+interface Headers {
+  getSetCookie(): string[];
+}
 declare module "node:sqlite" {
   export class DatabaseSync {
     constructor(file: string);
