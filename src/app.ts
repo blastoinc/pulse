@@ -1,7 +1,7 @@
 import { cors } from "./local.ts";
 import { appVersion, articles, excerpts, helpRequest } from "./help.ts";
 import { Auth, address, profile } from "./auth.ts";
-import { Client, endpoint } from "./core_client.ts";
+import { Client, endpoint, SignupError } from "./core_client.ts";
 import {
   bundle,
   input,
@@ -19,6 +19,7 @@ import {
   required,
   value,
   type Config,
+  type User,
   type Opportunity,
   type ResearchRun,
   type PlanningWorksheet,
@@ -40,6 +41,7 @@ import {
   type Language,
 } from "./i18n/languages.ts";
 import { translate } from "./i18n/catalog.ts";
+import { reportIncident, trustRoute, TrustFailure, type CoreLink } from "./trust.ts";
 import { html } from "./ui.ts";
 
 function json(body: object, status = 200, cookie?: string) {
@@ -54,6 +56,13 @@ function json(body: object, status = 200, cookie?: string) {
     },
   );
 }
+const isWaitlist = (path: string) =>
+  path === "/api/v1/waitlist" || path === "/api/waitlist";
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
 const missing = () => new Failure(404, "Not found");
 const denied = () => new Failure(403, "Access denied");
 export class PulseApp {
@@ -63,12 +72,38 @@ export class PulseApp {
   engine: MigrationEngine;
   private ready: Promise<void>;
   private writing = 0;
-  constructor(db: SyncKvStorage, env: Config = {}, transaction?: Transaction) {
+  private waitUntil?: (task: Promise<void>) => void;
+  constructor(
+    db: SyncKvStorage,
+    env: Config = {},
+    transaction?: Transaction,
+    waitUntil?: (task: Promise<void>) => void,
+  ) {
+    this.waitUntil = waitUntil;
     this.db = db;
     this.engine = new MigrationEngine(db, transaction);
-    this.ready = this.engine.boot(!!transaction);
     this.client = new Client(env);
     this.auth = new Auth(db, this.client);
+    this.ready = this.engine.boot(!!transaction).then(async (incidents) => {
+      if (!incidents) return;
+      const owner = this.list<User>("user:").find(u => u.id === db.get("owner"));
+      if (owner) {
+        for (let i = 0; i < incidents; i++)
+          await this.incident(owner, "invariant");
+      }
+    });
+  }
+  private incident(user: User, signal: "error" | "invariant") {
+    const task = reportIncident(this.connection(user), signal);
+    // Keep Core network latency off the Worker response path. Node tests await delivery.
+    if (this.waitUntil) this.waitUntil(task);
+    else return task;
+  }
+  private connection(user: User) {
+    const link = this.db.get<CoreLink>("help-core:" + user.id);
+    if (!link) return;
+    const settings = this.db.get<Settings>("settings:" + user.workspace_id);
+    if (link.origin === (settings?.core_url ?? endpoint(this.client.env.CORE_URL))) return link;
   }
   list<T>(prefix: string) {
     return Array.from(this.db.list<T>({ prefix }), ([, v]) => v);
@@ -78,6 +113,8 @@ export class PulseApp {
       languageFromAcceptLanguage(req.headers.get("Accept-Language")) ??
       DEFAULT_LANGUAGE;
     const path = new URL(req.url).pathname;
+    if (isWaitlist(path) && req.method === "OPTIONS")
+      return new Response(null, { status: 204, headers: cors });
     const system = /^\/api\/(migrations|recovery)\//.test(path);
     const error = (message: string, status: number) =>
       json(
@@ -91,6 +128,8 @@ export class PulseApp {
       const write =
         req.method !== "GET" &&
         !system &&
+        // Remote Core controls must remain reachable during local recovery.
+        !path.startsWith("/api/trust/") &&
         !["/api/auth/login", "/api/auth/logout"].includes(path);
       if (write && (this.engine.safe || this.engine.locked))
         throw new Failure(503, "Writes paused for recovery");
@@ -101,9 +140,32 @@ export class PulseApp {
         if (write) this.writing--;
       }
     } catch (e) {
+      if (isWaitlist(path) || e instanceof SignupError) {
+        const failure = e instanceof Failure ? e : new Failure(500, "Internal error");
+        const message = translate(lang, failure.message);
+        const response = json({
+          ok: false, locale: lang, message,
+          error: e instanceof SignupError ? failure.message : message,
+        }, failure.status);
+        if (e instanceof SignupError && e.retryAfter)
+          response.headers.set("Retry-After", e.retryAfter);
+        if (isWaitlist(path))
+          for (const [key, val] of Object.entries(cors)) response.headers.set(key, val);
+        return response;
+      }
       if (e instanceof Failure) {
         lang = (await this.auth.current(req))?.preferred_language ?? lang;
+        if (e instanceof TrustFailure)
+          return json({
+            ok: false, code: e.code, error: translate(lang, e.message), ...e.details,
+          }, e.status);
+        if (path.startsWith("/api/trust/") && e.status === 400)
+          return json({ ok: false, code: "invalid_request", error: translate(lang, e.message) }, 400);
         return error(translate(lang, e.message), e.status);
+      }
+      if (req.method !== "GET" && !path.startsWith("/api/trust/")) {
+        const user = await this.auth.current(req).catch(() => undefined);
+        if (user) await this.incident(user, "error");
       }
       console.error(
         "Unexpected Blasto Pulse error",
@@ -152,6 +214,7 @@ export class PulseApp {
           models: ["auto", "fast", "reasoning"],
           in_app_docs: true,
           help_assistant: true,
+          trust_guardrails_client: true,
           offline: true,
           stress_test: true,
           weighted_scoring: true,
@@ -160,12 +223,16 @@ export class PulseApp {
           vibe_import: true,
           licenses: true,
           password_reset: true,
+          invite_codes: true,
+          invite_only_signup: true,
+          waitlist: true,
+          waitlist_enabled: true,
           versioned_migrations: true,
           crash_recovery_rollback: true,
         },
       });
     if (
-      !get &&
+      !get && !(post && isWaitlist(p)) &&
       req.headers.has("origin") &&
       req.headers.get("origin") !== url.origin &&
       !cors(req, this.client.env)
@@ -182,6 +249,19 @@ export class PulseApp {
       } catch {
         throw new Failure(400, "Invalid JSON");
       }
+    }
+    if (post && isWaitlist(p)) {
+      const data = await this.client.waitlist({
+        name: required(b.name),
+        email: address(b.email),
+        company: value(b.company),
+        use_case: value(b.use_case),
+        language: normalizeLanguage(b.language) ?? lang,
+        source: value(b.source) || "pulse",
+      });
+      const response = json({ ok: true, data });
+      for (const [key, val] of Object.entries(cors)) response.headers.set(key, val);
+      return response;
     }
     const action = p.match(
       /^\/api\/auth\/(setup|register|login|logout|forgot-password|reset-password)$/,
@@ -206,6 +286,15 @@ export class PulseApp {
         },
         401,
       );
+    const trust = p.startsWith("/api/trust/");
+    // A different tab may have replaced the session cookie since sign-in.
+    const expected = req.headers.get("X-Pulse-User");
+    if (expected && expected !== u.id && (trust || p === "/api/help/ask" || p === "/api/settings"))
+      throw new Failure(401, "Sign in required");
+    if (trust) {
+      const result = await trustRoute(this.connection(u), m, url, b);
+      return result instanceof Response ? result : json({ ok: true, ...result });
+    }
     if (recoveryRoute) {
       if (u.role !== "owner" || db.get("owner") !== u.id) throw denied();
       const engine = this.engine;
@@ -240,8 +329,11 @@ export class PulseApp {
             b.snapshot_id === undefined ? undefined : required(b.snapshot_id),
           ),
         });
-      if (p === "/api/recovery/crash-report")
-        return result(await engine.report());
+      if (p === "/api/recovery/crash-report") {
+        const report = await engine.report();
+        await this.incident(u, "invariant");
+        return result(report);
+      }
       throw missing();
     }
     const ws = u.workspace_id;
@@ -265,19 +357,13 @@ export class PulseApp {
     };
     // Keep credentials outside workspace settings and recovery snapshots.
     const linkKey = "help-core:" + u.id;
-    const link = (p === "/api/help/ask" || p === "/api/settings")
-      ? db.get<{ origin: string; token: string }>(linkKey)
-      : undefined;
-    // A different tab may have replaced the session cookie since sign-in.
-    const expected = req.headers.get("X-Pulse-User");
-    if (expected && expected !== u.id && (p === "/api/help/ask" || p === "/api/settings"))
-      throw new Failure(401, "Sign in required");
+    const link = p === "/api/help/ask" || p === "/api/settings" ? this.connection(u) : undefined;
     if (post && p === "/api/help/ask") {
       const language = b.language === undefined ? lang : normalizeLanguage(b.language);
       if (!language) throw new Failure(400, "Invalid language");
       const request = helpRequest(b, language);
       if (!request) return json({ error: translate(language, "invalidHelp") }, 400);
-      const answer = link && link.origin === settings.core_url
+      const answer = link
         ? await this.client.askHelp(link.origin, link.token, request)
         : null;
       return json({
@@ -287,7 +373,8 @@ export class PulseApp {
       });
     }
     if (p === "/api/settings") {
-      let connected = !!link && link.origin === settings.core_url;
+      let connected = !!link;
+      let bot = link?.bot_id ?? "";
       if (m === "PATCH") {
         if (b.core_url !== undefined) settings.core_url = endpoint(b.core_url);
         if (b.vibe_url !== undefined) settings.vibe_url = endpoint(b.vibe_url);
@@ -299,16 +386,21 @@ export class PulseApp {
         const token = b.core_token === undefined ? undefined : value(b.core_token);
         if (token && (!settings.core_url || /\s/.test(token)))
           throw new Failure(400, "invalidCoreLink");
+        const changed = link?.origin !== settings.core_url;
+        if (changed || token !== undefined) bot = "";
+        const credential = token ?? (!changed ? link?.token : undefined);
+        if (credential && b.trust_bot_id !== undefined) bot = value(b.trust_bot_id);
+        if (bot && bot === credential) throw new Failure(400, "invalidCoreLink");
         if (b.preferred_language !== undefined || b.locale !== undefined) {
           const preferred = normalizeLanguage(b.preferred_language ?? b.locale);
           if (!preferred) throw new Failure(400, "Invalid language");
           lang = u.preferred_language = preferred;
           db.put("user:" + u.email, u);
         }
-        if (token) {
-          db.put(linkKey, { origin: settings.core_url, token });
+        if (credential) {
+          db.put<CoreLink>(linkKey, { origin: settings.core_url, token: credential, bot_id: bot });
           connected = true;
-        } else if (token === "" || (link && link.origin !== settings.core_url)) {
+        } else {
           db.delete(linkKey);
           connected = false;
         }
@@ -318,6 +410,7 @@ export class PulseApp {
         settings: {
           ...settings,
           help_connected: connected,
+          trust_bot_id: bot,
           locale: lang,
           preferred_language: u.preferred_language,
         },
@@ -366,7 +459,7 @@ export class PulseApp {
       });
     if (p === runs && post) {
       const data = input(b);
-      const { source, items } = await this.client.research(
+      const { source, items, incident } = await this.client.research(
         data,
         ws,
         settings,
@@ -374,6 +467,7 @@ export class PulseApp {
       );
       const suspended = await env.beforeResearchCommit?.(req);
       if (suspended) return suspended;
+      if (incident) await this.incident(u, incident);
       const run: ResearchRun = {
         ...data,
         id: id(),
@@ -468,12 +562,14 @@ export class PulseApp {
       const run = o.run_id ? db.get<ResearchRun>("run:" + o.run_id) : undefined;
       if (post && sub === "send-to-vibe") {
         if (ws !== o.workspace_id) throw denied();
-        return json(
-          await this.client.send(
-            bundle(o, sheets(key), run && input({ ...run }), lang),
-            settings,
-          ),
-        );
+        try {
+          return json(await this.client.send(
+            bundle(o, sheets(key), run && input({ ...run }), lang), settings,
+          ));
+        } catch (e) {
+          if (e instanceof Failure && e.status === 502) await this.incident(u, "error");
+          throw e;
+        }
       }
       if (post && sub === "stress-test") {
         o.stress_test = stress(o, lang);

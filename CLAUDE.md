@@ -15,3 +15,13 @@ The authenticated reader and assistant use src/help.ts and the frozen doc.* entr
 ## Deployment
 
 Keep both src/index.ts and src/server.ts behind src/runtime.ts before PulseApp construction. Gate any future scheduled work with the same signed authorization. Local mode changes only loopback transport behavior. Keep host imports isolated, preserve the synchronous storage contract and ship minified bundles without maps. See docs/self-hosting.md and test/runtime.test.js.
+
+## Trust and Guardrails
+
+Read spec/service.json and the Core v1 Trust and Guardrails contract before changing src/trust.ts. Keep Pulse API 1 separate from Core discovery and v1 envelopes. Preserve the per-account Core connection, explicit bot mapping and exact task scope verification. Keep credentials out of URLs, exports, snapshots and browser storage. Test with mocked Core responses including partial capabilities, failures and redacted data.
+
+## Signup and waitlist
+
+Auth checks account availability before and after Admin redemption. Keep the final check and account writes synchronous. Never retry redemption automatically because each success consumes a use. Keep signup calls separate from authenticated license requests. Forward only public waitlist fields and return only the pending request ID and status. Maintain both v1 waitlist paths and capability flags in spec/service.json.
+
+Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Admin. Send it only to Admin redemption in `X-Blasto-Service-Secret` with manual redirects and no browser headers. Never expose it to clients or commit it. Without the secret or the local/CI override, setup and registration return 503 `INVITE_SERVICE_UNAVAILABLE`. Login and recovery remain available.

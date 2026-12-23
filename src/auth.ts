@@ -155,8 +155,13 @@ export class Auth {
       const salt = id(),
         hash = await derive(pass, salt);
       const owner = action === "setup";
-      if (owner === !!this.db.get("owner") || this.db.get(k))
-        throw new Failure(409, "Account unavailable or setup state changed");
+      const checkAvailable = () => {
+        if (owner === !!this.db.get("owner") || this.db.get(k))
+          throw new Failure(409, "Account unavailable or setup state changed");
+      };
+      checkAvailable();
+      await this.client.redeem(b.invite_code ?? b.inviteCode, email);
+      checkAvailable();
       user = {
         id: id(),
         email,
@@ -188,6 +193,6 @@ function password(b: Body) {
     b.password.length < 8 ||
     b.password.length > 512
   )
-    throw new Failure(400, "Use 8–512 password characters");
+    throw new Failure(400, "Use 8-512 password characters");
   return b.password;
 }

@@ -4,11 +4,17 @@
 
 Use a current Node 22 release. Run `npm ci`, copy `.dev.vars.example` to `.dev.vars` and run `npm run dev`. Configure licensing per [self-hosting](self-hosting.md). Wrangler maintains local state under `.wrangler`. Local and deployed accounts are separate.
 
-The first successful setup creates the owner. Complete setup in a restricted environment before allowing public traffic. After setup, Create workspace registers another account with its own private data. Registration is open and email ownership is not verified. Restrict access and rate-limit auth routes at the edge for a private installation. Confirm the identity of each recipient before sharing.
+Use a current Node 22 release. Run `npm ci`, copy `.dev.vars.example` to `.dev.vars` and run `npm run dev`. For offline signup only, set `BLASTO_INVITE_CODES` in `.dev.vars` to comma-separated reusable codes. This bypasses Admin redemption and logs a warning once per isolate. Never deploy this override. Wrangler maintains local state under `.wrangler`. Local and deployed accounts are separate.
+
+The first successful setup creates the owner. Complete setup in a restricted environment before allowing public traffic. After setup, Create workspace registers another account with its own private data. Both steps require an invite code. Email ownership remains unverified. Restrict access and rate-limit auth routes at the edge for a private installation. Confirm the identity of each recipient before sharing.
 
 ## Deploy
 
 1. Authenticate Wrangler with the intended Cloudflare account. Set the service origins as Worker variables and add credentials with `npx wrangler secret put CORE_API_TOKEN`, repeating for VIBE_API_TOKEN as needed. Use HTTPS origins without paths. Local development also accepts HTTP on localhost.
+
+Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Admin. Send it only to Admin redemption in `X-Blasto-Service-Secret` with manual redirects and no browser headers. Never expose it to clients or commit it. Without the secret or the local/CI override, setup and registration return 503 `INVITE_SERVICE_UNAVAILABLE`. Login and recovery remain available. Admin 401 and 503 also return this 503 error. On 429 `RATE_LIMITED`, wait for the number of seconds in `Retry-After` before trying again.
+
+1. Authenticate Wrangler with the intended Cloudflare account. Set the service origins as Worker variables and add credentials with `npx wrangler secret put CORE_API_TOKEN`, repeating for VIBE_API_TOKEN and ADMIN_API_TOKEN as needed. Use HTTPS origins without paths. Local development also accepts HTTP on localhost.
 2. For email, enable the commented EMAIL binding in wrangler.jsonc, configure the sending domain, set EMAIL_FROM and verify delivery to intended recipients. The optional R2_BUCKET is reserved for future attachments.
 3. Run `npm run deploy` to apply migration v1 and deploy. Assign pulse.blasto.dev as the Worker custom domain. Protect all entry points during owner setup, including any workers.dev URL.
 4. Check `GET /api/health`, finish setup, and review Settings / Setup. Connection checks indicate configuration. Run a sample research request and import to verify connectivity.
@@ -52,3 +58,13 @@ The reader serves this release's bundled English and Spanish articles without a 
 For AI answers, configure your provider and model in Blasto Core. In Blasto Pulse Settings / Setup, save the trusted Blasto Core origin and a personal Blasto Core bearer token. The origin also controls research routing. The token is stored in the service database under the account ID, outside workspace snapshots. Protect access to that database. Clear the token through Settings or PATCH /api/settings with an empty core_token. Changing the origin removes the previous credential.
 
 Help sends the recent conversation and matching articles to POST /api/help/ask at that origin. Blasto Core must use the token owner's AI configuration, answer only from the supplied documentation and return answer, ai_configured, provider and model. Pulse builds citations locally. Without a usable connection, Pulse returns localized excerpts. Chat history stays in tab session storage per account and language and clears on sign-out.
+
+## Trust and Guardrails
+
+In Settings / Setup, save a personal Core token with `fleet:manage` at the trusted Core origin. This is the same personal connection used for Help. Core enforces tenant, role and MFA checks. Sharing a project gives no access to the owner's connection. Deployment research credentials stay separate. The Health & guardrails tab appears when Core advertises supported v1 controls through `GET /api/capabilities`.
+
+To enable automatic pauses, configure Core breaker rules for your bot with service `pulse` and separate `error` and `invariant` windows. Enter that bot ID in Pulse Settings. A failed research request, failed Vibe import or unexpected application error can signal an error. Malformed research results and watchdog crashes signal an invariant. The installation owner's mapping covers boot failures. Reports are best effort and contain only the bot ID, service, signal and source. Clear the ID to stop reporting. Core decides when to trip a breaker and pause the bot.
+
+Health polls trips, usage, stops and pending high-risk approvals every 30 seconds while open. Check a specific bot to include its cap windows. At 75% and 90% Core reports warnings. A frozen scope blocks further execution. Emergency Stop applies to the selected bot, current Core user, store or organization. Reset all open rules for a bot and explicitly resume each applicable stop with a reason. Cancelled jobs, approvals and leases stay inactive.
+
+Use Dry run to preview an action without dispatch. For a scoped preview, supply a Core lease issued for the Pulse surface and the original bot, task, store and organization context. Pulse verifies the exact action scope before simulation. Lease tokens travel only in request bodies and are never saved. Pulse does not execute connector operations. Review the redacted preview before deciding on a pending approval. Audit search and JSON or CSV export use the same query. Undo is available for reversible entries with a Core undo hook.

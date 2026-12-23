@@ -17,6 +17,16 @@ npm run dev
 
 Open the local URL and create the owner account. Offline research requires no Core or Vibe keys. License checks still apply.
 
+## Invite-only signup
+
+Open the local URL and enter an invite code to create the owner account. Additional accounts also require an invite. Existing users can sign in and reset passwords as before. To request an invitation, use the signup form or [join the waitlist](https://blasto.dev/#waitlist).
+
+Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Admin. Send it only to Admin redemption in `X-Blasto-Service-Secret` with manual redirects and no browser headers. Never expose it to clients or commit it. Without the secret or the local/CI override, setup and registration return 503 `INVITE_SERVICE_UNAVAILABLE`. Login and recovery remain available. Admin 401 and 503 also return this 503 error. On 429 `RATE_LIMITED`, wait for the number of seconds in `Retry-After` before trying again.
+
+Pulse sends the code, email and product name to Blasto Admin at `ADMIN_API_URL`, falling back to `BLASTO_ADMIN_URL` and then `https://admin.blasto.dev`. Each successful redemption consumes a use. For offline development or CI only, set `BLASTO_INVITE_CODES` locally to a comma-separated list of reusable uppercase codes. Leave it unset in production and keep local values out of Git. Waitlist submissions always require Admin.
+
+Both `POST /api/auth/setup` and `POST /api/auth/register` accept `invite_code` or `inviteCode`. Public clients can submit JSON with `name` and `email` to `POST /api/v1/waitlist` or `POST /api/waitlist`. Both support credential-free CORS and return a pending request under `data.request`.
+
 1. In **Discover**, describe a task, such as a clinic manager coordinating referrals. Choose lenses and identify the budget holder and available evidence.
 2. In **Opportunities**, filter by run or score. Try **Devil’s Advocate** to plan a seven-day test of the riskiest assumptions.
 3. Open a **Worksheet**, refine the suggested decisions, save and export Markdown. Each section counts once when it has a saved choice or a note.
@@ -25,7 +35,7 @@ Open the local URL and create the owner account. Offline research requires no Co
 
 ## Interpreting results
 
-The Pulse Score is the rounded weighted mean of five signals on a 0–100 scale. Pain severity contributes 30%, frequency and willingness to pay 20% each, market gap and build feasibility 15% each. Missing signals start at 50. Offline runs use deterministic estimates and propose evidence to gather. They do not collect live customer observations. Record actual findings before making a build decision.
+The Pulse Score is the rounded weighted mean of five signals on a 0-100 scale. Pain severity contributes 30%, frequency and willingness to pay 20% each, market gap and build feasibility 15% each. Missing signals start at 50. Offline runs use deterministic estimates and propose evidence to gather. They do not collect live customer observations. Record actual findings before making a build decision.
 
 ## Architecture
 

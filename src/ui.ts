@@ -1,3 +1,4 @@
+import { trustUI } from "./ui.trust.ts";
 import { catalogs, messageFor, translate } from "./i18n/catalog.ts";
 import { normalizeLanguage, type Language } from "./i18n/languages.ts";
 import { INTL_LOCALES } from "./i18n/locale-format.ts";
@@ -386,6 +387,7 @@ export function html(lang: Language, preferred?: Language) {
             old.type !== field.type
           )
             return;
+          if (field.name === "lease_token") return;
           if (field.id === "helpCategory" || field.name === "question") return;
           if (field.type === "checkbox") field.checked = old.checked;
           else field.value = old.value;
@@ -411,6 +413,7 @@ export function html(lang: Language, preferred?: Language) {
         }
         loadChat();
         const target = helpTarget();
+        discoverTrust();
         return target ? page(4, target) : page(0);
       }
       const human = (v) => esc(t(v));
@@ -470,6 +473,7 @@ export function html(lang: Language, preferred?: Language) {
         t("worksheets"),
         t("settings"),
         t("helpTitle"),
+        ...(trustFlags ? [t("trust.health")] : []),
       ];
       let cap,
         user,
@@ -493,29 +497,34 @@ export function html(lang: Language, preferred?: Language) {
           : matchMedia("(prefers-color-scheme:dark)").matches,
       );
       $("#theme").onclick = () => theme(localStorage.theme !== "dark");
-      async function api(path, data, method = data ? "POST" : "GET") {
+      async function api(path, data, method = data ? "POST" : "GET", download = false) {
         const response = await fetch("/api/" + path, {
           method,
           headers: {
             "Accept-Language": lang,
             "Content-Type": "application/json",
-            ...(user && (path === "help/ask" || path === "settings")
+            ...(user && (path === "help/ask" || path === "settings" || path.startsWith("trust/"))
               ? { "X-Pulse-User": user.id } : {}),
           },
           body: data ? JSON.stringify(data) : undefined,
         });
+        if (download && response.ok) return response.blob();
         const result = await response.json();
         if (!response.ok) {
           if (response.status === 402 && result.code === "LICENSE_SUSPENDED") location.reload();
-          if (response.status === 401 && !path.startsWith("auth/")) auth("login");
+          if (response.status === 401 && !result.code && !path.startsWith("auth/")) auth("login");
           throw Object.assign(new Error(result.error), result);
         }
         return result;
       }
+      ${trustUI}
       function auth(mode) {
+        leaveHealth();
+        trustFlags = null;
         user = null;
         loadChat();
         authMode = mode;
+        const creating = mode === "setup" || mode === "register";
         $("nav").innerHTML = "";
         const names = {
           setup: t("ownerSetup"),
@@ -538,8 +547,19 @@ export function html(lang: Language, preferred?: Language) {
           (mode === "forgot-password"
             ? ""
             : field(t("password"), "password", t("passwordHint"), "password")) +
+          (creating ? field(t("inviteCode"), "invite_code") : "") +
           submit(names[mode]) +
-          '</form><hr><div class="row">' +
+          "</form>" +
+          (creating
+            ? '<details><summary>' + t("needInvite") +
+              '</summary><form id="waitlist">' +
+              field(t("waitlistName"), "name") +
+              field(t("email"), "email", t("exampleEmail"), "email") +
+              submit(t("joinWaitlist")) +
+              '</form><a href="https://blasto.dev/#waitlist" target="_blank" rel="noopener noreferrer">' +
+              t("waitlistSite") + "</a></details>"
+            : "") +
+          '<hr><div class="row">' +
           (mode === "login"
             ? btn(t("register"), "auth", "register") +
               btn(t("forgot"), "auth", "forgot-password")
@@ -728,17 +748,23 @@ export function html(lang: Language, preferred?: Language) {
           input.focus();
         }
       }
+      function renderNav() {
+        $("nav").innerHTML = tabs()
+          .map((t, i) => btn(t, "tab", i, currentTab === i))
+          .join("");
+      }
       async function page(tab, key, article) {
+        const previousHealth = health;
+        leaveHealth();
         main.oninput = null;
         sharedProject = null;
         currentTab = tab;
         currentKey = key;
-        $("nav").innerHTML = tabs()
-          .map((t, i) => btn(t, "tab", i, tab === i))
-          .join("");
+        renderNav();
         main.innerHTML = "<p>" + t("loading") + "</p>";
         scrollTo(0, 0);
         if (tab === 4) return helpView(key, article);
+        if (tab === 5) return healthView(previousHealth);
         if (tab === 0) {
           const { runs } = await api("research/runs");
           if (currentTab !== tab) return;
@@ -901,6 +927,7 @@ export function html(lang: Language, preferred?: Language) {
           t("settings") +
           "</h1>" +
           recovery +
+          (trustFlags ? btn(t("trust.health"), "tab", 5) : "") +
           '<div class="grid"><div><article><h2>' +
           t("connections") +
           '</h2><form id="settings">' +
@@ -908,6 +935,8 @@ export function html(lang: Language, preferred?: Language) {
           '<label>' + t("helpToken") + '<input type="password" autocomplete="off" name="core_token" placeholder="' +
           esc(s.help_connected ? t("helpSaved") : t("helpOptional")) + '"></label>' +
           (s.help_connected ? check("disconnect", "yes", false, t("helpDisconnect")) : "") +
+          field(t("trust.monitor"), "trust_bot_id", "", "text", s.trust_bot_id, true) +
+          "<p>" + t("trust.monitorHint") + "</p>" +
           field(t("vibeUrl"), "vibe_url", t("download"), "url", s.vibe_url, true) +
           check("notify", "notify", s.email_notifications) +
           "<p>" +
@@ -1080,9 +1109,10 @@ export function html(lang: Language, preferred?: Language) {
           "</form>";
       }
       function report(e) {
-        notice(e.error || t("failed"));
+        notice((e.ok === false && e.message) || e.error || t("failed"));
       }
       async function click({ action, key: k }) {
+        if (action.startsWith("trust.")) return trustClick(action.slice(6), k);
         if (action === "help") return navigateHelp(k);
         if (action === "citation") return navigateHelp("docs", k);
         if (action === "clearChat") {
@@ -1160,7 +1190,13 @@ export function html(lang: Language, preferred?: Language) {
         const data = new FormData(form),
           b = Object.fromEntries(data),
           k = form.dataset.key;
+        if (form.id.startsWith("trust-")) return trustSubmit(form, b);
         if (form.id === "ask") return ask(b.question);
+        if (form.id === "waitlist") {
+          await api("v1/waitlist", { ...b, language: lang });
+          form.reset();
+          return notice(t("waitlistSent"));
+        }
         if (form.id === "auth") {
           const mode = form.dataset.mode,
             result = await api("auth/" + mode, { ...b, token: reset });
@@ -1189,11 +1225,13 @@ export function html(lang: Language, preferred?: Language) {
             {
               core_url: b.core_url,
               core_token: data.has("disconnect") ? "" : b.core_token || undefined,
+              trust_bot_id: b.trust_bot_id,
               vibe_url: b.vibe_url,
               email_notifications: data.has("notify"),
             },
             "PATCH",
           );
+          await discoverTrust();
           notice(t("saved"));
           return page(3);
         }

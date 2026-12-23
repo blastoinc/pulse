@@ -413,15 +413,20 @@ export class MigrationEngine {
     }));
   }
   async boot(exclusive = false) {
+    let incidents = 0;
     // A newly constructed singleton Durable Object has no surviving request handlers.
     if (exclusive) this.db.delete(lockKey);
     try {
       await this.lease(async (check) => {
-        if (this.db.get("boot_pending")) await this.failed(check, "boot_crash");
+        if (this.db.get("boot_pending")) {
+          incidents++;
+          await this.failed(check, "boot_crash");
+        }
         this.db.put("boot_pending", true);
         try {
           if (!this.safe) await this.migrate(false, check);
         } catch (e) {
+          incidents++;
           await this.failed(check, "boot_failed", e);
         }
         check();
@@ -431,5 +436,6 @@ export class MigrationEngine {
       if (!(e instanceof Failure && e.status === 409 && this.locked))
         this.db.put("safe_mode", true);
     }
+    return incidents;
   }
 }

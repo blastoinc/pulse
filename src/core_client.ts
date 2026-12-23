@@ -33,30 +33,105 @@ export function endpoint(input: unknown) {
     throw new Failure(400, "Use an HTTPS origin");
   return parsed.origin;
 }
-async function call(
+export async function serviceRequest(
   base: string,
   path: string,
   token?: string,
   payload?: unknown,
+  pulse = false,
 ) {
-  const response = await fetch(endpoint(base) + path, {
+  return fetch(endpoint(base) + path, {
     method: payload ? "POST" : "GET",
     redirect: "error",
-    signal: AbortSignal.timeout(10000),
+    signal: AbortSignal.timeout(pulse ? 5000 : 10000),
     headers: {
       "Content-Type": "application/json",
+      ...(pulse ? { "X-Blasto-Surface": "pulse" } : {}),
       ...(token ? { Authorization: "Bearer " + token } : {}),
     },
     body: payload ? JSON.stringify(payload) : undefined,
   });
+}
+async function call(base: string, path: string, token?: string, payload?: unknown) {
+  const response = await serviceRequest(base, path, token, payload);
   if (!response.ok) throw new Error("Service unavailable");
   return response;
+}
+let warnedInviteOverride = false;
+
+export class SignupError extends Failure {
+  retryAfter?: string;
 }
 export class Client {
   env: Config;
   outbox: EmailNotice[] = [];
   constructor(env: Config) {
     this.env = env;
+    if (env.BLASTO_INVITE_CODES?.trim() && !warnedInviteOverride) {
+      warnedInviteOverride = true;
+      console.warn("BLASTO_INVITE_CODES enables offline/CI override mode. Pulse skips Admin invite redemption.");
+    }
+  }
+  private async signup(path: "invites/redeem" | "waitlist", payload: object) {
+    const headers = new Headers({ "Content-Type": "application/json" });
+    const unavailable = path === "invites/redeem"
+      ? new SignupError(503, "INVITE_SERVICE_UNAVAILABLE")
+      : new Failure(503, "signupUnavailable");
+    try {
+      if (path === "invites/redeem") {
+        const secret = this.env.BLASTO_INVITE_SERVICE_SECRET?.trim();
+        if (!secret) throw unavailable;
+        headers.set("X-Blasto-Service-Secret", secret);
+      }
+      const origin = endpoint(this.env.ADMIN_API_URL || this.env.BLASTO_ADMIN_URL || "https://admin.blasto.dev");
+      const response = await fetch(origin + "/api/v1/" + path, {
+        method: "POST",
+        redirect: "manual",
+        signal: AbortSignal.timeout(10000),
+        headers,
+        body: JSON.stringify(payload),
+      });
+      if (response.status === 429) {
+        const error = new SignupError(429, "RATE_LIMITED");
+        const seconds = response.headers.get("Retry-After");
+        if (seconds && /^\d+$/.test(seconds)) error.retryAfter = seconds;
+        throw error;
+      }
+      if (response.status === 401 || response.status === 503) throw unavailable;
+      const body = record(await response.json());
+      if (response.status === 200 && body.ok === true) return record(body.data);
+      if (path === "invites/redeem" && typeof body.error === "string") {
+        const statuses = new Map([
+          ["INVITE_REQUIRED", 400], ["INVITE_INVALID", 404],
+          ["INVITE_REVOKED", 410], ["INVITE_EXPIRED", 410], ["INVITE_EXHAUSTED", 410],
+        ]);
+        if (statuses.get(body.error) === response.status)
+          throw new SignupError(response.status, body.error);
+      }
+    } catch (error) {
+      if (error instanceof SignupError) throw error;
+    }
+    throw unavailable;
+  }
+  async redeem(input: unknown, email: string) {
+    const code = typeof input === "string" ? input.trim().toUpperCase() : "";
+    if (!code) throw new SignupError(400, "INVITE_REQUIRED");
+    const override = this.env.BLASTO_INVITE_CODES;
+    if (override?.trim()) {
+      if (!override.split(",").some((item) => item.trim().toUpperCase() === code))
+        throw new SignupError(404, "INVITE_INVALID");
+      return;
+    }
+    const data = await this.signup("invites/redeem", { code, email, product: "pulse" });
+    if (data.redeemed !== true) throw new SignupError(503, "INVITE_SERVICE_UNAVAILABLE");
+  }
+  async waitlist(payload: object) {
+    const { request } = await this.signup("waitlist", payload);
+    if (request && typeof request === "object" && "id" in request &&
+        typeof request.id === "string" && request.id &&
+        "status" in request && request.status === "pending")
+      return { request: { id: request.id, status: request.status } };
+    throw new Failure(503, "signupUnavailable");
   }
   async askHelp(origin: string, token: string, request: HelpRequest) {
     try {
@@ -83,9 +158,11 @@ export class Client {
     s: Settings,
     lang: Language,
   ) {
+    let incident: "error" | "invariant" | undefined;
     if (s.core_url)
       try {
-        const res = await call(
+        incident = "error";
+        const res = await serviceRequest(
           s.core_url,
           "/api/v1/ai/route",
           s.core_url === endpoint(this.env.CORE_URL)
@@ -99,11 +176,17 @@ export class Client {
             input: r,
           },
         );
+        // A rejected request (including a Core stop or cap) is not a bot failure.
+        if (!res.ok) {
+          if (res.status < 500) incident = undefined;
+          throw new Error();
+        }
+        incident = "invariant";
         const body = record(await res.json());
         const items = record(body.result ?? body).opportunities;
         if (Array.isArray(items) && items.length && items.length <= 20)
           return {
-            source: "core" as const,
+            source: "core" as const, incident: undefined,
             items: items.map((item) =>
               opportunity(record(item), workspace, undefined, lang),
             ),
@@ -111,7 +194,7 @@ export class Client {
       } catch {
         console.warn("Blasto Core unavailable. Using offline research.");
       }
-    return { source: "offline" as const, items: generate(r, workspace, lang) };
+    return { source: "offline" as const, incident, items: generate(r, workspace, lang) };
   }
   async send(bundle: VibeHandoffBundle, s: Settings) {
     if (!s.vibe_url) return { sent: false, bundle };
