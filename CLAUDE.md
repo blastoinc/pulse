@@ -33,3 +33,7 @@ Read spec/service.blastospec and the Core v1 Trust and Guardrails contract befor
 Auth checks account availability before and after Admin redemption. Keep the final check and account writes synchronous. Never retry redemption automatically because each success consumes a use. Keep signup calls separate from authenticated license requests. Forward only public waitlist fields and return only the pending request ID and status. Maintain both v1 waitlist paths and capability flags in spec/service.blastospec.
 
 Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Admin. Send it only to Admin redemption in `X-Blasto-Service-Secret` with manual redirects and no browser headers. Never expose it to clients or commit it. Without the secret or the local/CI override, setup and registration return 503 `INVITE_SERVICE_UNAVAILABLE`. Login and recovery remain available.
+
+## Core safety
+
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. It screens research prompts, including those from scheduled runs.
