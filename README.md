@@ -15,15 +15,15 @@ You have one choice to make, the database:
 
 If you are unsure, keep the recommended option. Choose before you create the owner account, because switching later does not move your data.
 
-> **Status:** the Stack Installer has not been released yet. Until it is, a technical operator can follow [manual setup](docs/SETUP.md#manual-setup).
+Blasto ships as compiled packages, so you never clone a repository or build anything. To run the licensed Docker image on your own server, see [self-hosting](docs/self-hosting.md).
 
 When Pulse is ready, open its address and create the owner account with your email, a password and your invite code.
 
 ## Run locally
 
-This section is for developers.
+This section is for Blasto developers working in this repository.
 
-See [self-hosting](docs/self-hosting.md) for native Node, Docker, MySQL, PostgreSQL and localhost HTTP. Configure a signed commercial license before starting any runtime.
+See [self-hosting](docs/self-hosting.md) for Docker, MySQL, PostgreSQL and localhost HTTP. Configure a signed commercial license before starting any runtime.
 
 Use Node 22 and npm. The development and deployment scripts invoke Wrangler through npx. The default Worker has no runtime packages. Only the Hyperdrive entry point and direct MySQL connections load `mysql2`.
 
@@ -33,6 +33,8 @@ npm run typecheck
 npm test
 npm run dev
 ```
+
+To run the Node server from source, use Node 22.18 or newer and run `node --env-file=.env src/server.ts`. To build and run a local image, use `docker compose up -d --build --pull never`.
 
 Open the local URL and create the owner account. Offline research requires no Core or Vibe keys. License checks still apply.
 

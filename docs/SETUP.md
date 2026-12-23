@@ -13,11 +13,11 @@ Blasto Node is a separate product that installs compute and the AI worker. Pulse
 
 After installation, open Pulse and create the owner account with your invite code. Settings / Setup shows the database in use.
 
-> **Status:** the Stack Installer has not been released yet. Until it is, a technical operator needs to complete the manual setup below.
+To run the licensed Blasto Pulse Docker image on your own server, see [self-hosting](self-hosting.md).
 
 ## Manual setup
 
-The rest of this page is for operators and developers. It lists the settings that the Stack Installer needs to manage.
+The rest of this page is a reference for operators and Blasto developers. The `npm` and `npx wrangler` commands run from this repository and are for Blasto developers. Customers use the compiled packages above.
 
 ### Local development
 
@@ -27,7 +27,7 @@ The first successful setup creates the owner. Complete setup in a restricted env
 
 ## Database
 
-For a manual installation, run `npm run setup` before the first deployment. It asks for a database and updates `wrangler.jsonc`, or `.env` for a self-hosted server. Hyperdrive with MySQL is recommended because it is more reliable than D1. D1 is supported and fine for many cases.
+When deploying from this repository, run `npm run setup` before the first deployment. It asks for a database and updates `wrangler.jsonc`, or `.env` for a self-hosted server. Hyperdrive with MySQL is recommended because it is more reliable than D1. D1 is supported and fine for many cases.
 
 | Key | Hyperdrive with MySQL (recommended) | D1 |
 | --- | --- | --- |
@@ -49,7 +49,7 @@ npm run setup -- --database d1 --id DATABASE_ID
 
 Keep Hyperdrive caching disabled. Cached reads can return old sessions and permissions. Use a dedicated MySQL database and a user with CREATE, SELECT, INSERT, UPDATE and DELETE. Pulse creates the `pulse_meta` and `pulse_kv` tables on first use. For local development with Hyperdrive, set `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` to a `mysql://` URL before `npm run dev`.
 
-Self-hosted servers cannot use Hyperdrive or D1 bindings. Run `npm run setup -- --database hyperdrive --self-hosted` to select a direct MySQL connection. See [self-hosting](self-hosting.md#persistence-and-mail).
+Self-hosted servers cannot use Hyperdrive or D1 bindings. Set `STORAGE_BACKEND=mysql` and `DATABASE_URL` in `.env` to use a direct MySQL connection. See [self-hosting](self-hosting.md#persistence-and-mail).
 
 An unset `STORAGE_BACKEND` (or `cloudflare`) keeps data in PulseDO storage, so existing Workers need no changes. Switching databases does not move data. An empty database opens owner setup again, so restrict access while you switch.
 
