@@ -207,7 +207,8 @@ test("owner setup presents both databases in each language and theme", async () 
       const page = elements.main.innerHTML;
       assert.ok(page.includes(recommended), lang);
       assert.ok(page.includes(d1Hint), lang);
-      assert.ok(page.indexOf("STORAGE_BACKEND=hyperdrive") < page.indexOf("STORAGE_BACKEND=d1"));
+      assert.ok(page.indexOf(recommended) < page.indexOf(d1Hint), lang);
+      assert.doesNotMatch(page, /STORAGE_BACKEND|DATABASE_URL|npm run/);
     }
   }
 });

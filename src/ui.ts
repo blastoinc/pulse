@@ -524,9 +524,9 @@ export function html(lang: Language, preferred?: Language) {
           name(database.backend) + "</p>" +
           database.options.map((o) =>
             "<p><b>" + name(o.id) + (o.recommended ? " (" + t("recommended") + ")" : "") +
-            "</b><br>" + name(o.id + ".hint") + "<br><code>" + esc(o.setting) + "</code></p>",
+            "</b><br>" + name(o.id + ".hint") + "</p>",
           ).join("") +
-          "<p>" + t("databaseSelfHosted") + "</p><p>" + t("databaseNotice") + "</p>";
+          "<p>" + t("databaseNotice") + "</p>";
       }
       function auth(mode) {
         leaveHealth();

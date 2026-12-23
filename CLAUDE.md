@@ -18,7 +18,7 @@ Keep both src/index.ts and src/server.ts behind src/runtime.ts before PulseApp c
 
 ## Database
 
-Offer D1 and Hyperdrive with MySQL at setup and recommend Hyperdrive with MySQL. Keep the option IDs, bindings and settings in src/storage_options.ts, scripts/setup.js and spec/service.json aligned. Network databases go through hosted() in src/runtime.ts, which stores changes before responding. Import mysql2 only through src/adapters/mysql2.js so the default Worker stays dependency-free. Do not use prepared statements with Hyperdrive. Keep unset STORAGE_BACKEND on existing storage. Cover adapters with test/database_contract.js.
+Offer D1 and Hyperdrive with MySQL at setup and recommend Hyperdrive with MySQL. Keep the option IDs, bindings and settings in src/storage_options.ts, scripts/setup.js and spec/service.json aligned. Network databases go through hosted() in src/runtime.ts, which stores changes before responding. Import mysql2 only through src/adapters/mysql2.js so the default Worker stays dependency-free. Do not use prepared statements with Hyperdrive. Keep unset STORAGE_BACKEND on existing storage. Cover adapters with test/database_contract.js. Keep commands, keys and setting names out of in-app setup copy. Technical setup belongs to blastoinc/stack-installer and the manual sections of docs.
 
 ## Trust and Guardrails
 

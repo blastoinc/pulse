@@ -1,5 +1,7 @@
 # Self-hosting Blasto Pulse
 
+This page is for operators who run Pulse on their own servers. If you are not technical, start with [installation](SETUP.md#install-with-the-blasto-stack-installer). The separate Blasto Stack Installer is intended to handle these steps, but has not been released yet. Blasto Node installs compute and the AI worker.
+
 Obtain a commercial license key and trusted Ed25519 public key from Blasto Inc. Copy .env.example to .env, restrict permissions and fill in the licensing settings. Protect the configuration and system clock. Keep the signing key on Admin. Restrict access until the first owner completes setup.
 
 ## Launch

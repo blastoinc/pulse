@@ -2,7 +2,26 @@
 
 [Blasto Pulse](https://pulse.blasto.dev) helps teams find recurring problems and decide which ones deserve a pilot. It connects Blasto Core research with project planning in Blasto Vibe.
 
+## Install
+
+You do not need technical knowledge to install Blasto Pulse. At most, you need to know the domain you want to use, such as `pulse.example.com`. You should not need to copy or paste keys.
+
+The [Blasto Stack Installer](https://github.com/blastoinc/stack-installer) is a separate product that handles the technical setup, in a window or from the command line. Blasto Node is also separate. It installs compute and the AI worker.
+
+You have one choice to make, the database:
+
+* **Hyperdrive with MySQL (recommended).** More reliable than D1.
+* **D1.** Supported and fine for many cases.
+
+If you are unsure, keep the recommended option. Choose before you create the owner account, because switching later does not move your data.
+
+> **Status:** the Stack Installer has not been released yet. Until it is, a technical operator can follow [manual setup](docs/SETUP.md#manual-setup).
+
+When Pulse is ready, open its address and create the owner account with your email, a password and your invite code.
+
 ## Run locally
+
+This section is for developers.
 
 See [self-hosting](docs/self-hosting.md) for native Node, Docker, MySQL, PostgreSQL and localhost HTTP. Configure a signed commercial license before starting any runtime.
 
@@ -17,22 +36,11 @@ npm run dev
 
 Open the local URL and create the owner account. Offline research requires no Core or Vibe keys. License checks still apply.
 
-## Choose a database
-
-Run `npm run setup` after `npm ci` and before creating the owner account.
-
-| Choice | `STORAGE_BACKEND` | When to use it |
-| --- | --- | --- |
-| Hyperdrive with MySQL (recommended) | `hyperdrive` | More reliable than D1. Uses your own MySQL database. |
-| D1 | `d1` | Supported and fine for many cases. No separate database server. |
-
-Self-hosted servers connect to MySQL directly with `STORAGE_BACKEND=mysql`. Existing Durable Object, SQLite and PostgreSQL installations keep working without changes. See [database setup](docs/SETUP.md#database) for every configuration key.
-
 ## Invite-only signup
 
-Open the local URL and enter an invite code to create the owner account. Additional accounts also require an invite. Existing users can sign in and reset passwords as before. To request an invitation, use the signup form or [join the waitlist](https://blasto.dev/#waitlist).
+Open Pulse and enter an invite code to create the owner account. Additional accounts also require an invite. Existing users can sign in and reset passwords as before. To request an invitation, use the signup form or [join the waitlist](https://blasto.dev/#waitlist).
 
-Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Admin. Send it only to Admin redemption in `X-Blasto-Service-Secret` with manual redirects and no browser headers. Never expose it to clients or commit it. Without the secret or the local/CI override, setup and registration return 503 `INVITE_SERVICE_UNAVAILABLE`. Login and recovery remain available. Admin 401 and 503 also return this 503 error. On 429 `RATE_LIMITED`, wait for the number of seconds in `Retry-After` before trying again.
+For operators: provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Admin. Send it only to Admin redemption in `X-Blasto-Service-Secret` with manual redirects and no browser headers. Never expose it to clients or commit it. Without the secret or the local/CI override, setup and registration return 503 `INVITE_SERVICE_UNAVAILABLE`. Login and recovery remain available. Admin 401 and 503 also return this 503 error. On 429 `RATE_LIMITED`, wait for the number of seconds in `Retry-After` before trying again.
 
 Pulse sends the code, email and product name to Blasto Admin at `ADMIN_API_URL`, falling back to `BLASTO_ADMIN_URL` and then `https://admin.blasto.dev`. Each successful redemption consumes a use. For offline development or CI only, set `BLASTO_INVITE_CODES` locally to a comma-separated list of reusable uppercase codes. Leave it unset in production and keep local values out of Git. Waitlist submissions always require Admin.
 
@@ -52,6 +60,6 @@ The Pulse Score is the rounded weighted mean of five signals on a 0-100 scale. P
 
 A Cloudflare Worker routes requests to one PulseDO, which stores data in the selected database or in its own SQLite storage. PulseApp uses synchronous KV storage with workspace checks on each resource. The same router runs in Node tests with a Map adapter. One instance simplifies cross-account sharing. List operations scan by prefix, so larger installations should benchmark dataset sizes before rollout.
 
-See [setup and API examples](docs/SETUP.md) and the [Blasto v5 service contract](spec/service.json). The JSON API version is 1.
+See [setup, database configuration and API examples](docs/SETUP.md) and the [Blasto v5 service contract](spec/service.json). The JSON API version is 1.
 
 Blasto Inc · [blasto.dev](https://blasto.dev) · [blastoinc/pulse](https://github.com/blastoinc/pulse)
