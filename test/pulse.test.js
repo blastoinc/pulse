@@ -416,6 +416,10 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
         elements.main.innerHTML,
         lang === "es" ? /Guía de configuración/ : /Setup walkthrough/,
       );
+      assert.match(
+        elements.main.innerHTML,
+        lang === "es" ? /Hyperdrive con MySQL \(recomendada\)/ : /Hyperdrive with MySQL \(recommended\)/,
+      );
       await context.page(0);
       assert.match(
         elements.main.innerHTML,

@@ -8,6 +8,36 @@ Use a current Node 22 release. Run `npm ci`, copy `.dev.vars.example` to `.dev.v
 
 The first successful setup creates the owner. Complete setup in a restricted environment before allowing public traffic. After setup, Create workspace registers another account with its own private data. Both steps require an invite code. Email ownership remains unverified. Restrict access and rate-limit auth routes at the edge for a private installation. Confirm the identity of each recipient before sharing.
 
+## Database
+
+Run `npm run setup` before the first deployment. It asks for a database and updates `wrangler.jsonc`, or `.env` for a self-hosted server. Hyperdrive with MySQL is recommended because it is more reliable than D1. D1 is supported and fine for many cases.
+
+| Key | Hyperdrive with MySQL (recommended) | D1 |
+| --- | --- | --- |
+| `vars.STORAGE_BACKEND` | `hyperdrive` | `d1` |
+| Binding | `HYPERDRIVE` in `hyperdrive`, with `id` | `DB` in `d1_databases`, with `database_name` and `database_id` |
+| `main` | `src/hyperdrive.ts` | `src/index.ts` |
+| `compatibility_flags` | `nodejs_compat` | None |
+
+Create the resource first, then pass its ID to setup:
+
+```sh
+npx wrangler hyperdrive create blasto-pulse --caching-disabled \
+  --connection-string="mysql://USER:PASSWORD@HOST:3306/DATABASE"
+npm run setup -- --database hyperdrive --id HYPERDRIVE_ID
+
+npx wrangler d1 create blasto-pulse
+npm run setup -- --database d1 --id DATABASE_ID
+```
+
+Keep Hyperdrive caching disabled. Cached reads can return old sessions and permissions. Use a dedicated MySQL database and a user with CREATE, SELECT, INSERT, UPDATE and DELETE. Pulse creates the `pulse_meta` and `pulse_kv` tables on first use. For local development with Hyperdrive, set `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` to a `mysql://` URL before `npm run dev`.
+
+Self-hosted servers cannot use Hyperdrive or D1 bindings. Run `npm run setup -- --database hyperdrive --self-hosted` to select a direct MySQL connection. See [self-hosting](self-hosting.md#persistence-and-mail).
+
+An unset `STORAGE_BACKEND` (or `cloudflare`) keeps data in PulseDO storage, so existing Workers need no changes. Switching databases does not move data. An empty database opens owner setup again, so restrict access while you switch.
+
+PulseDO remains the single writer. It loads the dataset into memory, applies each request and stores changed keys in one transaction before responding. Keep the dataset well below the 128 MB Worker memory limit. If another writer changed the data, the request returns 409 `STORAGE_CONFLICT` and the next request reloads. An unreachable or misconfigured database returns 503 `STORAGE_UNAVAILABLE`.
+
 ## Deploy
 
 1. Authenticate Wrangler with the intended Cloudflare account. Set the service origins as Worker variables and add credentials with `npx wrangler secret put CORE_API_TOKEN`, repeating for VIBE_API_TOKEN as needed. Use HTTPS origins without paths. Local development also accepts HTTP on localhost.

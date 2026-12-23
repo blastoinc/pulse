@@ -4,9 +4,9 @@
 
 ## Run locally
 
-See [self-hosting](docs/self-hosting.md) for native Node, Docker, PostgreSQL and localhost HTTP. Configure a signed commercial license before starting any runtime.
+See [self-hosting](docs/self-hosting.md) for native Node, Docker, MySQL, PostgreSQL and localhost HTTP. Configure a signed commercial license before starting any runtime.
 
-Use Node 22 and npm. The development and deployment scripts invoke Wrangler through npx. The Worker has no runtime packages.
+Use Node 22 and npm. The development and deployment scripts invoke Wrangler through npx. The default Worker has no runtime packages. Only the Hyperdrive entry point and direct MySQL connections load `mysql2`.
 
 ```sh
 npm ci
@@ -16,6 +16,17 @@ npm run dev
 ```
 
 Open the local URL and create the owner account. Offline research requires no Core or Vibe keys. License checks still apply.
+
+## Choose a database
+
+Run `npm run setup` after `npm ci` and before creating the owner account.
+
+| Choice | `STORAGE_BACKEND` | When to use it |
+| --- | --- | --- |
+| Hyperdrive with MySQL (recommended) | `hyperdrive` | More reliable than D1. Uses your own MySQL database. |
+| D1 | `d1` | Supported and fine for many cases. No separate database server. |
+
+Self-hosted servers connect to MySQL directly with `STORAGE_BACKEND=mysql`. Existing Durable Object, SQLite and PostgreSQL installations keep working without changes. See [database setup](docs/SETUP.md#database) for every configuration key.
 
 ## Invite-only signup
 
@@ -39,7 +50,7 @@ The Pulse Score is the rounded weighted mean of five signals on a 0-100 scale. P
 
 ## Architecture
 
-A Cloudflare Worker routes requests to one SQLite-backed PulseDO. PulseApp uses synchronous KV storage with workspace checks on each resource. The same router runs in Node tests with a Map adapter. One instance simplifies cross-account sharing. List operations scan by prefix, so larger installations should benchmark dataset sizes before rollout.
+A Cloudflare Worker routes requests to one PulseDO, which stores data in the selected database or in its own SQLite storage. PulseApp uses synchronous KV storage with workspace checks on each resource. The same router runs in Node tests with a Map adapter. One instance simplifies cross-account sharing. List operations scan by prefix, so larger installations should benchmark dataset sizes before rollout.
 
 See [setup and API examples](docs/SETUP.md) and the [Blasto v5 service contract](spec/service.json). The JSON API version is 1.
 
