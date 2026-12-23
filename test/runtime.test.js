@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import { generateKeyPairSync, sign } from "node:crypto";
 import "./adapter.js";
 
-const { memory, postgres, sqlite } = await import("../src/adapters/storage.ts");
+const { memory, postgres, postgresSslMode, sqlite } = await import("../src/adapters/storage.ts");
 const { disk, s3 } = await import("../src/adapters/object-storage.ts");
 const { smtp } = await import("../src/adapters/email.ts");
 const { runtime } = await import("../src/runtime.ts");
@@ -98,21 +98,37 @@ test("cookie relaxation needs both HTTP loopback and local mode", async () => {
 test("shared native and Worker gate verifies signatures, grace, lock and renewal", async t => {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const env = {
-    LICENSE_ED25519_PUBLIC_KEY: publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64"),
-    LICENSE_ID: "example", BLASTO_LOCAL_MODE: "true",
+    LICENSE_ED25519_PUBLIC_KEY: publicKey.export({ format: "der", type: "spki" }).toString("base64url"),
+    BLASTO_LICENSE_KEY: "example", LICENSE_TENANT_ID: "tenant", BLASTO_LOCAL_MODE: "true",
   };
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
-  function issue(status, expiresAt = now + 100 * 3600000) {
-    const data = Buffer.from(JSON.stringify({ service: "blasto-pulse", id: "example",
-      issuedAt: now, expiresAt, status }));
-    return { payload: data.toString("base64"), signature: sign(null, data, privateKey).toString("base64") };
+  const iso = time => new Date(time).toISOString();
+  function issue(state, overrides = {}) {
+    const manifest = {
+      license_id: "id", tenant_id: "tenant", plan: "pro",
+      entitlements: { products: ["pulse"] }, offlineGraceHours: 72,
+      issuedAt: iso(now), nextCheckInAt: iso(now + 3600000), expires_at: null,
+      renewUrl: "https://admin.blasto.dev/billing",
+      access: state === "suspended_unpaid" ? state : "active", state, ...overrides,
+    };
+    const payload = Buffer.from(JSON.stringify(manifest)).toString("base64url");
+    const signature = sign(null, Buffer.from(payload), privateKey).toString("base64url");
+    return { ok: true, api_version: "1", ...manifest, signed: payload + "." + signature };
   }
   let result = issue("active");
-  await assert.rejects(verify({ ...result, payload: issue("revoked").payload }, env));
-  t.mock.method(globalThis, "fetch", async () => {
+  const bad = issue("revoked").signed.split(".")[0] + "." + result.signed.split(".")[1];
+  await assert.rejects(verify(bad, env));
+  await assert.rejects(verify(issue("active", { tenant_id: "other" }).signed, env));
+  await assert.rejects(verify(issue("active", { entitlements: { products: ["core"] } }).signed, env));
+  await verify(issue("grace", { entitlements: { products: ["*"] } }).signed, env);
+  let status = 200;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "https://admin.blasto.dev/api/v1/licenses/checkin");
+    assert.equal(init.method, "POST");
+    assert.deepEqual(JSON.parse(init.body), { license_key: "example", tenant_id: "tenant" });
     if (!result) throw Error();
-    return Response.json(result);
+    return Response.json(result, { status });
   });
   const store = memory();
   store.db.put("opp:keep", { title: "saved" });
@@ -120,11 +136,21 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
   const health = () => serve(new Request("http://localhost/api/health"));
   assert.equal((await health()).status, 200);
   result = null;
-  now += 71 * 3600000;
+  now += 72 * 3600000;
   assert.equal((await health()).status, 200);
   now += 3600000;
   assert.equal((await health()).status, 402);
-  for (result of [issue("expired", now), issue("active", now), issue("unpaid"), issue("revoked"), null]) {
+  result = issue("active", { expires_at: iso(now + 3600000) });
+  assert.equal((await health()).status, 200);
+  status = 402;
+  result = { ...issue("suspended_unpaid"), ok: false, code: "LICENSE_SUSPENDED" };
+  now += 60000;
+  assert.equal((await health()).status, 402);
+  assert.equal(store.db.get("_pulse_license"), undefined);
+  status = 200;
+  for (result of [null, issue("expired"), issue("active", { expires_at: iso(now) }),
+    issue("active", { issuedAt: iso(now + 1) }), issue("suspended_unpaid"),
+    issue("revoked"), { signed: bad }, null]) {
     const res = await serve(new Request("http://localhost/api/research/runs", {
       method: "POST", headers: { Origin: "http://localhost:3000" },
     }));
@@ -173,6 +199,15 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
   assert.deepEqual(store.db.get("opp:keep"), { title: "saved" });
 });
 
+test("PostgreSQL prefers TLS by default and honors explicit sslmode", () => {
+  const url = new URL("postgres://localhost/pulse");
+  assert.equal(postgresSslMode(url), "prefer");
+  for (const mode of ["disable", "require", "verify-full"]) {
+    url.searchParams.set("sslmode", mode);
+    assert.equal(postgresSslMode(url), mode);
+  }
+});
+
 test("PostgreSQL persists KV state and rejects stale writers", {
   skip: !process.env.PULSE_TEST_DATABASE_URL,
 }, async () => {
@@ -184,8 +219,11 @@ test("PostgreSQL persists KV state and rejects stale writers", {
   first.flush();
   stale.db.put(key, {});
   assert.throws(() => stale.flush(), /conflict/);
+  assert.deepEqual(stale.db.get(key), record);
+  stale.db.put(key, { retry: true });
+  stale.flush();
   const current = await open();
-  assert.deepEqual(current.db.get(key), record);
+  assert.deepEqual(current.db.get(key), { retry: true });
   current.db.delete(key);
   current.flush();
 });

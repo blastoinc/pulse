@@ -90,7 +90,7 @@
     {
       "service": "blasto-admin",
       "method": "POST",
-      "path": "/api/v1/licenses/check-in",
+      "path": "/api/v1/licenses/checkin",
       "fallback": "signed offline grace then suspension",
       "optional": false
     },

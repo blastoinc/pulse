@@ -18,7 +18,8 @@ export interface Env extends Config {
   PULSE: DurableObjectNamespace;
   EMAIL?: SendEmail;
   ADMIN_PUBLIC_URL?: string;
-  LICENSE_ID?: string;
+  BLASTO_LICENSE_KEY?: string;
+  LICENSE_TENANT_ID?: string;
   LICENSE_ED25519_PUBLIC_KEY?: string;
   LICENSE_OFFLINE_GRACE_HOURS?: string;
   R2_BUCKET?: R2Bucket;

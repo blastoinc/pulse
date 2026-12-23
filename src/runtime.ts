@@ -14,8 +14,8 @@ export function runtime(storage: Storage, config: Partial<Env>) {
         ...config,
         beforeResearchCommit: req => license.beforeCommit(req),
         licenseStatus: () => ({
-          source: "admin", status: "active",
-          expires_at: new Date(license.expiresAt).toISOString(),
+          source: "admin", status: license.status,
+          expires_at: license.expiresAt,
         }),
       }, storage.transaction);
       return app.fetch(request);

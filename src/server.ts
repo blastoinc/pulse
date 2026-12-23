@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import process from "node:process";
 import { smtp } from "./adapters/email.ts";
 import { disk, s3 } from "./adapters/object-storage.ts";
-import { postgres, sqlite } from "./adapters/storage.ts";
+import { postgres, PostgresConflict, sqlite } from "./adapters/storage.ts";
 import { runtime } from "./runtime.ts";
 
 async function start() {
@@ -15,11 +15,12 @@ async function start() {
   const storage = backend === "postgres"
     ? await postgres(env.DATABASE_URL ?? "")
     : await sqlite(env.SQLITE_PATH || "pulse.sqlite");
-  const handle = runtime(storage, {
+  const config = {
     ...env,
     objects: objectBackend === "s3" ? s3(env) : await disk(env.OBJECT_STORAGE_PATH || "objects"),
     MAIL: env.SMTP_HOST ? smtp(env) : undefined,
-  });
+  };
+  let handle = runtime(storage, config);
 
   // Serialize requests so a PostgreSQL flush is a complete request boundary.
   let pending = Promise.resolve();
@@ -51,7 +52,11 @@ async function start() {
         try { return await handle(request); }
         finally {
           try { storage.flush(); }
-          catch { process.exit(1); } // Never serve stale state after losing a write.
+          catch (error) {
+            if (!(error instanceof PostgresConflict)) process.exit(1);
+            handle = runtime(storage, config);
+            return new Response(null, { status: 409 });
+          }
         }
       });
       pending = run.then(() => {}, () => {});

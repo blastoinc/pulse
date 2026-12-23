@@ -6,30 +6,52 @@ import { billing } from "./ui.ts";
 import { cors } from "./local.ts";
 
 type Settings = Config & Partial<Env>;
-type Signed = { payload: string; signature: string };
 type Manifest = {
-  id: string; service: string; status: string;
-  issuedAt: number; expiresAt: number;
+  license_id: string; tenant_id: string;
+  access: string; state: string;
+  issuedAt: string; nextCheckInAt: string; expires_at: string | null;
+  offlineGraceHours: number;
+  entitlements: { products: string[] };
 };
-const bytes = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const encoder = new TextEncoder();
+function bytes(value: string) {
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw Error();
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const decoded = atob(base64);
+  if (btoa(decoded).replace(/=+$/, "") !== base64) throw Error();
+  return Uint8Array.from(decoded, c => c.charCodeAt(0));
+}
 
-export async function verify(signed: Signed, env: Settings): Promise<Manifest> {
-  const key = await crypto.subtle.importKey("raw", bytes(env.LICENSE_ED25519_PUBLIC_KEY!),
+function timestamp(value: string) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(value) ||
+      !Number.isFinite(Date.parse(value))) throw Error();
+  return Date.parse(value);
+}
+
+export async function verify(signed: string, env: Settings): Promise<Manifest> {
+  const parts = signed.split(".");
+  if (parts.length !== 2) throw Error();
+  const key = await crypto.subtle.importKey("spki", bytes(env.LICENSE_ED25519_PUBLIC_KEY!),
     { name: "Ed25519" }, false, ["verify"]);
-  const data = bytes(signed.payload);
-  if (!await crypto.subtle.verify("Ed25519", key, bytes(signed.signature), data))
+  if (!await crypto.subtle.verify("Ed25519", key, bytes(parts[1]), encoder.encode(parts[0])))
     throw Error();
-  const m: Manifest = JSON.parse(new TextDecoder().decode(data));
-  if (!env.LICENSE_ID || m.id !== env.LICENSE_ID || m.service !== "blasto-pulse" ||
-      !Number.isFinite(new Date(m.expiresAt).getTime()) || !Number.isSafeInteger(m.issuedAt) || !Number.isSafeInteger(m.expiresAt) ||
-      m.issuedAt > Date.now() + 30000) throw Error();
+  const m: Manifest = JSON.parse(new TextDecoder().decode(bytes(parts[0])));
+  const products = m.entitlements?.products;
+  if (!m.license_id || !m.tenant_id || (env.LICENSE_TENANT_ID && m.tenant_id !== env.LICENSE_TENANT_ID) ||
+      !Array.isArray(products) || !(products.includes("pulse") || products.includes("*")) ||
+      !Number.isFinite(m.offlineGraceHours) || m.offlineGraceHours < 0) throw Error();
+  timestamp(m.issuedAt);
+  timestamp(m.nextCheckInAt);
+  if (m.expires_at !== null) timestamp(m.expires_at);
   return m;
 }
 
 export class License {
   private checking?: Promise<boolean>;
   private next = 0;
-  expiresAt = 0;
+  expiresAt: string | null = null;
+  private due = 0;
+  get status() { return Date.now() < this.due ? "active" : "grace"; }
   private env: Settings;
   private db: SyncKvStorage;
   private origin = "https://admin.blasto.dev";
@@ -51,34 +73,44 @@ export class License {
     const env = this.env;
     const key = "_pulse_license";
     const grace = Number(env.LICENSE_OFFLINE_GRACE_HOURS ?? 72) * 3600000;
-    if (!this.configured || !env.LICENSE_ID || !env.LICENSE_ED25519_PUBLIC_KEY ||
+    if (!this.configured || !env.BLASTO_LICENSE_KEY || !env.LICENSE_ED25519_PUBLIC_KEY ||
         !Number.isFinite(grace) || grace < 0) return false;
     let res: Response | undefined;
     try {
-      res = await fetch(this.origin + "/api/v1/licenses/check-in", {
+      res = await fetch(this.origin + "/api/v1/licenses/checkin", {
         method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: env.LICENSE_ID, service: "blasto-pulse" }),
+        body: JSON.stringify({ license_key: env.BLASTO_LICENSE_KEY, tenant_id: env.LICENSE_TENANT_ID || undefined }),
       });
     } catch { /* transport failure */ }
-    if (!res || res.status >= 500) {
-      if (!grace) return false;
-      const m = await verify(this.db.get<Signed>(key)!, env);
-      this.expiresAt = m.expiresAt;
-      this.next = Math.min(Date.now() + 30000, m.expiresAt, m.issuedAt + grace);
-      if (m.status !== "active") this.next = 0;
-      return Date.now() < this.next;
+    const offline = !res || res.status >= 500;
+    if (!offline) this.db.delete(key);
+    if (res && !offline && res.status !== 200 && res.status !== 402) return false;
+
+    // Bind cached grants to this installation without storing the license key.
+    const digest = await crypto.subtle.digest("SHA-256", encoder.encode(env.BLASTO_LICENSE_KEY));
+    const binding = Array.from(new Uint8Array(digest)).join(".");
+    let signed: string;
+    if (!res || offline) {
+      const cached = this.db.get<{ binding: string; signed: string }>(key);
+      if (!grace || cached?.binding !== binding) return false;
+      signed = cached.signed;
+    } else {
+      signed = (await res.json() as { signed: string }).signed;
     }
-    // Invalidate prior authorization before processing any definitive answer.
-    this.db.delete(key);
-    if (!res.ok) return false;
-    const signed = await res.json() as Signed;
     const m = await verify(signed, env);
-    this.expiresAt = m.expiresAt;
-    if (m.status !== "active" || m.expiresAt <= Date.now() ||
-        m.issuedAt < Date.now() - 60000) return false;
-    this.db.put(key, { payload: signed.payload, signature: signed.signature });
-    this.next = Math.min(m.expiresAt, Date.now() + 60000, m.issuedAt + grace);
+    const now = Date.now();
+    const due = Date.parse(m.nextCheckInAt);
+    const expiry = m.expires_at === null ? Infinity : Date.parse(m.expires_at);
+    const signedGrace = m.offlineGraceHours * 3600000;
+    const deadline = Math.min(expiry, due + (offline ? Math.min(grace, signedGrace) : signedGrace));
+    if (res?.status === 402 || m.access !== "active" ||
+        (m.state !== "active" && m.state !== "grace") ||
+        Date.parse(m.issuedAt) > now || now >= deadline) return false;
+    if (!offline) this.db.put(key, { binding, signed });
+    this.expiresAt = m.expires_at;
+    this.due = due;
+    this.next = Math.min(deadline, now + (offline ? 30000 : 60000), now < due ? due : Infinity);
     return true;
   }
 

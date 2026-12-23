@@ -21,7 +21,7 @@ These are the wire formats assumed by this repository. Confirm them against your
 | --- | --- | --- |
 | Blasto Core | POST CORE_URL/api/v1/ai/route with api_version, model, task pulse.research and input | Expects an opportunities array directly or under result. Each item needs title and problem. Invalid or unreachable responses use offline generation. |
 | Blasto Vibe | POST VIBE_URL/api/projects/import with api_version, project and markdown | A successful HTTP response confirms import. A missing origin returns the bundle. A failed import returns 502. Check the destination before retrying. |
-| Blasto Admin | POST ADMIN_PUBLIC_URL/api/v1/licenses/check-in | Required signed license. See [self-hosting](self-hosting.md). |
+| Blasto Admin | POST ADMIN_PUBLIC_URL/api/v1/licenses/checkin | Required signed license. See [self-hosting](self-hosting.md). |
 
 Service tokens use bearer authorization and stay bound to the configured origin. Workspace overrides receive no deployment token if the origin changes. Only connect services trusted to handle project data. Research completion notifications are opt-in. Password resets always attempt delivery. Without EMAIL, notices are available only in the running client's in-memory outbox for development and tests. Reset links target pulse.blasto.dev and expire in 30 minutes. For local tests use the fragment on your local origin.
 

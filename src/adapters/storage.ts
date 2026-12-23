@@ -61,6 +61,12 @@ export async function sqlite(path: string): Promise<Storage> {
   };
 }
 
+export function postgresSslMode(url: URL) {
+  return url.searchParams.get("sslmode") || "prefer";
+}
+
+export class PostgresConflict extends Error {}
+
 // One writer per installation. A revision conflict stops stale writers.
 export async function postgres(url: string): Promise<Storage> {
   if (!/^postgres(ql)?:\/\//.test(url)) throw Error("DATABASE_URL");
@@ -70,7 +76,7 @@ export async function postgres(url: string): Promise<Storage> {
     PGHOST: dbUrl.hostname.replace(/^\[|\]$/g, ""), PGPORT: dbUrl.port || "5432",
     PGUSER: decodeURIComponent(dbUrl.username), PGPASSWORD: decodeURIComponent(dbUrl.password),
     PGDATABASE: decodeURIComponent(dbUrl.pathname.slice(1)),
-    PGSSLMODE: dbUrl.searchParams.get("sslmode") || "verify-full",
+    PGSSLMODE: postgresSslMode(dbUrl),
     PGSSLROOTCERT: dbUrl.searchParams.get("sslrootcert") || "/etc/ssl/certs/ca-certificates.crt",
   };
   const query = (input: string) => execFileSync("psql", ["-XqAt", "-v", "ON_ERROR_STOP=1"], {
@@ -95,7 +101,15 @@ export async function postgres(url: string): Promise<Storage> {
       const result = query(`UPDATE pulse_state SET revision=revision+1,
         entries=convert_from(decode('${hex}','hex'),'UTF8')::json
         WHERE id=1 AND revision=${version} RETURNING revision;`);
-      if (Number(result) !== version + 1) throw Error("Postgres write conflict");
+      if (Number(result) !== version + 1) {
+        const [revision, entries] = JSON.parse(query(
+          "SELECT json_build_array(revision,entries) FROM pulse_state WHERE id=1;"));
+        data.clear();
+        for (const [k, v] of entries) data.set(k, v);
+        version = Number(revision);
+        saved = JSON.stringify([...data]);
+        throw new PostgresConflict("Postgres write conflict");
+      }
       version++;
       saved = value;
     },
