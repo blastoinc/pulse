@@ -43,6 +43,7 @@ import {
 import { translate } from "./i18n/catalog.ts";
 import { reportIncident, trustRoute, TrustFailure, type CoreLink } from "./trust.ts";
 import { html } from "./ui.ts";
+import { databaseSetup } from "./storage_options.ts";
 
 function json(body: object, status = 200, cookie?: string) {
   return Response.json(
@@ -283,6 +284,7 @@ export class PulseApp {
         {
           error: translate(lang, "Sign in required"),
           setup_required: !db.get("owner"),
+          ...(db.get("owner") ? {} : { database: databaseSetup(this.client.env.STORAGE_BACKEND) }),
         },
         401,
       );
@@ -426,6 +428,7 @@ export class PulseApp {
       if (p === "/api/license/status") return json({ license });
       return json({
         license,
+        database: databaseSetup(env.STORAGE_BACKEND),
         checklist: {
           owner: !!db.get("owner"),
           core: !!settings.core_url,

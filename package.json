@@ -3,14 +3,18 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "setup": "node scripts/setup.js",
     "dev": "npx wrangler dev",
-    "deploy": "npx wrangler deploy",
+    "deploy": "npx wrangler deploy --minify",
     "typecheck": "tsc --noEmit",
     "test:i18n": "node --test test/i18n.test.js",
-    "test": "node --test test/pulse.test.js test/migrations.test.js test/runtime.test.js"
+    "test": "node --test test/pulse.test.js test/migrations.test.js test/runtime.test.js test/database.test.js"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",
     "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "mysql2": "3.27.0"
   }
 }

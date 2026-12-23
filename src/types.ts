@@ -3,15 +3,17 @@ import type { Language } from "./i18n/languages.ts";
 export interface Config {
   ADMIN_API_URL?: string;
   BLASTO_ADMIN_URL?: string;
+  /** @deprecated Use ADMIN_API_URL for license status checks. */
+  ADMIN_URL?: string;
+  ADMIN_API_TOKEN?: string;
   BLASTO_INVITE_SERVICE_SECRET?: string;
   BLASTO_INVITE_CODES?: string;
   CORE_URL?: string;
   CORE_API_TOKEN?: string;
   VIBE_URL?: string;
   VIBE_API_TOKEN?: string;
-  ADMIN_URL?: string;
-  ADMIN_API_TOKEN?: string;
   BLASTO_LOCAL_MODE?: string;
+  STORAGE_BACKEND?: string;
   licenseStatus?: () => LicenseStatus;
   beforeResearchCommit?: (request: Request) => Promise<Response | undefined>;
   MAIL?: (from: string, to: string, raw: string) => Promise<void>;
@@ -28,6 +30,8 @@ export interface Env extends Config {
   LICENSE_ED25519_PUBLIC_KEY?: string;
   LICENSE_OFFLINE_GRACE_HOURS?: string;
   R2_BUCKET?: R2Bucket;
+  DB?: D1Database;
+  HYPERDRIVE?: Hyperdrive;
 }
 export interface Settings {
   core_url: string;

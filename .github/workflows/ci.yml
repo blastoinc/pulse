@@ -14,7 +14,22 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm run test:i18n
-      - name: Run Node tests with an isolated PostgreSQL database
+      - name: Verify compiled-only distribution
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: node scripts/verify-compiled.mjs
+      - name: Start an isolated MySQL database
+        run: |
+          MYSQL_ROOT_PASSWORD=$(openssl rand -hex 24)
+          echo "::add-mask::$MYSQL_ROOT_PASSWORD"
+          export MYSQL_ROOT_PASSWORD
+          docker run -d --name pulse-mysql -e MYSQL_ROOT_PASSWORD -e MYSQL_DATABASE=pulse -p 127.0.0.1:3306:3306 mysql:8.4
+          for attempt in {1..60}; do
+            docker exec pulse-mysql mysqladmin ping -h 127.0.0.1 --silent && break
+            sleep 1
+          done
+          echo "PULSE_TEST_MYSQL_URL=mysql://root:$MYSQL_ROOT_PASSWORD@127.0.0.1:3306/pulse?sslmode=disable" >> "$GITHUB_ENV"
+      - name: Run Node tests with isolated PostgreSQL and MySQL databases
         run: |
           export POSTGRES_PASSWORD=$(openssl rand -hex 24)
           docker run -d --name pulse-db -e POSTGRES_PASSWORD -p 127.0.0.1:5432:5432 postgres:16
@@ -35,3 +50,33 @@ jobs:
           test "$status" = 402
           grep -q LICENSE_SUSPENDED response.json
           docker stop pulse-ci
+      - name: Verify packaged Node server connects to MySQL directly
+        run: |
+          docker run -d --name pulse-ci-mysql --network host -e PORT=18081 -e BLASTO_LOCAL_MODE=true \
+            -e STORAGE_BACKEND=mysql -e DATABASE_URL="$PULSE_TEST_MYSQL_URL" pulse-ci
+          trap 'docker logs pulse-ci-mysql && docker rm -f pulse-ci-mysql' EXIT
+          curl --retry 15 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:18081/healthz
+          # An unreachable database returns 503 before the license check.
+          test "$(curl -sS -o response.json -w '%{http_code}' http://127.0.0.1:18081/api/health)" = 402
+      - name: Verify both database choices in the Workers runtime
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          export CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE="${PULSE_TEST_MYSQL_URL%%\?*}"
+          trap 'tail -n 80 wrangler-*.log' EXIT
+          npm run setup -- --database d1 --id 00000000-0000-0000-0000-000000000000
+          cp wrangler.jsonc ci-d1.jsonc
+          npm run setup -- --database hyperdrive --id 00000000000000000000000000000000
+          cp wrangler.jsonc ci-hyperdrive.jsonc
+          start() {
+            npx --yes wrangler@4 dev "${@:3}" --port "$2" --persist-to "$RUNNER_TEMP/$1" > "wrangler-$1.log" 2>&1 &
+            curl --retry 60 --retry-all-errors --retry-delay 1 -fsS "http://127.0.0.1:$2/healthz"
+          }
+          start d1 8787 -c ci-d1.jsonc
+          start hyperdrive 8788 -c ci-hyperdrive.jsonc
+          start contract 8789 test/worker.js -c ci-hyperdrive.jsonc
+          for port in 8787 8788; do
+            test "$(curl -sS -o response.json -w '%{http_code}' "http://127.0.0.1:$port/api/health")" = 402
+            grep -q LICENSE_SUSPENDED response.json
+          done
+          curl --max-time 120 --fail-with-body -sS http://127.0.0.1:8789/

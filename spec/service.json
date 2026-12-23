@@ -47,12 +47,36 @@
     }
   },
   "runtime": "Cloudflare Worker or Node 22 (native or Docker)",
+  "distribution": {
+    "policy": "compiled-only",
+    "artifacts": {
+      "docker": "Minified pulse.mjs bundle",
+      "worker": "Minified Wrangler bundle"
+    },
+    "excluded": [
+      "src/",
+      "TypeScript files",
+      "source maps"
+    ],
+    "verification": "scripts/verify-compiled.mjs"
+  },
   "licensing": { "algorithm": "Ed25519", "offline_grace_hours": 72, "http_status": 402, "code": "LICENSE_SUSPENDED", "status": "suspended_unpaid", "renewal_field": "renewUrl" },
   "storage": {
     "binding": "PULSE",
     "class": "PulseDO",
     "engine": "SQLite",
-    "backends": ["cloudflare", "sqlite", "postgres"],
+    "backends": ["cloudflare", "hyperdrive", "d1", "mysql", "sqlite", "postgres"],
+    "setting": "STORAGE_BACKEND",
+    "setup": {
+      "command": "npm run setup",
+      "recommended": "hyperdrive",
+      "options": {
+        "hyperdrive": { "engine": "MySQL", "binding": "HYPERDRIVE", "main": "src/hyperdrive.ts", "compatibility_flags": ["nodejs_compat"], "query_caching": false },
+        "d1": { "engine": "D1", "binding": "DB", "main": "src/index.ts" }
+      },
+      "self_hosted": { "mysql": { "url": "DATABASE_URL", "sslmode": ["verify-full", "require", "disable"] } }
+    },
+    "errors": { "409": "STORAGE_CONFLICT", "503": "STORAGE_UNAVAILABLE" },
     "objects": ["r2", "local", "s3"]
   },
   "authentication": [
@@ -92,6 +116,7 @@
       "service": "blasto-core",
       "method": "POST",
       "path": "/api/v1/ai/route",
+      "notes": "Open-source core-safety (https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. It screens research prompts, including those from scheduled runs.",
       "fallback": "offline research",
       "optional": true
     },
@@ -244,13 +269,15 @@
       "method": "GET",
       "path": "/api/auth/me",
       "authenticated": true,
-      "produces": "application/json"
+      "produces": "application/json",
+      "setup_fields": ["setup_required", "database.backend", "database.options"]
     },
     {
       "method": "GET",
       "path": "/api/setup/walkthrough",
       "authenticated": true,
-      "produces": "application/json"
+      "produces": "application/json",
+      "additional_fields": ["database.backend", "database.options"]
     },
     {
       "method": "GET",
@@ -473,7 +500,7 @@
         "body",
         "keywords"
       ],
-      "app_version": "2026-12-22.1"
+      "app_version": "2026-12-23.1"
     },
     {
       "method": "POST",

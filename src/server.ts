@@ -4,26 +4,53 @@ import process from "node:process";
 import { smtp } from "./adapters/email.ts";
 import { disk, s3 } from "./adapters/object-storage.ts";
 import { postgres, PostgresConflict, sqlite } from "./adapters/storage.ts";
-import { runtime } from "./runtime.ts";
+import { hosted, runtime } from "./runtime.ts";
 
 async function start() {
   const { env } = process;
   const backend = env.STORAGE_BACKEND || "sqlite";
   const objectBackend = env.OBJECT_STORAGE_BACKEND || "local";
-  if (!["postgres", "sqlite"].includes(backend) || !["local", "s3"].includes(objectBackend))
+  if (!["mysql", "postgres", "sqlite"].includes(backend) || !["local", "s3"].includes(objectBackend))
     throw Error("Invalid Node backend");
-  const storage = backend === "postgres"
-    ? await postgres(env.DATABASE_URL ?? "")
-    : await sqlite(env.SQLITE_PATH || "pulse.sqlite");
   const config = {
     ...env,
+    STORAGE_BACKEND: backend,
     objects: objectBackend === "s3" ? s3(env) : await disk(env.OBJECT_STORAGE_PATH || "objects"),
     MAIL: env.SMTP_HOST ? smtp(env) : undefined,
   };
-  let handle = runtime(storage, config);
+  let serve: (request: Request) => Promise<Response>;
+  let close = () => {};
+  if (backend === "mysql") {
+    // Load the driver only when selected so other backends run without installed packages.
+    const { mysql, mysqlUrl } = await import("./adapters/mysql.ts");
+    const { remote } = await import("./adapters/database.ts");
+    const database = mysql(mysqlUrl(env.DATABASE_URL ?? ""));
+    serve = hosted(() => remote(database), config);
+  } else {
+    const storage = backend === "postgres"
+      ? await postgres(env.DATABASE_URL ?? "")
+      : await sqlite(env.SQLITE_PATH || "pulse.sqlite");
+    let handle = runtime(storage, config);
+    // Serialize requests so a PostgreSQL flush is a complete request boundary.
+    let pending = Promise.resolve();
+    serve = request => {
+      const run = pending.then(async () => {
+        try { return await handle(request); }
+        finally {
+          try { storage.flush(); }
+          catch (error) {
+            if (!(error instanceof PostgresConflict)) process.exit(1);
+            handle = runtime(storage, config);
+            return new Response(null, { status: 409 });
+          }
+        }
+      });
+      pending = run.then(() => {}, () => {});
+      return run;
+    };
+    close = storage.close;
+  }
 
-  // Serialize requests so a PostgreSQL flush is a complete request boundary.
-  let pending = Promise.resolve();
   const server = createServer(async (req, res) => {
     try {
       const headers = new Headers();
@@ -48,19 +75,7 @@ async function start() {
       const request = new Request(scheme + "//" + host + req.url, {
         method: req.method, headers, body: length ? Buffer.concat(chunks) : undefined,
       });
-      const run = pending.then(async () => {
-        try { return await handle(request); }
-        finally {
-          try { storage.flush(); }
-          catch (error) {
-            if (!(error instanceof PostgresConflict)) process.exit(1);
-            handle = runtime(storage, config);
-            return new Response(null, { status: 409 });
-          }
-        }
-      });
-      pending = run.then(() => {}, () => {});
-      const response = await run;
+      const response = await serve(request);
       const body = new Uint8Array(await response.arrayBuffer());
       res.writeHead(response.status, Object.fromEntries(response.headers));
       res.end(body);
@@ -70,7 +85,7 @@ async function start() {
     }
   });
   server.listen(Number(env.PORT || 8080), env.HOST || "127.0.0.1");
-  const shutdown = () => server.close(() => { storage.close(); process.exit(0); });
+  const shutdown = () => server.close(() => { close(); process.exit(0); });
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
 }
