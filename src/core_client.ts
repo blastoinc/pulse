@@ -218,7 +218,8 @@ export class Client {
   }
   async license(created: number): Promise<LicenseStatus> {
     if (this.env.licenseStatus) return this.env.licenseStatus();
-    if (!this.env.ADMIN_URL) {
+    const adminUrl = this.env.ADMIN_API_URL || this.env.BLASTO_ADMIN_URL || this.env.ADMIN_URL;
+    if (!adminUrl) {
       const end = created + 14 * 86400000;
       return {
         source: "local",
@@ -228,7 +229,7 @@ export class Client {
     }
     try {
       const res = await call(
-        this.env.ADMIN_URL,
+        adminUrl,
         "/api/license/status?service=blasto-pulse",
         this.env.ADMIN_API_TOKEN,
       );

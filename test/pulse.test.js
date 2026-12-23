@@ -280,7 +280,7 @@ test("worksheet defaults, partial updates, Markdown and both Vibe modes", async 
   assert.match(bundle.markdown, /Ask ten clinics/);
   assert.equal(bundle.project.worksheets[0].completion_pct, 50);
 });
-test("license, walkthrough and settings", async (t) => {
+test("license, walkthrough and settings", async () => {
   const { call, setup } = fixture(),
     token = await setup();
   assert.equal(
@@ -306,15 +306,28 @@ test("license, walkthrough and settings", async (t) => {
     email: false,
     license: true,
   });
-  const live = fixture({ ADMIN_URL: "https://admin.blasto.dev" });
-  t.mock.method(globalThis, "fetch", async () =>
+});
+
+test("license status prefers ADMIN_API_URL and accepts both legacy origins", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
     Response.json({ status: "active" }),
   );
-  assert.equal(
-    (await live.call("license/status", null, await live.setup())).license
-      .status,
-    "active",
-  );
+  const ADMIN_API_URL = "https://admin.example.org";
+  const BLASTO_ADMIN_URL = "https://blasto.example.org";
+  const ADMIN_URL = "https://legacy.example.org";
+  for (const [env, origin] of [
+    [{ ADMIN_API_URL, BLASTO_ADMIN_URL, ADMIN_URL }, ADMIN_API_URL],
+    [{ BLASTO_ADMIN_URL, ADMIN_URL }, BLASTO_ADMIN_URL],
+    [{ ADMIN_URL }, ADMIN_URL],
+  ]) {
+    const { call, setup } = fixture({ ...env, ADMIN_API_TOKEN: "fixture-token" });
+    const { license } = await call("license/status", null, await setup());
+    assert.equal(license.source, "admin");
+    assert.equal(license.status, "active");
+    const [url, init] = fetch.mock.calls.at(-1).arguments;
+    assert.equal(url, origin + "/api/license/status?service=blasto-pulse");
+    assert.equal(init.headers.Authorization, "Bearer fixture-token");
+  }
 });
 
 test("embedded UI renders all five tabs and creates a worksheet", async () => {
