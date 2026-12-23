@@ -1,6 +1,6 @@
 import { appVersion, articles, excerpts, helpRequest } from "./help.ts";
 import { Auth, address, profile } from "./auth.ts";
-import { Client, endpoint } from "./core_client.ts";
+import { Client, endpoint, SignupError } from "./core_client.ts";
 import {
   bundle,
   input,
@@ -53,6 +53,13 @@ function json(body: object, status = 200, cookie?: string) {
     },
   );
 }
+const isWaitlist = (path: string) =>
+  path === "/api/v1/waitlist" || path === "/api/waitlist";
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
 const missing = () => new Failure(404, "Not found");
 const denied = () => new Failure(403, "Access denied");
 export class PulseApp {
@@ -77,6 +84,8 @@ export class PulseApp {
       languageFromAcceptLanguage(req.headers.get("Accept-Language")) ??
       DEFAULT_LANGUAGE;
     const path = new URL(req.url).pathname;
+    if (isWaitlist(path) && req.method === "OPTIONS")
+      return new Response(null, { status: 204, headers: cors });
     const system = /^\/api\/(migrations|recovery)\//.test(path);
     const error = (message: string, status: number) =>
       json(
@@ -100,6 +109,19 @@ export class PulseApp {
         if (write) this.writing--;
       }
     } catch (e) {
+      if (isWaitlist(path) || e instanceof SignupError) {
+        const failure = e instanceof Failure ? e : new Failure(500, "Internal error");
+        const message = translate(lang, failure.message);
+        const response = json({
+          ok: false, locale: lang, message,
+          error: e instanceof SignupError ? failure.message : message,
+        }, failure.status);
+        if (e instanceof SignupError && e.retryAfter)
+          response.headers.set("Retry-After", e.retryAfter);
+        if (isWaitlist(path))
+          for (const [key, val] of Object.entries(cors)) response.headers.set(key, val);
+        return response;
+      }
       if (e instanceof Failure) {
         lang = (await this.auth.current(req))?.preferred_language ?? lang;
         return error(translate(lang, e.message), e.status);
@@ -159,12 +181,16 @@ export class PulseApp {
           vibe_import: true,
           licenses: true,
           password_reset: true,
+          invite_codes: true,
+          invite_only_signup: true,
+          waitlist: true,
+          waitlist_enabled: true,
           versioned_migrations: true,
           crash_recovery_rollback: true,
         },
       });
     if (
-      !get &&
+      !get && !(post && isWaitlist(p)) &&
       req.headers.has("origin") &&
       req.headers.get("origin") !== url.origin
     )
@@ -180,6 +206,19 @@ export class PulseApp {
       } catch {
         throw new Failure(400, "Invalid JSON");
       }
+    }
+    if (post && isWaitlist(p)) {
+      const data = await this.client.waitlist({
+        name: required(b.name),
+        email: address(b.email),
+        company: value(b.company),
+        use_case: value(b.use_case),
+        language: normalizeLanguage(b.language) ?? lang,
+        source: value(b.source) || "pulse",
+      });
+      const response = json({ ok: true, data });
+      for (const [key, val] of Object.entries(cors)) response.headers.set(key, val);
+      return response;
     }
     const action = p.match(
       /^\/api\/auth\/(setup|register|login|logout|forgot-password|reset-password)$/,

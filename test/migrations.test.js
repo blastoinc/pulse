@@ -145,7 +145,7 @@ test("watchdog ignores old crashes and detects interrupted boots across restarts
 const base = "https://pulse.blasto.dev";
 async function fixture() {
   const db = new KV(),
-    app = new PulseApp(db);
+    app = new PulseApp(db, { BLASTO_INVITE_CODES: "TEST" });
   async function call(
     path,
     body,
@@ -168,7 +168,7 @@ async function fixture() {
     assert.equal(res.status, status, path + " " + data.error);
     return data;
   }
-  const account = { email: "owner@example.org", password: "example password" };
+  const account = { invite_code: "TEST", email: "owner@example.org", password: "example password" };
   const { token } = await call("auth/setup", account);
   return { app, db, call, token, account };
 }
