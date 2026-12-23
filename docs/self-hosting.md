@@ -6,7 +6,7 @@ Obtain a commercial license key and trusted Ed25519 public key from Blasto Inc. 
 
 ## Launch
 
-In protected deployments, research prompts sent to Blasto Core, including those from scheduled runs, pass through open-source [core-safety](https://github.com/blastoinc/core-safety) at the Core front door.
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. It screens research prompts, including those from scheduled runs.
 
 * Run Pulse from the compiled Blasto packages. Use the [Blasto Stack Installer](https://github.com/blastoinc/stack-installer) or the licensed Blasto Pulse Docker image. You do not need to clone a repository or build anything.
 * For the Docker image, authenticate to Docker Hub, pin PULSE_IMAGE to your approved tag or digest and run `docker compose up -d --no-build`. Compose binds the host port to loopback and persists /data. The image contains only the minified application bundle and system runtime tools, with no TypeScript source or source maps. Minification cannot prevent inspection by a host administrator.

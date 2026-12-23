@@ -108,7 +108,7 @@ Help sends the recent conversation and matching articles to POST /api/help/ask a
 
 ## Trust and Guardrails
 
-In protected deployments, research prompts sent to Blasto Core, including those from scheduled runs, pass through open-source [core-safety](https://github.com/blastoinc/core-safety) at the Core front door.
+Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. It screens research prompts, including those from scheduled runs.
 
 In Settings / Setup, save a personal Core token with `fleet:manage` at the trusted Core origin. This is the same personal connection used for Help. Core enforces tenant, role and MFA checks. Sharing a project gives no access to the owner's connection. Deployment research credentials stay separate. The Health & guardrails tab appears when Core advertises supported v1 controls through `GET /api/capabilities`.
 
