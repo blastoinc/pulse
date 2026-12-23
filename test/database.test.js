@@ -150,7 +150,7 @@ test("setup configures each Worker database and preserves other settings", () =>
   assert.equal(hyperdrive.main, "src/hyperdrive.ts");
   assert.deepEqual(hyperdrive.vars, { STORAGE_BACKEND: "hyperdrive" });
   assert.deepEqual(hyperdrive.hyperdrive, [{ binding: "HYPERDRIVE", id }]);
-  assert.deepEqual(hyperdrive.compatibility_flags, ["nodejs_compat"]);
+  assert.deepEqual(hyperdrive.compatibility_flags, ["global_fetch_strictly_public", "fetch_redirect_error", "nodejs_compat"]);
   assert.deepEqual(hyperdrive.durable_objects, original.durable_objects);
   assert.deepEqual(hyperdrive.migrations, original.migrations);
   assert.match(text, /send_email/);
