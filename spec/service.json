@@ -47,6 +47,19 @@
     }
   },
   "runtime": "Cloudflare Worker or Node 22 (native or Docker)",
+  "distribution": {
+    "policy": "compiled-only",
+    "artifacts": {
+      "docker": "Minified pulse.mjs bundle",
+      "worker": "Minified Wrangler bundle"
+    },
+    "excluded": [
+      "src/",
+      "TypeScript files",
+      "source maps"
+    ],
+    "verification": "scripts/verify-compiled.mjs"
+  },
   "licensing": { "algorithm": "Ed25519", "offline_grace_hours": 72, "http_status": 402, "code": "LICENSE_SUSPENDED", "status": "suspended_unpaid", "renewal_field": "renewUrl" },
   "storage": {
     "binding": "PULSE",
