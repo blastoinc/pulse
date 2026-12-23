@@ -6,7 +6,7 @@ Use test/pulse.test.js for offline regression coverage. Mock external calls and 
 
 ## Internationalization
 
-Every PR must localize all user-facing copy in both en and es under src/i18n/locales with 100% key and placeholder parity. Use src/i18n/datetime.ts for English and Spanish dates and times. Never hardcode English formats or display raw ISO timestamps. Preserve API v1 values and preference precedence from spec/i18n.json. Run npm run test:i18n on Node 22 and verify both languages in both themes.
+Every PR must localize all user-facing copy in both en and es under src/i18n/locales with 100% key and placeholder parity. Use src/i18n/datetime.ts for English and Spanish dates and times. Never hardcode English formats or display raw ISO timestamps. Preserve API v1 values and preference precedence from spec/i18n.blastospec. Run npm run test:i18n on Node 22 and verify both languages in both themes.
 
 ## Help and documentation
 
@@ -18,18 +18,18 @@ Keep both src/index.ts and src/server.ts behind src/runtime.ts before PulseApp c
 
 ## Compiled-only distribution
 
-Ship customers only compiled, minified bundles through the Docker image and Cloudflare Worker. Never include src/, TypeScript files or source maps. Copy only pulse.mjs from the build stage into the Docker runtime stage. Keep minify true and upload_source_maps false in wrangler.jsonc and deploy with --minify. CI enforces this with scripts/verify-compiled.mjs. Update the check and distribution in spec/service.json together with any packaging change.
+Ship customers only compiled, minified bundles through the Docker image and Cloudflare Worker. Never include src/, TypeScript files or source maps. Copy only pulse.mjs from the build stage into the Docker runtime stage. Keep minify true and upload_source_maps false in wrangler.jsonc and deploy with --minify. CI enforces this with scripts/verify-compiled.mjs. Update the check and distribution in spec/service.blastospec together with any packaging change.
 
 ## Database
 
-Offer D1 and Hyperdrive with MySQL at setup and recommend Hyperdrive with MySQL. Keep the option IDs, bindings and settings in src/storage_options.ts, scripts/setup.js and spec/service.json aligned. Network databases go through hosted() in src/runtime.ts, which stores changes before responding. Import mysql2 only through src/adapters/mysql2.js so the default Worker stays dependency-free. Do not use prepared statements with Hyperdrive. Keep unset STORAGE_BACKEND on existing storage. Cover adapters with test/database_contract.js. Keep commands, keys and setting names out of in-app setup copy. Technical setup belongs to blastoinc/stack-installer and the manual sections of docs.
+Offer D1 and Hyperdrive with MySQL at setup and recommend Hyperdrive with MySQL. Keep the option IDs, bindings and settings in src/storage_options.ts, scripts/setup.js and spec/service.blastospec aligned. Network databases go through hosted() in src/runtime.ts, which stores changes before responding. Import mysql2 only through src/adapters/mysql2.js so the default Worker stays dependency-free. Do not use prepared statements with Hyperdrive. Keep unset STORAGE_BACKEND on existing storage. Cover adapters with test/database_contract.js. Keep commands, keys and setting names out of in-app setup copy. Technical setup belongs to blastoinc/stack-installer and the manual sections of docs.
 
 ## Trust and Guardrails
 
-Read spec/service.json and the Core v1 Trust and Guardrails contract before changing src/trust.ts. Keep Pulse API 1 separate from Core discovery and v1 envelopes. Preserve the per-account Core connection, explicit bot mapping and exact task scope verification. Keep credentials out of URLs, exports, snapshots and browser storage. Test with mocked Core responses including partial capabilities, failures and redacted data.
+Read spec/service.blastospec and the Core v1 Trust and Guardrails contract before changing src/trust.ts. Keep Pulse API 1 separate from Core discovery and v1 envelopes. Preserve the per-account Core connection, explicit bot mapping and exact task scope verification. Keep credentials out of URLs, exports, snapshots and browser storage. Test with mocked Core responses including partial capabilities, failures and redacted data.
 
 ## Signup and waitlist
 
-Auth checks account availability before and after Admin redemption. Keep the final check and account writes synchronous. Never retry redemption automatically because each success consumes a use. Keep signup calls separate from authenticated license requests. Forward only public waitlist fields and return only the pending request ID and status. Maintain both v1 waitlist paths and capability flags in spec/service.json.
+Auth checks account availability before and after Admin redemption. Keep the final check and account writes synchronous. Never retry redemption automatically because each success consumes a use. Keep signup calls separate from authenticated license requests. Forward only public waitlist fields and return only the pending request ID and status. Maintain both v1 waitlist paths and capability flags in spec/service.blastospec.
 
 Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Admin. Send it only to Admin redemption in `X-Blasto-Service-Secret` with manual redirects and no browser headers. Never expose it to clients or commit it. Without the secret or the local/CI override, setup and registration return 503 `INVITE_SERVICE_UNAVAILABLE`. Login and recovery remain available.

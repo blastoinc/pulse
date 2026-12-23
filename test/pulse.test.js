@@ -536,9 +536,9 @@ test("language negotiation, account precedence and shared project isolation", as
 test("frozen articles have bilingual parity and ranked accent-insensitive matches", async () => {
   const { articles, retrieve, tokens, appVersion } = await import("../src/help.ts");
   const { readFileSync } = await import("node:fs");
-  const spec = JSON.parse(readFileSync("spec/service.json", "utf8"));
+  const spec = JSON.parse(readFileSync("spec/service.blastospec", "utf8"));
   assert.equal(spec.endpoints.find(e => e.path === "/api/help/docs").app_version, appVersion);
-  assert.deepEqual(spec.i18n, JSON.parse(readFileSync("spec/i18n.json", "utf8")));
+  assert.deepEqual(spec.i18n, JSON.parse(readFileSync("spec/i18n.blastospec", "utf8")));
   const en = articles("en"), es = articles("es");
   assert.equal(new Set(en.map(d => d.id)).size, 6);
   assert.deepEqual(en.map(d => d.id), es.map(d => d.id));
