@@ -116,6 +116,7 @@
       "service": "blasto-core",
       "method": "POST",
       "path": "/api/v1/ai/route",
+      "notes": "In protected deployments, research prompts sent to Blasto Core, including those from scheduled runs, pass through open-source core-safety (https://github.com/blastoinc/core-safety) at the Core front door.",
       "fallback": "offline research",
       "optional": true
     },

@@ -6,6 +6,8 @@ Obtain a commercial license key and trusted Ed25519 public key from Blasto Inc. 
 
 ## Launch
 
+In protected deployments, research prompts sent to Blasto Core, including those from scheduled runs, pass through open-source [core-safety](https://github.com/blastoinc/core-safety) at the Core front door.
+
 * Run Pulse from the compiled Blasto packages. Use the [Blasto Stack Installer](https://github.com/blastoinc/stack-installer) or the licensed Blasto Pulse Docker image. You do not need to clone a repository or build anything.
 * For the Docker image, authenticate to Docker Hub, pin PULSE_IMAGE to your approved tag or digest and run `docker compose up -d --no-build`. Compose binds the host port to loopback and persists /data. The image contains only the minified application bundle and system runtime tools, with no TypeScript source or source maps. Minification cannot prevent inspection by a host administrator.
 * On a VPS, AWS or Kubernetes, use one instance with persistent writable storage owned by UID 1000. Use a recreate deployment strategy. Terminate HTTPS at a trusted reverse proxy, preserve the external Host and Origin and restrict direct backend access. Limit body sizes and rate-limit authentication. SIGTERM and SIGINT drain HTTP connections. GET /healthz reports process liveness even while suspended. GET /api/health requires a valid license.

@@ -35,3 +35,7 @@ Follow the Blasto Core v1 contract in blastoinc/core/spec/trust-guardrails.blast
 Keep setup and registration gated by server-side Admin redemption. Preserve invite-free login and recovery. Use BLASTO_INVITE_CODES only in local or CI fixtures and mock Admin for redemption and waitlist tests. Limit public signup CORS to the two waitlist paths documented in spec/service.json.
 
 Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Admin. Send it only to Admin redemption in `X-Blasto-Service-Secret` with manual redirects and no browser headers. Never expose it to clients or commit it. Without the secret or the local/CI override, setup and registration return 503 `INVITE_SERVICE_UNAVAILABLE`. Login and recovery remain available.
+
+## Core safety
+
+In protected deployments, research prompts sent to Blasto Core, including those from scheduled runs, pass through open-source [core-safety](https://github.com/blastoinc/core-safety) at the Core front door.

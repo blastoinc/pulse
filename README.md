@@ -60,6 +60,8 @@ The Pulse Score is the rounded weighted mean of five signals on a 0-100 scale. P
 
 ## Architecture
 
+In protected deployments, research prompts sent to Blasto Core, including those from scheduled runs, pass through open-source [core-safety](https://github.com/blastoinc/core-safety) at the Core front door.
+
 A Cloudflare Worker routes requests to one PulseDO, which stores data in the selected database or in its own SQLite storage. PulseApp uses synchronous KV storage with workspace checks on each resource. The same router runs in Node tests with a Map adapter. One instance simplifies cross-account sharing. List operations scan by prefix, so larger installations should benchmark dataset sizes before rollout.
 
 See [setup, database configuration and API examples](docs/SETUP.md) and the [Blasto v5 service contract](spec/service.json). The JSON API version is 1.
