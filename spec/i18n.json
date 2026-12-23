@@ -18,6 +18,7 @@
     "GET /api/settings": "settings.locale is effective. settings.preferred_language is the optional saved account preference.",
     "PATCH /api/settings": "Accept optional preferred_language or locale alias. Normalize supported regional tags and reject unsupported preferences with 400.",
     "GET /api/help/docs": "Use lang, saved preference, Accept-Language, then en. Both bundled catalogs share stable article IDs.",
-    "POST /api/help/ask": "Use language, saved preference, Accept-Language, then en for retrieval, citations and fallback. Preserve role, platform and product values."
+    "POST /api/help/ask": "Use language, saved preference, Accept-Language, then en for retrieval, citations and fallback. Preserve role, platform and product values.",
+    "/api/trust/*": "Localize errors by Core code and preserve wire enums. Format instants, usage and thresholds in the active locale. Exports preserve Core wire values."
   }
 }

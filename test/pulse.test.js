@@ -635,6 +635,262 @@ test("help delegates only with the caller's origin-bound token and local docs", 
   assert.equal(requests.length, 3);
 });
 
+const coreOrigin = "https://core.blasto.dev";
+const trustBlock = {
+  api_version: "v1", base: "/api/trust", risk_tiers: true, approvals: true,
+  hard_caps: true, audit: true, undo: true, scoped_leases: true,
+  secret_redaction: true, kill_switch: true, dry_run: true, circuit_breakers: true,
+};
+function mockTrust(t) {
+  const calls = [];
+  const core = {
+    calls, block: trustBlock, version: "2026-12-22", reply: () => ({}),
+    research: () => Response.json({ opportunities: [manual] }),
+  };
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const path = url.slice(coreOrigin.length);
+    calls.push({ url, path, ...init, body: init.body && JSON.parse(init.body) });
+    if (path === "/api/capabilities") return Response.json({
+      api_version: core.version, capabilities: { trust_guardrails: core.block },
+    });
+    if (path === "/api/v1/ai/route") return core.research();
+    const result = core.reply(path.split("?")[0]);
+    if (result instanceof Response) return result;
+    return Response.json({ ok: true, api_version: "v1", ...result });
+  });
+  return core;
+}
+async function connected(t) {
+  const f = fixture({ CORE_URL: coreOrigin, CORE_API_TOKEN: "deployment" });
+  const token = await f.setup(), personal = crypto.randomUUID();
+  const core = mockTrust(t);
+  await f.call("settings", { core_token: personal, trust_bot_id: "bot/1" }, token, 200, "PATCH");
+  return { ...f, token, personal, core };
+}
+
+test("trust discovery fails closed for old Core, partial flags and shared projects", async (t) => {
+  const { app, call, token, core, personal } = await connected(t);
+  const member = (await call("auth/register", { ...other, invite_code: "TEST" })).token;
+  const { opportunity } = await call("opportunities", manual, token, 201);
+  await call("projects/" + opportunity.id + "/shares", { email: other.email, role: "editor" }, token);
+  await call("trust/audit", null, null, 401);
+  assert.equal((await call("trust/capabilities", null, member)).trust_guardrails, null);
+  await call("trust/kill-switch/pause", { scope: "user" }, member, 503);
+  const stale = await app.fetch(new Request("https://pulse.blasto.dev/api/trust/audit", {
+    headers: { Authorization: "Bearer " + token, "X-Pulse-User": "other" },
+  }));
+  assert.equal(stale.status, 401);
+  assert.equal(core.calls.length, 0);
+  for (const block of [undefined, { ...trustBlock, api_version: "v2" },
+    { ...trustBlock, base: "https://example.org" }]) {
+    core.block = block;
+    assert.equal((await call("trust/capabilities", null, token)).trust_guardrails, null);
+  }
+  core.block = { api_version: "v1", base: "/api/trust", kill_switch: true, audit: "true" };
+  core.version = "1";
+  await call("trust/kill-switch", null, token, 503);
+  core.version = "2026-12-22";
+  await call("trust/audit", null, token, 503);
+  assert.ok(core.calls.every(r => r.path === "/api/capabilities" && !r.headers.Authorization));
+  await call("trust/kill-switch", null, token);
+  const last = core.calls.at(-1);
+  assert.equal(last.headers.Authorization, "Bearer " + personal);
+  assert.equal(last.headers["X-Blasto-Surface"], "pulse");
+  assert.equal(last.redirect, "error");
+  await call("settings", { core_url: "https://example.org" }, token, 200, "PATCH");
+  await call("trust/kill-switch", null, token, 503);
+  assert.equal(core.calls.at(-1), last);
+});
+
+test("automatic signals count occurrences once and preserve offline provenance", async (t) => {
+  const { app, call, token, core, personal, db } = await connected(t);
+  const run = async () => (await call("research/runs", research, token, 201)).run.source;
+  assert.equal(await run(), "core");
+  core.research = () => new Response(null, { status: 429 });
+  assert.equal(await run(), "offline");
+  core.research = () => new Response(null, { status: 502 });
+  assert.equal(await run(), "offline");
+  core.research = () => Response.json({ opportunities: [] });
+  core.reply = () => { throw Error("unavailable"); };
+  assert.equal(await run(), "offline");
+  core.reply = () => ({ tripped: true });
+  assert.equal((await app.fetch(new Request("https://pulse.blasto.dev/api/recovery/crash-report", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: "{}" }))).status, 200);
+  await call("health");
+  await call("health");
+  db.put("boot_pending", true);
+  await new PulseApp(db, app.client.env).fetch(new Request("https://pulse.blasto.dev/api/health"));
+  const signals = core.calls.filter(r => r.path === "/api/trust/breakers/signals");
+  assert.deepEqual(signals.map(r => r.body.signal), ["error", "invariant", "invariant", "invariant"]);
+  for (const r of signals) {
+    assert.equal(r.headers.Authorization, "Bearer " + personal);
+    assert.deepEqual(r.body, { service: "pulse", bot_id: "bot/1", signal: r.body.signal, source: "pulse" });
+  }
+});
+
+test("Core stops, resets, pending decisions and undo are scoped and never replayed", async (t) => {
+  const { call, token, core, personal } = await connected(t);
+  const post = (path, body, status) => call("trust/" + path, body, token, status);
+  for (const scope of ["bot", "user", "store", "org"]) {
+    await post("kill-switch/pause", { scope, scope_id: "one", actor: "other", surface: "admin" });
+    assert.deepEqual(core.calls.at(-1).body, {
+      scope, surface: "pulse", ...(scope === "user" ? {} : { scope_id: "one" }),
+    });
+    await post("kill-switch/resume", { scope, scope_id: "one", reason: " " }, 400);
+    await post("kill-switch/resume", { scope, scope_id: "one", reason: "resolved" });
+  }
+  await post("kill-switch/pause", { scope: "global" }, 400);
+  await post("breakers/r%2F1/reset", {}, 400);
+  await post("breakers/r%2F1/reset", { reason: "resolved" });
+  assert.equal(core.calls.at(-1).path, "/api/trust/breakers/r%2F1/reset");
+  await call("trust/approvals", null, token);
+  assert.equal(core.calls.at(-1).path, "/api/trust/approvals?status=pending&risk_tier=high_risk");
+  for (const path of ["approvals/a%2Fb/approve", "approvals/a/deny", "audit/id/undo"]) {
+    await post(path, { actor: "ignored", undo: "ignored" });
+    assert.deepEqual(core.calls.at(-1).body, { surface: "pulse" });
+    assert.equal(core.calls.at(-1).path, "/api/trust/" + path);
+  }
+  await call("settings", { locale: "es" }, token, 200, "PATCH");
+  core.reply = () => Response.json({
+    ok: false, api_version: "v1", error: personal, code: "breaker_open",
+  }, { status: 409 });
+  const before = core.calls.length;
+  const failure = await post("kill-switch/resume", { scope: "user", reason: "resolved" }, 409);
+  assert.equal(failure.code, "breaker_open");
+  assert.match(failure.error, /disyuntores/);
+  assert.equal(core.calls.length, before + 2);
+});
+
+test("scoped previews verify the original task and discard credentials", async (t) => {
+  const { core, call, token, personal, db } = await connected(t);
+  const lease_token = crypto.randomUUID();
+  const context = { bot_id: "a", task_id: "b", store_id: "c", org_id: "d" };
+  const body = { ...context, lease_token, action: "email.send", payload: { subject: "hello" } };
+  core.reply = path => path.endsWith("/verify")
+    ? { valid: true, lease: { id: "one", lease_token } }
+    : { decision: "approval_required", preview: { subject: "hello", token: personal, lease_token } };
+  const result = await call("trust/dry-run", body, token);
+  assert.deepEqual(result.preview, { subject: "hello" });
+  const [verify, dry] = core.calls.slice(-2);
+  assert.equal(verify.path, "/api/trust/leases/verify");
+  assert.deepEqual(verify.body, { ...context, surface: "pulse", lease_token, scopes: ["email:send"] });
+  assert.equal(dry.path, "/api/trust/dry-run");
+  assert.deepEqual(dry.body, { ...body, surface: "pulse" });
+  assert.ok(core.calls.every(r => !r.url.includes(lease_token)));
+  assert.ok(!JSON.stringify([...db]).includes(lease_token));
+  await call("trust/leases/verify", { ...body, scopes: ["email:*"] }, token, 400);
+  core.reply = () => ({ valid: false });
+  await call("trust/dry-run", body, token, 403);
+  assert.equal(core.calls.at(-1).path, "/api/trust/leases/verify");
+  core.reply = () => ({ preview: { note: personal } });
+  await call("trust/dry-run", { action: "email.send" }, token, 502);
+});
+
+test("search filters survive both audit exports and CSV is private", async (t) => {
+  const { core, call, app, token, personal } = await connected(t);
+  const query = "?actor=a&q=two+words&limit=5";
+  core.reply = () => ({ entries: [{ id: "1", inputs: { password: "hidden" } }] });
+  const audit = await call("trust/audit" + query, null, token);
+  assert.equal(core.calls.at(-1).path, "/api/trust/audit" + query);
+  assert.deepEqual(audit.entries[0].inputs, {});
+  const file = await call("trust/audit/export" + query + "&format=json", null, token);
+  assert.deepEqual(audit.entries, file.entries);
+  const csv = () => app.fetch(new Request(
+    "https://pulse.blasto.dev/api/trust/audit/export" + query + "&format=csv",
+    { headers: { Authorization: "Bearer " + token } },
+  ));
+  core.reply = () => new Response("id\n1", { headers: { "Content-Type": "text/csv" } });
+  const response = await csv();
+  assert.equal(core.calls.at(-1).path, "/api/trust/audit/export" + query + "&format=csv");
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(await response.text(), "id\n1");
+  core.reply = () => new Response(personal, { headers: { "Content-Type": "text/csv" } });
+  assert.equal((await csv()).status, 502);
+});
+
+test("Health polls, deduplicates trips and gates controls in both languages and themes", async (t) => {
+  const { runInNewContext } = await import("node:vm");
+  const { app, token, core } = await connected(t);
+  const base = "https://pulse.blasto.dev";
+  const html = await (await app.fetch(new Request(base))).text();
+  const at = "2026-12-22T18:00:00Z";
+  const alert = { id: "one", at, bot_id: "b", signal: "error", service: "pulse" };
+  const row = { metric: "tokens", scope: "bot", period: "daily", date: "2026-12-22",
+    used: 1000, limit: 1000, remaining: 0 };
+  const entry = { at, actor: "me", action: "caps.update", risk_tier: "write_reversible",
+    decision: "allow", undo: { type: "restore" } };
+  core.reply = path => ({
+    "/api/trust/kill-switch": { stops: [{ scope: "bot", scope_id: "b", at }] },
+    "/api/trust/breakers": {
+      alerts: [alert, alert], rules: [{ ...alert, open: true, threshold: 3, window_seconds: 60 }],
+    },
+    "/api/trust/usage": {
+      headroom: [row], alerts: [75, 90].map(threshold => ({ ...row, threshold })), frozen: true,
+    },
+    "/api/trust/approvals": { approvals: [{
+      id: "a", created_at: at, action: "email.send", risk_tier: "high_risk",
+      status: "pending", preview: { title: "<script>" },
+    }] },
+    "/api/trust/audit": { entries: [
+      { ...entry, id: "a" }, { ...entry, id: "b", undo: null },
+      { ...entry, id: "c", risk_tier: "high_risk" },
+    ] },
+  })[path];
+  const elements = {};
+  const querySelector = key => (elements[key] ??= { value: "" });
+  let poll;
+  const context = {
+    document: { querySelector, documentElement: { classList: { toggle() {} } } },
+    location: { hash: "" }, localStorage: { theme: "light" }, scrollTo() {},
+    setTimeout(fn, ms) { if (ms === 30000) poll = fn; return 1; },
+    clearTimeout() { poll = null; },
+    fetch: (path, opts) => app.fetch(new Request(base + path, {
+      ...opts, headers: { ...opts.headers, Authorization: "Bearer " + token },
+    })),
+  };
+  await runInNewContext(html.split("<script>")[1].split("</script>")[0], context);
+  await context.page(5);
+  for (const dark of [true, false]) {
+    context.theme(dark);
+    for (const lang of ["es", "en"]) {
+      await elements["#language"].onchange({ target: { value: lang } });
+      assert.equal(context.localStorage.theme, dark ? "dark" : "light");
+      assert.match(elements.main.innerHTML, lang === "es" ? /Parada de emergencia/ : /Emergency Stop/);
+      assert.match(elements.main.innerHTML, lang === "es" ? /Simulación/ : /Dry run/);
+      await poll();
+      const panel = id => elements["#trust-" + id].innerHTML;
+      assert.equal(panel("breakers").match(/trust\.stopBot/g).length, 1);
+      assert.match(panel("breakers"), /trust\.reset/);
+      assert.match(panel("stops"), lang === "es" ? /Reanudar/ : /Resume/);
+      assert.match(panel("usage"), /75.*90/s);
+      assert.match(panel("usage"), lang === "es" ? /Ejecución bloqueada/ : /Execution frozen/);
+      assert.match(panel("approvals"), /&lt;script&gt;/);
+      assert.match(panel("approvals"), lang === "es" ? /Aprobar.*Denegar/s : /Approve.*Deny/s);
+      assert.equal(panel("audit").match(/trust\.undo/g).length, 1);
+      assert.doesNotMatch(panel("audit") + panel("approvals") + panel("usage"), /2026-12-22/);
+      assert.ok(core.calls.some(r => r.path === "/api/trust/usage?bot_id=bot%2F1"));
+    }
+  }
+  core.block = { ...trustBlock, secret_redaction: false, kill_switch: false };
+  await context.page(5);
+  assert.doesNotMatch(elements.main.innerHTML, /trust-(audit|stop|preview|approvals)/);
+  await context.page(0);
+  assert.equal(poll, null);
+});
+
+test("cap errors retain current windows and discard upstream messages", async (t) => {
+  const { core, call, token, personal } = await connected(t);
+  const alerts = [{ metric: "spend_usd", threshold: 90 }];
+  core.reply = () => Response.json({
+    ok: false, api_version: "v1", code: "cap_exceeded", error: personal,
+    alerts, frozen: true, metric: "spend_usd", headroom: [], credentials: personal,
+  }, { status: 429 });
+  const result = await call("trust/dry-run", { action: "model.infer" }, token, 429);
+  assert.equal(result.code, "cap_exceeded");
+  assert.deepEqual(result.alerts, alerts);
+  assert.equal(result.frozen, true);
+  assert.ok(!JSON.stringify(result).includes(personal));
+});
+
 test("setup and registration require invites, login does not", async () => {
   const { call } = fixture({ BLASTO_INVITE_CODES: "FIRST, SECOND" });
   const { capabilities } = await call("capabilities");

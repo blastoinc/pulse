@@ -33,22 +33,27 @@ export function endpoint(input: unknown) {
     throw new Failure(400, "Use an HTTPS origin");
   return parsed.origin;
 }
-async function call(
+export async function serviceRequest(
   base: string,
   path: string,
   token?: string,
   payload?: unknown,
+  pulse = false,
 ) {
-  const response = await fetch(endpoint(base) + path, {
+  return fetch(endpoint(base) + path, {
     method: payload ? "POST" : "GET",
     redirect: "error",
-    signal: AbortSignal.timeout(10000),
+    signal: AbortSignal.timeout(pulse ? 5000 : 10000),
     headers: {
       "Content-Type": "application/json",
+      ...(pulse ? { "X-Blasto-Surface": "pulse" } : {}),
       ...(token ? { Authorization: "Bearer " + token } : {}),
     },
     body: payload ? JSON.stringify(payload) : undefined,
   });
+}
+async function call(base: string, path: string, token?: string, payload?: unknown) {
+  const response = await serviceRequest(base, path, token, payload);
   if (!response.ok) throw new Error("Service unavailable");
   return response;
 }
@@ -153,9 +158,11 @@ export class Client {
     s: Settings,
     lang: Language,
   ) {
+    let incident: "error" | "invariant" | undefined;
     if (s.core_url)
       try {
-        const res = await call(
+        incident = "error";
+        const res = await serviceRequest(
           s.core_url,
           "/api/v1/ai/route",
           s.core_url === endpoint(this.env.CORE_URL)
@@ -169,11 +176,17 @@ export class Client {
             input: r,
           },
         );
+        // A rejected request (including a Core stop or cap) is not a bot failure.
+        if (!res.ok) {
+          if (res.status < 500) incident = undefined;
+          throw new Error();
+        }
+        incident = "invariant";
         const body = record(await res.json());
         const items = record(body.result ?? body).opportunities;
         if (Array.isArray(items) && items.length && items.length <= 20)
           return {
-            source: "core" as const,
+            source: "core" as const, incident: undefined,
             items: items.map((item) =>
               opportunity(record(item), workspace, undefined, lang),
             ),
@@ -181,7 +194,7 @@ export class Client {
       } catch {
         console.warn("Blasto Core unavailable. Using offline research.");
       }
-    return { source: "offline" as const, items: generate(r, workspace, lang) };
+    return { source: "offline" as const, incident, items: generate(r, workspace, lang) };
   }
   async send(bundle: VibeHandoffBundle, s: Settings) {
     if (!s.vibe_url) return { sent: false, bundle };

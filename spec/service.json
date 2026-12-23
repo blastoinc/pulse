@@ -42,7 +42,8 @@
       "GET /api/settings": "settings.locale is effective. settings.preferred_language is the optional saved account preference.",
       "PATCH /api/settings": "Accept optional preferred_language or locale alias. Normalize supported regional tags and reject unsupported preferences with 400.",
       "GET /api/help/docs": "Use lang, saved preference, Accept-Language, then en. Both bundled catalogs share stable article IDs.",
-      "POST /api/help/ask": "Use language, saved preference, Accept-Language, then en for retrieval, citations and fallback. Preserve role, platform and product values."
+      "POST /api/help/ask": "Use language, saved preference, Accept-Language, then en for retrieval, citations and fallback. Preserve role, platform and product values.",
+      "/api/trust/*": "Localize errors by Core code and preserve wire enums. Format instants, usage and thresholds in the active locale. Exports preserve Core wire values."
     }
   },
   "runtime": "Cloudflare Worker",
@@ -80,7 +81,8 @@
     "versioned_migrations",
     "crash_recovery_rollback",
     "in_app_docs",
-    "help_assistant"
+    "help_assistant",
+    "trust_guardrails_client"
   ],
   "dependencies": [
     {
@@ -111,6 +113,21 @@
       "authentication": "Per-user bearer bound to core_url",
       "fallback": "Localized bundled excerpts",
       "optional": true
+    },
+    {
+      "service": "blasto-core",
+      "method": "GET",
+      "path": "/api/capabilities",
+      "optional": true,
+      "fallback": "Hide unavailable controls and skip signals"
+    },
+    {
+      "service": "blasto-core",
+      "path": "/api/trust",
+      "contract": "blastoinc/core/spec/trust-guardrails.blasto.json",
+      "optional": true,
+      "authentication": "Origin-bound personal bearer with fleet:manage and X-Blasto-Surface pulse",
+      "api_version": "v1"
     }
   ],
   "mobile_parity": {
@@ -153,7 +170,8 @@
         "waitlist": true,
         "waitlist_enabled": true,
         "in_app_docs": true,
-        "help_assistant": true
+        "help_assistant": true,
+        "trust_guardrails_client": true
       }
     },
     {
@@ -350,7 +368,8 @@
       "authenticated": true,
       "produces": "application/json",
       "additional_fields": [
-        "settings.help_connected"
+        "settings.help_connected",
+        "settings.trust_bot_id"
       ]
     },
     {
@@ -359,10 +378,12 @@
       "authenticated": true,
       "produces": "application/json",
       "additional_fields": [
-        "settings.help_connected"
+        "settings.help_connected",
+        "settings.trust_bot_id"
       ],
       "optional_body": {
-        "core_token": "Write-only personal Blasto Core token. Empty string disconnects. Changing core_url clears the previous token."
+        "core_token": "Write-only personal Blasto Core token. Empty string disconnects. Changing core_url clears the previous token.",
+        "trust_bot_id": "Optional Core bot for automatic Pulse signals. Empty disables reporting. Bound to the personal connection."
       }
     },
     {
@@ -448,7 +469,7 @@
         "body",
         "keywords"
       ],
-      "app_version": "2026-12-22"
+      "app_version": "2026-12-22.1"
     },
     {
       "method": "POST",
@@ -482,6 +503,138 @@
         "category"
       ],
       "fallback": "ai_configured false, provider and model null"
+    },
+    {
+      "method": "GET",
+      "path": "/api/trust/capabilities",
+      "authenticated": true,
+      "produces": "application/json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/trust/breakers",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "circuit_breakers"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trust/breakers/signals",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "circuit_breakers"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trust/breakers/:id/reset",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "circuit_breakers"
+    },
+    {
+      "method": "GET",
+      "path": "/api/trust/kill-switch",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "kill_switch"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trust/kill-switch/pause",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "kill_switch"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trust/kill-switch/resume",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "kill_switch"
+    },
+    {
+      "method": "GET",
+      "path": "/api/trust/usage",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "hard_caps"
+    },
+    {
+      "method": "GET",
+      "path": "/api/trust/caps",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "hard_caps"
+    },
+    {
+      "method": "GET",
+      "path": "/api/trust/approvals",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "approvals"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trust/approvals/:id/approve",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "approvals"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trust/approvals/:id/deny",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "approvals"
+    },
+    {
+      "method": "GET",
+      "path": "/api/trust/audit",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "audit"
+    },
+    {
+      "method": "GET",
+      "path": "/api/trust/audit/export",
+      "authenticated": true,
+      "produces": "application/json or text/csv",
+      "core_flag": "audit"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trust/audit/:id/undo",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "undo"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trust/dry-run",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "dry_run"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trust/leases/verify",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "scoped_leases"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trust/leases/:id/revoke",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "scoped_leases"
+    },
+    {
+      "method": "POST",
+      "path": "/api/trust/redact",
+      "authenticated": true,
+      "produces": "application/json",
+      "core_flag": "secret_redaction"
     }
   ],
   "recovery": {
@@ -493,5 +646,13 @@
     "access": "Service owner only across all workspaces. Health remains public.",
     "scope": "Workspace settings, research runs, opportunities, shares, worksheets and schema history. Empty automatic baselines restore only schema history. Accounts, credentials and sessions remain current. Rollback cannot reinstate revoked shares or elevate current viewers.",
     "watchdog": "Three boot crashes within five minutes trigger automatic rollback and safe mode. Run migrations or restore a verified snapshot to resume writes."
+  },
+  "trust_guardrails": {
+    "discovery": "GET /api/trust/capabilities returns trust_guardrails or null and the optional monitored bot_id. Require Core 2026-12-22 capabilities.trust_guardrails v1 at /api/trust and literal true per feature.",
+    "boundary": "Pulse API 1. Core owns the principal, tenant, stops, grants, usage and audit. Never forward caller identity headers. Project shares convey no access.",
+    "signals": "One source=pulse signal per mapped occurrence. Research failures and failed imports report error, malformed research and watchdog crashes report invariant. Core handles rolling thresholds and pauses. Never signal on reads or retry writes.",
+    "health": "Poll breakers and usage, deduplicate trip IDs, show 75 and 90 percent warnings and frozen windows. Reset open rules before explicit resume. Stop scopes are bot, user, store and org.",
+    "review": "Filter pending high_risk approvals. Only show Undo for write_reversible events with a hook. Pass identical AuditQuery filters to search and export. Redacted previews and audit data require secret_redaction.",
+    "leases": "Use externally issued task leases only with exact scopes and original context. Verify before a leased dry-run. Never store or return lease tokens. No dispatch or commit."
   }
 }
