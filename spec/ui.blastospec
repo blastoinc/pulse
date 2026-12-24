@@ -1,0 +1,37 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-pulse-ui",
+  "repo": "blastoinc/pulse",
+  "revision": 1,
+  "purpose": "Self-contained Pulse UI served by PulseApp. Signed-in tabs are Discover, Opportunities, Worksheets, Settings, Help and, when Trust is available, Health. The UI supports English and Spanish and light and dark themes.",
+  "runtime": ["Browser served by Cloudflare Worker or Node 22"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Keep the UI in src/ui.ts. Do not hardcode English copy or raw ISO timestamps."]
+  },
+  "invariants": [
+    { "id": "tabs", "rule": "Discover creates research runs. Opportunities lists scored projects and Devil's Advocate stress tests. Worksheets save decisions and export Markdown. Settings covers connections, language, sharing and setup.", "severity": "must" },
+    { "id": "help-views", "rule": "Help has docs and assistant views at #help/docs and #help/assistant.", "severity": "must" },
+    { "id": "health-view", "rule": "Health appears only after Trust discovery succeeds. Localize both Health views.", "severity": "must" },
+    { "id": "themes", "rule": "Verify UI changes in both languages and both themes. html lang and ltr direction follow the active language.", "severity": "must" },
+    { "id": "viewer-ui", "rule": "Viewers can read, ask Help and change language. Edit controls stay unavailable.", "severity": "must" },
+    { "id": "session-header", "rule": "Help, settings and Trust requests send X-Pulse-User so a replaced session cannot act as another account.", "severity": "must" },
+    { "id": "billing-lock", "rule": "A 402 LICENSE_SUSPENDED reloads the billing page with a localized lock message and renew link.", "severity": "must" }
+  ],
+  "provides": [
+    {
+      "id": "pulse.ui.v1",
+      "api_version": "1",
+      "capabilities": ["in_app_docs", "help_assistant"],
+      "envelope": { "success_fields": ["api_version"], "error_fields": ["error"], "content_type": "text/html" },
+      "compatibility": { "additive_only": true, "defaults_for_missing_fields": true },
+      "endpoints": [
+        { "method": "GET", "path": "/", "auth": "none", "notes": "Discover, Opportunities, Worksheets, Settings, Help docs, Help assistant and Health screens." }
+      ]
+    }
+  ],
+  "consumes": []
+}

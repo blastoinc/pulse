@@ -1,0 +1,47 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-pulse-help",
+  "repo": "blastoinc/pulse",
+  "revision": 1,
+  "purpose": "Authenticated in-app Help reader and assistant. Six frozen articles ship in both locale catalogs. Retrieval stays local. The assistant uses only the signed-in user's origin-bound Blasto Core token and falls back to bundled excerpts.",
+  "runtime": ["Cloudflare Worker", "Node 22"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Keep article IDs start, core, signals, worksheets, apps and support. Update app_version in src/help.ts and spec/service.blastospec together."]
+  },
+  "invariants": [
+    { "id": "six-articles", "rule": "Ship the six articles in both locale catalogs with matching IDs. Current app_version is 2026-12-24.1.", "severity": "must" },
+    { "id": "language", "rule": "GET /api/help/docs uses lang, saved preference, Accept-Language, then en. POST /api/help/ask uses language the same way.", "severity": "must" },
+    { "id": "ask-shape", "rule": "Messages are 1-24 user or assistant turns with 1-4000 trimmed characters, ending with user. Platform is web, mobile or desktop.", "severity": "must" },
+    { "id": "personal-token", "rule": "Keep the personal Help connection separate from deployment research credentials. Never include credentials in snapshots, chat storage or responses.", "severity": "must" },
+    { "id": "fallback", "rule": "When Core is disconnected or the answer is unusable, return bundled excerpts with ai_configured false and provider and model null.", "severity": "must" },
+    { "id": "routes", "rule": "Preserve #help/docs, #help/assistant and their ?help= equivalents for desktop clients.", "severity": "must" },
+    { "id": "retrieval", "rule": "Rank articles with accent-insensitive BM25. If nothing scores at least 0.3, return the first three articles.", "severity": "must" }
+  ],
+  "provides": [
+    {
+      "id": "pulse.help.v1",
+      "api_version": "1",
+      "capabilities": ["in_app_docs", "help_assistant"],
+      "envelope": { "success_fields": ["ok", "api_version", "service", "language"], "error_fields": ["error"], "content_type": "application/json" },
+      "compatibility": { "additive_only": true, "defaults_for_missing_fields": true },
+      "endpoints": [
+        { "method": "GET", "path": "/api/help/docs", "auth": "bearer_or_session", "response_fields": { "ok": { "type": "boolean" }, "service": { "type": "string" }, "language": { "type": "string" }, "app_version": { "type": "string" }, "articles": { "type": "array" } } },
+        { "method": "POST", "path": "/api/help/ask", "auth": "bearer_or_session", "request_fields": { "messages": { "type": "array", "required": true }, "language": { "type": "string" }, "platform": { "type": "string" }, "page": { "type": "string" } }, "response_fields": { "answer": { "type": "string" }, "citations": { "type": "array" }, "ai_configured": { "type": "boolean" } } }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "blasto-core",
+      "interface": "core.help.v1",
+      "api_version": "1",
+      "required_capabilities": [],
+      "required_endpoints": [{ "method": "POST", "path": "/api/help/ask" }],
+      "fallback_behavior": "Localized bundled excerpts."
+    }
+  ]
+}

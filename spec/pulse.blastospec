@@ -1,0 +1,267 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-pulse",
+  "repo": "blastoinc/pulse",
+  "revision": 1,
+  "purpose": "Blasto Pulse helps teams find recurring workflow problems and decide which ones deserve a pilot. It scores opportunities, plans worksheets and can hand a project to Blasto Vibe. JSON API version 1. Existing product contract: spec/service.blastospec.",
+  "runtime": [
+    "Cloudflare Worker with PulseDO Durable Object",
+    "Node 22 native server or Docker image pulse.mjs"
+  ],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "API v1 fields are backward-compatible and additive. Preserve timestamps, selection values and provenance.",
+      "Clients ignore unknown response fields. Recovery routes use API version 2026-12-22 when requested with X-API-Version.",
+      "Keep spec/service.blastospec and spec/i18n.blastospec as the frozen product contracts used by tests."
+    ]
+  },
+  "architecture": {
+    "boundaries": [
+      "PulseApp owns routing in src/app.ts. Auth lives in src/auth.ts. Research planning lives in src/research.ts. Service calls live in src/core_client.ts.",
+      "One PulseDO instance stores workspace data. Workspace checks apply to every resource. Project shares never grant fleet or Trust access.",
+      "Credentials stay out of URLs, exports, snapshots, browser storage and API responses."
+    ],
+    "storage": {
+      "durable_backends": ["cloudflare", "hyperdrive", "d1", "mysql", "sqlite", "postgres"],
+      "blob_backends": ["r2", "local", "s3"],
+      "worker_local_rules": [
+        "Unset STORAGE_BACKEND keeps existing storage.",
+        "Network databases go through hosted() and store changes before responding.",
+        "The default Worker stays dependency-free. mysql2 loads only through src/adapters/mysql2.js."
+      ]
+    },
+    "auth": {
+      "mechanisms": ["cookie:pulse", "bearer"],
+      "rbac_scopes": ["owner", "member", "viewer", "project-share"],
+      "mfa_methods": ["core_mfa_code"],
+      "invariants": [
+        "Viewers can read, ask Help and change their language. Other writes return 403 readOnly.",
+        "Recovery and migration routes require the service owner."
+      ]
+    },
+    "client_parity": {
+      "counterpart_repo": "blastoinc/pulse-mobile",
+      "rules": [
+        "Mobile uses bearer auth and JSON API version 1, including worksheet export."
+      ]
+    }
+  },
+  "invariants": [
+    {
+      "id": "workspace-isolation",
+      "rule": "Each account has a private workspace. Shared projects grant viewer or editor access to that project only.",
+      "severity": "must"
+    },
+    {
+      "id": "offline-provenance",
+      "rule": "When Core is unavailable, research falls back to deterministic offline estimates with source offline. Offline runs do not collect live customer observations.",
+      "severity": "must"
+    },
+    {
+      "id": "core-safety",
+      "rule": "Open-source core-safety is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests, including scheduled research prompts.",
+      "severity": "must"
+    },
+    {
+      "id": "credentials",
+      "rule": "Never return, log or persist Core tokens, passwords, invite secrets or lease tokens in snapshots, exports or browser storage.",
+      "severity": "must"
+    },
+    {
+      "id": "i18n",
+      "rule": "Localize all user-facing copy in en and es. Use src/i18n/datetime.ts for dates and times. Follow spec/i18n.blastospec.",
+      "severity": "must"
+    },
+    {
+      "id": "licensing",
+      "rule": "A missing, invalid, expired or suspended license returns HTTP 402 LICENSE_SUSPENDED. Offline grace lasts 72 hours after a signed check-in.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "pulse.api.v1",
+      "api_version": "1",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": [
+        "invite_codes",
+        "invite_only_signup",
+        "waitlist",
+        "workspace_isolation",
+        "project_sharing",
+        "password_reset",
+        "pain_mining",
+        "willingness_to_pay",
+        "incumbent_weakness",
+        "workflow_bottlenecks",
+        "regulatory_shifts",
+        "offline_research",
+        "pulse_score",
+        "stress_test",
+        "clarifying_prompts",
+        "planning_worksheets",
+        "markdown_export",
+        "vibe_handoff",
+        "email_notifications",
+        "licensing",
+        "versioned_migrations",
+        "crash_recovery_rollback",
+        "in_app_docs",
+        "help_assistant",
+        "trust_guardrails_client"
+      ],
+      "envelope": {
+        "success_fields": ["api_version"],
+        "error_fields": ["error", "api_version"],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true,
+        "min_supported_version": "1"
+      },
+      "endpoints": [
+        { "method": "GET", "path": "/healthz", "auth": "none", "notes": "Liveness. Returns ok true." },
+        { "method": "GET", "path": "/", "auth": "none", "notes": "Self-contained HTML UI." },
+        { "method": "GET", "path": "/api/health", "auth": "none", "response_fields": { "ok": { "type": "boolean" }, "service": { "type": "string" }, "schema_version": { "type": "number" }, "safe_mode": { "type": "boolean" } } },
+        { "method": "GET", "path": "/api/capabilities", "auth": "none", "response_fields": { "service": { "type": "string" }, "capabilities": { "type": "object" } } },
+        { "method": "POST", "path": "/api/v1/waitlist", "auth": "none", "request_fields": { "name": { "type": "string", "required": true }, "email": { "type": "string", "required": true }, "company": { "type": "string" }, "use_case": { "type": "string" }, "language": { "type": "string" }, "source": { "type": "string" }, "cf-turnstile-response": { "type": "string" } }, "notes": "Public CORS. Returns pending request id and status only." },
+        { "method": "POST", "path": "/api/waitlist", "auth": "none", "request_fields": { "name": { "type": "string", "required": true }, "email": { "type": "string", "required": true } }, "notes": "Alias of POST /api/v1/waitlist." },
+        { "method": "POST", "path": "/api/auth/setup", "auth": "none", "request_fields": { "email": { "type": "string", "required": true }, "password": { "type": "string", "required": true }, "invite_code": { "type": "string" }, "inviteCode": { "type": "string" } } },
+        { "method": "POST", "path": "/api/auth/register", "auth": "none", "request_fields": { "email": { "type": "string", "required": true }, "password": { "type": "string", "required": true }, "invite_code": { "type": "string" }, "inviteCode": { "type": "string" } } },
+        { "method": "POST", "path": "/api/auth/login", "auth": "none", "request_fields": { "email": { "type": "string" }, "username": { "type": "string" }, "password": { "type": "string", "required": true }, "mfa_code": { "type": "string" } } },
+        { "method": "POST", "path": "/api/auth/forgot-password", "auth": "none", "request_fields": { "email": { "type": "string", "required": true } } },
+        { "method": "POST", "path": "/api/auth/reset-password", "auth": "none", "request_fields": { "token": { "type": "string", "required": true }, "password": { "type": "string", "required": true } } },
+        { "method": "POST", "path": "/api/auth/logout", "auth": "none" },
+        { "method": "GET", "path": "/api/auth/session", "auth": "none", "response_fields": { "authenticated": { "type": "boolean" }, "user": { "type": "object" }, "sso_enabled": { "type": "boolean" }, "sso_login_url": { "type": "string" } } },
+        { "method": "GET", "path": "/api/auth/sso/login", "auth": "none", "notes": "Requires CORE_SSO_URL. 302 to Core /authorize with PKCE." },
+        { "method": "GET", "path": "/api/auth/sso/callback", "auth": "none" },
+        { "method": "POST", "path": "/api/auth/sso/backchannel-logout", "auth": "none" },
+        { "method": "GET", "path": "/api/auth/me", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/setup/walkthrough", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/research/runs", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/research/runs", "auth": "bearer_or_session", "request_fields": { "industry": { "type": "string", "required": true }, "persona": { "type": "string", "required": true }, "workflow": { "type": "string", "required": true }, "lenses": { "type": "array", "required": true }, "model": { "type": "string" } } },
+        { "method": "GET", "path": "/api/research/runs/:id", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/research/runs/:id/stress-test", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/opportunities", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/opportunities", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/opportunities/:id", "auth": "bearer_or_session" },
+        { "method": "PATCH", "path": "/api/opportunities/:id", "auth": "bearer_or_session" },
+        { "method": "DELETE", "path": "/api/opportunities/:id", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/opportunities/:id/stress-test", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/opportunities/:id/send-to-vibe", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/worksheets", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/worksheets", "auth": "bearer_or_session", "request_fields": { "opportunity_id": { "type": "string", "required": true } } },
+        { "method": "GET", "path": "/api/worksheets/:id", "auth": "bearer_or_session" },
+        { "method": "PATCH", "path": "/api/worksheets/:id", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/worksheets/:id/export", "auth": "bearer_or_session", "notes": "Markdown attachment pulse.md." },
+        { "method": "GET", "path": "/api/projects/:id/shares", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/projects/:id/shares", "auth": "bearer_or_session", "request_fields": { "email": { "type": "string", "required": true }, "role": { "type": "string" } } },
+        { "method": "GET", "path": "/api/license/status", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/settings", "auth": "bearer_or_session" },
+        { "method": "PATCH", "path": "/api/settings", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/migrations/status", "auth": "bearer_or_session", "notes": "Owner only. API 2026-12-22." },
+        { "method": "POST", "path": "/api/migrations/run", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/recovery/snapshots", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/recovery/snapshots", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/recovery/rollback", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/recovery/crash-report", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/help/docs", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/help/ask", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/trust/capabilities", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/trust/breakers", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/breakers/signals", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/breakers/:id/reset", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/trust/kill-switch", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/kill-switch/pause", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/kill-switch/resume", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/trust/usage", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/trust/caps", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/trust/approvals", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/approvals/:id/approve", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/approvals/:id/deny", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/trust/audit", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/trust/audit/export", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/audit/:id/undo", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/dry-run", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/leases/verify", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/leases/:id/revoke", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/redact", "auth": "bearer_or_session" }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "blasto-core",
+      "interface": "core.ai.v1",
+      "api_version": "1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        { "method": "POST", "path": "/api/v1/ai/route" }
+      ],
+      "fallback_behavior": "Deterministic offline research with source offline."
+    },
+    {
+      "service": "blasto-core",
+      "interface": "core.help.v1",
+      "api_version": "1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        { "method": "POST", "path": "/api/help/ask" }
+      ],
+      "fallback_behavior": "Localized bundled excerpts with ai_configured false."
+    },
+    {
+      "service": "blasto-core",
+      "interface": "core.sso.v1",
+      "api_version": "1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        { "method": "GET", "path": "/authorize" },
+        { "method": "POST", "path": "/token" },
+        { "method": "POST", "path": "/introspect" },
+        { "method": "POST", "path": "/revoke" },
+        { "method": "GET", "path": "/logout" },
+        { "method": "GET", "path": "/.well-known/jwks.json" }
+      ],
+      "fallback_behavior": "Without CORE_SSO_URL, local accounts work. Unreachable Core returns 503."
+    },
+    {
+      "service": "blasto-core",
+      "interface": "core.trust.v1",
+      "api_version": "v1",
+      "required_capabilities": ["trust_guardrails"],
+      "required_endpoints": [
+        { "method": "GET", "path": "/api/capabilities" },
+        { "method": "GET", "path": "/api/trust/breakers" }
+      ],
+      "fallback_behavior": "Hide unavailable controls and skip signals."
+    },
+    {
+      "service": "blasto-admin",
+      "interface": "admin.licenses.v1",
+      "api_version": "1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        { "method": "POST", "path": "/api/v1/licenses/checkin" },
+        { "method": "POST", "path": "/api/v1/invites/redeem" },
+        { "method": "POST", "path": "/api/v1/waitlist" }
+      ],
+      "fallback_behavior": "Signed offline license grace then suspension. Invite redemption fails closed without BLASTO_INVITE_CODES."
+    },
+    {
+      "service": "blasto-vibe",
+      "interface": "vibe.import.v1",
+      "api_version": "1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        { "method": "POST", "path": "/api/projects/import" }
+      ],
+      "fallback_behavior": "Return a JSON bundle for download when Vibe is not configured."
+    }
+  ]
+}

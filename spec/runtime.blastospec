@@ -1,0 +1,49 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-pulse-runtime",
+  "repo": "blastoinc/pulse",
+  "revision": 1,
+  "purpose": "Pulse process entry, licensing and compiled-only distribution. src/index.ts and src/server.ts stay behind src/runtime.ts before PulseApp construction. Customers receive minified bundles without source or maps.",
+  "runtime": ["Cloudflare Worker", "Node 22 native", "Docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Keep minify true and upload_source_maps false in wrangler.jsonc. Deploy with --minify. CI enforces scripts/verify-compiled.mjs."]
+  },
+  "invariants": [
+    { "id": "runtime-gate", "rule": "Construct PulseApp only after runtime() or hosted(). GET /healthz is answered before license checks.", "severity": "must" },
+    { "id": "local-mode", "rule": "Local mode changes only loopback transport behavior. Keep host imports isolated.", "severity": "must" },
+    { "id": "license-ed25519", "rule": "Verify Admin signed manifests with Ed25519. Require pulse or * entitlement and matching tenant when configured. Cache grants bound to a hash of the license key, never the key itself.", "severity": "must" },
+    { "id": "license-grace", "rule": "Default offline grace is 72 hours. After grace, return 402 LICENSE_SUSPENDED with status suspended_unpaid and renewUrl. Research commits recheck the license.", "severity": "must" },
+    { "id": "compiled-only", "rule": "Ship only compiled minified pulse.mjs in Docker and the Wrangler bundle. Never include src/, TypeScript files or source maps.", "severity": "must" },
+    { "id": "admin-binding", "rule": "Same-account Workers may check in through the optional ADMIN service binding. Redirects are manual.", "severity": "must" }
+  ],
+  "provides": [
+    {
+      "id": "pulse.runtime.v1",
+      "api_version": "1",
+      "capabilities": ["licensing"],
+      "envelope": { "success_fields": ["api_version"], "error_fields": ["error", "code"], "content_type": "application/json" },
+      "compatibility": { "additive_only": true, "defaults_for_missing_fields": true },
+      "endpoints": [
+        { "method": "GET", "path": "/healthz", "auth": "none" },
+        { "method": "GET", "path": "/api/license/status", "auth": "bearer_or_session", "response_fields": { "license": { "type": "object" } } }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "blasto-admin",
+      "interface": "admin.licenses.v1",
+      "api_version": "1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        { "method": "POST", "path": "/api/v1/licenses/checkin" },
+        { "method": "GET", "path": "/api/license/status" }
+      ],
+      "fallback_behavior": "Reuse a signed cached grant within expiry and offline grace, then suspend."
+    }
+  ]
+}

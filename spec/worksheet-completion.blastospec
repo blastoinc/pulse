@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "operation": "pulse.worksheet.completion.v1",
+  "revision": 1,
+  "purpose": "Count worksheet completion as the rounded percent of sections that have a saved choice or a note.",
+  "inputs": {
+    "filled_sections": { "min": 0, "max": 4, "unit": "sections" },
+    "total_sections": { "min": 1, "max": 4, "unit": "sections" }
+  },
+  "output": { "min": 0, "max": 100, "unit": "percent" },
+  "examples": [
+    { "id": "empty", "rule": "A new four-section worksheet with no choices or notes is 0 percent complete.", "inputs": { "filled_sections": 0, "total_sections": 4 }, "expected": 0 },
+    { "id": "one", "rule": "One filled section of four is 25 percent.", "inputs": { "filled_sections": 1, "total_sections": 4 }, "expected": 25 },
+    { "id": "two", "rule": "Two filled sections of four is 50 percent.", "inputs": { "filled_sections": 2, "total_sections": 4 }, "expected": 50 },
+    { "id": "done", "rule": "All four sections filled is 100 percent.", "inputs": { "filled_sections": 4, "total_sections": 4 }, "expected": 100 }
+  ]
+}

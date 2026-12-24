@@ -1,0 +1,50 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-pulse-storage",
+  "repo": "blastoinc/pulse",
+  "revision": 1,
+  "purpose": "Pulse storage backends and setup choices. Offer D1 and Hyperdrive with MySQL at setup and recommend Hyperdrive with MySQL. Unset STORAGE_BACKEND keeps existing storage. PulseApp uses a synchronous KV contract.",
+  "runtime": ["Cloudflare Worker", "Node 22"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Keep option IDs, bindings and settings in src/storage_options.ts, scripts/setup.js and spec/service.blastospec aligned."]
+  },
+  "architecture": {
+    "storage": {
+      "durable_backends": ["cloudflare", "hyperdrive", "d1", "mysql", "sqlite", "postgres"],
+      "blob_backends": ["r2", "local", "s3"],
+      "worker_local_rules": [
+        "Workers default to Durable Object SQLite when STORAGE_BACKEND is unset or cloudflare.",
+        "Hyperdrive uses binding HYPERDRIVE, main src/hyperdrive.ts and nodejs_compat. Query caching is off. Do not use prepared statements.",
+        "D1 uses binding DB and main src/index.ts.",
+        "Self-hosted Node uses sqlite, postgres or mysql. Direct MySQL loads mysql2 only through src/adapters/mysql2.js.",
+        "Network databases go through hosted() and flush before the response.",
+        "STORAGE_CONFLICT is 409. STORAGE_UNAVAILABLE is 503."
+      ]
+    }
+  },
+  "invariants": [
+    { "id": "recommend-hyperdrive", "rule": "Setup offers hyperdrive and d1. Hyperdrive with MySQL is recommended.", "severity": "must" },
+    { "id": "sync-kv", "rule": "Exercise PulseApp using a synchronous KV adapter. Keep the synchronous storage contract.", "severity": "must" },
+    { "id": "mysql2-isolation", "rule": "Import mysql2 only through src/adapters/mysql2.js so the default Worker stays dependency-free.", "severity": "must" },
+    { "id": "setup-copy", "rule": "Keep commands, keys and setting names out of in-app setup copy. Technical setup belongs to blastoinc/stack-installer and the manual sections of docs.", "severity": "must" },
+    { "id": "credentials-out", "rule": "Keep Core tokens outside workspace settings and recovery snapshots.", "severity": "must" }
+  ],
+  "provides": [
+    {
+      "id": "pulse.storage.v1",
+      "api_version": "1",
+      "capabilities": ["database_setup"],
+      "envelope": { "success_fields": ["api_version"], "error_fields": ["error"], "content_type": "application/json" },
+      "compatibility": { "additive_only": true, "defaults_for_missing_fields": true },
+      "endpoints": [
+        { "method": "GET", "path": "/api/setup/walkthrough", "auth": "bearer_or_session", "response_fields": { "database": { "type": "object" }, "checklist": { "type": "object" } } },
+        { "method": "GET", "path": "/api/auth/me", "auth": "bearer_or_session", "notes": "Unauthenticated setup responses may include database.backend and database.options." }
+      ]
+    }
+  ],
+  "consumes": []
+}

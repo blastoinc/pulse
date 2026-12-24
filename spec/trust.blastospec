@@ -1,0 +1,68 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-pulse-trust",
+  "repo": "blastoinc/pulse",
+  "revision": 1,
+  "purpose": "Pulse Trust and Guardrails client. Pulse API 1 stays separate from Core discovery and v1 envelopes. Management calls use the signed-in account's origin-bound bearer. Core owns stops, grants, usage and audit.",
+  "runtime": ["Cloudflare Worker", "Node 22"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Follow blastoinc/core/spec/trust-guardrails.blasto.blastospec. Gate every operation on discovery and literal true feature flags."]
+  },
+  "invariants": [
+    { "id": "discovery", "rule": "GET /api/trust/capabilities returns trust_guardrails or null and the optional monitored bot_id. Require Core 2026-12-22 capabilities.trust_guardrails v1 at /api/trust.", "severity": "must" },
+    { "id": "boundary", "rule": "Never forward caller identity headers. Project shares convey no fleet access. Keep management calls on the personal origin-bound bearer with X-Blasto-Surface pulse.", "severity": "must" },
+    { "id": "signals", "rule": "Send one source=pulse signal per mapped occurrence. Research failures and failed imports report error. Malformed research and watchdog crashes report invariant. Never signal on reads or retry writes.", "severity": "must" },
+    { "id": "health", "rule": "Poll breakers and usage, deduplicate trip IDs, show 75 and 90 percent warnings and frozen windows. Reset open rules before explicit resume. Stop scopes are bot, user, store and org.", "severity": "must" },
+    { "id": "review", "rule": "Filter pending high_risk approvals. Show Undo only for write_reversible events with a hook. Pass identical AuditQuery filters to search and export. Redacted previews require secret_redaction.", "severity": "must" },
+    { "id": "leases", "rule": "Use externally issued task leases only with exact scopes and original context. Verify before a leased dry-run. Never store or return lease tokens. No dispatch or commit.", "severity": "must" },
+    { "id": "redact", "rule": "Discard credential fields and reject echoed bearers, including nested values in previews and audit entries.", "severity": "must" }
+  ],
+  "provides": [
+    {
+      "id": "pulse.trust.v1",
+      "api_version": "1",
+      "capabilities": ["trust_guardrails_client"],
+      "envelope": { "success_fields": ["ok", "api_version"], "error_fields": ["ok", "code", "error"], "content_type": "application/json" },
+      "compatibility": { "additive_only": true, "defaults_for_missing_fields": true },
+      "endpoints": [
+        { "method": "GET", "path": "/api/trust/capabilities", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/trust/breakers", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/breakers/signals", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/breakers/:id/reset", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/trust/kill-switch", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/kill-switch/pause", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/kill-switch/resume", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/trust/usage", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/trust/caps", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/trust/approvals", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/approvals/:id/approve", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/approvals/:id/deny", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/trust/audit", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/trust/audit/export", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/audit/:id/undo", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/dry-run", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/leases/verify", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/leases/:id/revoke", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/trust/redact", "auth": "bearer_or_session" }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "blasto-core",
+      "interface": "core.trust.v1",
+      "api_version": "v1",
+      "required_capabilities": ["trust_guardrails"],
+      "required_endpoints": [
+        { "method": "GET", "path": "/api/capabilities" },
+        { "method": "GET", "path": "/api/trust/breakers" },
+        { "method": "POST", "path": "/api/trust/breakers/signals" }
+      ],
+      "fallback_behavior": "Return trust_guardrails null, hide Health controls and skip signals."
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "operation": "pulse.stress.verdict.v1",
+  "revision": 1,
+  "purpose": "Choose a stress-test verdict from the Pulse Score. Proceed is 1. Hold is 0.",
+  "inputs": {
+    "pulse_score": { "min": 0, "max": 100, "unit": "points" }
+  },
+  "output": { "min": 0, "max": 1, "unit": "proceed" },
+  "examples": [
+    { "id": "hold-low", "rule": "A score of 0 holds.", "inputs": { "pulse_score": 0 }, "expected": 0 },
+    { "id": "hold-74", "rule": "A score of 74 holds.", "inputs": { "pulse_score": 74 }, "expected": 0 },
+    { "id": "proceed-75", "rule": "A score of 75 proceeds.", "inputs": { "pulse_score": 75 }, "expected": 1 },
+    { "id": "proceed-high", "rule": "A score of 100 proceeds.", "inputs": { "pulse_score": 100 }, "expected": 1 }
+  ]
+}

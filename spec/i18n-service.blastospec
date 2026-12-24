@@ -1,0 +1,40 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-pulse-i18n",
+  "repo": "blastoinc/pulse",
+  "revision": 1,
+  "purpose": "English and Spanish localization for Pulse. The frozen product rules remain in spec/i18n.blastospec and spec/service.blastospec. This file restates those rules in version 5 service form.",
+  "runtime": ["Cloudflare Worker", "Node 22"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["API v1 fields stay backward-compatible. Preserve timestamps, selection values and provenance."]
+  },
+  "invariants": [
+    { "id": "parity", "rule": "Localize all user-facing copy. Require 100% key and placeholder parity and nonempty translations in src/i18n/locales.", "severity": "must" },
+    { "id": "spanish", "rule": "Use neutral, formal Spanish (usted) throughout the UI, messages and bundled Help. Reserve em dashes for empty-value symbols.", "severity": "must" },
+    { "id": "negotiate", "rule": "Prefer explicit account or device preferences, then negotiate device languages or Accept-Language by primary BCP-47 subtag, descending nonzero q and original order. Fall back to en.", "severity": "must" },
+    { "id": "html-lang", "rule": "Synchronize html lang and ltr direction with the active language.", "severity": "must" },
+    { "id": "datetime", "rule": "Use Intl.DateTimeFormat for locale-aware English and Spanish dates and times. Never hardcode English formats or display raw ISO timestamps. Preserve calendar dates and wall times in UTC.", "severity": "must" },
+    { "id": "api-locale", "rule": "GET /api/auth/me returns locale. PATCH /api/settings accepts preferred_language or locale and rejects unsupported preferences with 400.", "severity": "must" }
+  ],
+  "provides": [
+    {
+      "id": "pulse.i18n.v1",
+      "api_version": "1",
+      "capabilities": ["i18n"],
+      "envelope": { "success_fields": ["api_version"], "error_fields": ["error"], "content_type": "application/json" },
+      "compatibility": { "additive_only": true, "defaults_for_missing_fields": true },
+      "endpoints": [
+        { "method": "GET", "path": "/api/auth/me", "auth": "bearer_or_session", "response_fields": { "locale": { "type": "string" } } },
+        { "method": "GET", "path": "/api/settings", "auth": "bearer_or_session" },
+        { "method": "PATCH", "path": "/api/settings", "auth": "bearer_or_session", "request_fields": { "preferred_language": { "type": "string" }, "locale": { "type": "string" } } },
+        { "method": "GET", "path": "/api/help/docs", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/help/ask", "auth": "bearer_or_session" }
+      ]
+    }
+  ],
+  "consumes": []
+}

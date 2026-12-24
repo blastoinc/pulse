@@ -1,0 +1,58 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-pulse-sso",
+  "repo": "blastoinc/pulse",
+  "revision": 1,
+  "purpose": "Optional shared sign-in with Blasto Core as the OpenID Connect provider. CORE_SSO_URL turns it on. Core decides access. Pulse introspects sessions and fails closed when Core is unreachable. Local accounts work unchanged when CORE_SSO_URL is unset.",
+  "runtime": ["Cloudflare Worker", "Node 22"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Match cloudflare/src/idp.ts in blastoinc/core. Keep core_sso in spec/service.blastospec aligned."]
+  },
+  "invariants": [
+    { "id": "pkce", "rule": "Authorization uses code with PKCE S256. State and nonce live in the HttpOnly blasto_sso_state cookie for 300 seconds.", "severity": "must" },
+    { "id": "introspect", "rule": "Check sessions with /introspect at most every 15 seconds. End the session when Core reports it inactive. An unreachable Core returns 503.", "severity": "must" },
+    { "id": "roles", "rule": "pulse:admin is owner, pulse:research or pulse:manage is member, anything else is viewer. Viewers can read, ask Help and change their language.", "severity": "must" },
+    { "id": "tokens", "rule": "Accept Pulse session tokens and Core access tokens issued to a client whose app is pulse. Reject Core access tokens issued for other apps.", "severity": "must" },
+    { "id": "secrets", "rule": "Never log or return the client secret, passwords or Core session IDs.", "severity": "must" },
+    { "id": "link-accounts", "rule": "Link accounts by Core sub, then by email. An address linked to one Core account never moves to another.", "severity": "must" },
+    { "id": "logout", "rule": "Logout revokes the Core session and returns logout_url. Backchannel logout accepts a logout+jwt signed by Core.", "severity": "must" }
+  ],
+  "provides": [
+    {
+      "id": "pulse.sso.v1",
+      "api_version": "1",
+      "capabilities": ["core_sso"],
+      "envelope": { "success_fields": ["api_version"], "error_fields": ["error"], "content_type": "application/json" },
+      "compatibility": { "additive_only": true, "defaults_for_missing_fields": true },
+      "endpoints": [
+        { "method": "GET", "path": "/api/auth/sso/login", "auth": "none", "notes": "302 to Core /authorize." },
+        { "method": "GET", "path": "/api/auth/sso/callback", "auth": "none", "notes": "302 to / or the sign-in page with 400, 403, 409 or 503." },
+        { "method": "POST", "path": "/api/auth/sso/backchannel-logout", "auth": "none", "request_fields": { "logout_token": { "type": "string", "required": true } } },
+        { "method": "POST", "path": "/api/auth/login", "auth": "none", "notes": "Core password grant with optional mfa_code." },
+        { "method": "POST", "path": "/api/auth/logout", "auth": "none" },
+        { "method": "GET", "path": "/api/auth/session", "auth": "none", "response_fields": { "sso_enabled": { "type": "boolean" }, "sso_login_url": { "type": "string" } } }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "blasto-core",
+      "interface": "core.identity_provider.v1",
+      "api_version": "1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        { "method": "GET", "path": "/authorize" },
+        { "method": "POST", "path": "/token" },
+        { "method": "POST", "path": "/introspect" },
+        { "method": "POST", "path": "/revoke" },
+        { "method": "GET", "path": "/logout" },
+        { "method": "GET", "path": "/.well-known/jwks.json" }
+      ],
+      "fallback_behavior": "503 while Core is unreachable. Local accounts when CORE_SSO_URL is unset."
+    }
+  ]
+}

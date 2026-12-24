@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "operation": "pulse.score.weighted.v1",
+  "revision": 1,
+  "purpose": "Compute the Pulse Score as the rounded weighted mean of five 0-100 signals.",
+  "inputs": {
+    "pain_severity": { "min": 0, "max": 100, "unit": "points" },
+    "frequency": { "min": 0, "max": 100, "unit": "points" },
+    "willingness_to_pay": { "min": 0, "max": 100, "unit": "points" },
+    "market_gap": { "min": 0, "max": 100, "unit": "points" },
+    "build_feasibility": { "min": 0, "max": 100, "unit": "points" }
+  },
+  "output": { "min": 0, "max": 100, "unit": "points" },
+  "examples": [
+    { "id": "defaults", "rule": "Missing signals start at 50, so the score is 50.", "inputs": { "pain_severity": 50, "frequency": 50, "willingness_to_pay": 50, "market_gap": 50, "build_feasibility": 50 }, "expected": 50 },
+    { "id": "max", "rule": "All signals at 100 score 100.", "inputs": { "pain_severity": 100, "frequency": 100, "willingness_to_pay": 100, "market_gap": 100, "build_feasibility": 100 }, "expected": 100 },
+    { "id": "min", "rule": "All signals at 0 score 0.", "inputs": { "pain_severity": 0, "frequency": 0, "willingness_to_pay": 0, "market_gap": 0, "build_feasibility": 0 }, "expected": 0 },
+    { "id": "recovery-queue", "rule": "Offline pain_mining Recovery queue scores 81 after rounding 80.55.", "inputs": { "pain_severity": 90, "frequency": 85, "willingness_to_pay": 68, "market_gap": 64, "build_feasibility": 89 }, "expected": 81 },
+    { "id": "pain-weight", "rule": "Pain severity alone at 100 with other signals 0 scores 30.", "inputs": { "pain_severity": 100, "frequency": 0, "willingness_to_pay": 0, "market_gap": 0, "build_feasibility": 0 }, "expected": 30 }
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-pulse-research",
+  "repo": "blastoinc/pulse",
+  "revision": 1,
+  "purpose": "Research runs, opportunity scoring, stress tests, planning worksheets, project sharing and Vibe handoff. Pulse Score is the rounded weighted mean of five 0-100 signals. Offline generation is deterministic and labeled source offline.",
+  "runtime": ["Cloudflare Worker", "Node 22"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Preserve opportunity score fields, worksheet selections and research provenance."]
+  },
+  "invariants": [
+    { "id": "lenses", "rule": "A run needs industry, persona, workflow and at least one lens from pain_mining, willingness_to_pay, incumbent_weakness, workflow_bottlenecks and regulatory_shifts.", "severity": "must" },
+    { "id": "pulse-score", "rule": "pulse_score = round((30*pain_severity + 20*frequency + 20*willingness_to_pay + 15*market_gap + 15*build_feasibility) / 100). Missing signals start at 50. Values outside 0-100 are rejected.", "severity": "must" },
+    { "id": "offline", "rule": "If Core is unset or fails, generate one opportunity per selected lens with source offline. Core 4xx responses are not treated as bot failures.", "severity": "must" },
+    { "id": "stress", "rule": "Stress tests propose a seven-day validation plan. Verdict is proceed when pulse_score is at least 75, otherwise hold.", "severity": "must" },
+    { "id": "worksheets", "rule": "Each section counts once toward completion when it has a saved choice or a note. Markdown export uses the active language.", "severity": "must" },
+    { "id": "sharing", "rule": "Only the owning workspace can share or delete a project. Shares target an existing teammate as viewer or editor. Editors can update; viewers cannot.", "severity": "must" },
+    { "id": "vibe", "rule": "Send to Vibe is limited to the owning workspace. Without vibe_url, return the JSON bundle. A failed import reports one error signal and returns 502.", "severity": "must" },
+    { "id": "viewers", "rule": "Viewers cannot create runs, edit opportunities or write worksheets.", "severity": "must" }
+  ],
+  "provides": [
+    {
+      "id": "pulse.research.v1",
+      "api_version": "1",
+      "capabilities": ["offline_research", "pulse_score", "stress_test", "planning_worksheets", "vibe_handoff", "project_sharing"],
+      "envelope": { "success_fields": ["api_version"], "error_fields": ["error"], "content_type": "application/json" },
+      "compatibility": { "additive_only": true, "defaults_for_missing_fields": true },
+      "endpoints": [
+        { "method": "GET", "path": "/api/research/runs", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/research/runs", "auth": "bearer_or_session", "request_fields": { "industry": { "type": "string", "required": true }, "persona": { "type": "string", "required": true }, "workflow": { "type": "string", "required": true }, "lenses": { "type": "array", "required": true }, "model": { "type": "string", "default": "auto" } } },
+        { "method": "GET", "path": "/api/research/runs/:id", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/research/runs/:id/stress-test", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/opportunities", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/opportunities", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/opportunities/:id", "auth": "bearer_or_session" },
+        { "method": "PATCH", "path": "/api/opportunities/:id", "auth": "bearer_or_session" },
+        { "method": "DELETE", "path": "/api/opportunities/:id", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/opportunities/:id/stress-test", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/opportunities/:id/send-to-vibe", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/worksheets", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/worksheets", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/worksheets/:id", "auth": "bearer_or_session" },
+        { "method": "PATCH", "path": "/api/worksheets/:id", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/worksheets/:id/export", "auth": "bearer_or_session" },
+        { "method": "GET", "path": "/api/projects/:id/shares", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/projects/:id/shares", "auth": "bearer_or_session" }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "blasto-core",
+      "interface": "core.ai.v1",
+      "api_version": "1",
+      "required_capabilities": [],
+      "required_endpoints": [{ "method": "POST", "path": "/api/v1/ai/route" }],
+      "fallback_behavior": "Offline research."
+    },
+    {
+      "service": "blasto-vibe",
+      "interface": "vibe.import.v1",
+      "api_version": "1",
+      "required_capabilities": [],
+      "required_endpoints": [{ "method": "POST", "path": "/api/projects/import" }],
+      "fallback_behavior": "JSON bundle download."
+    }
+  ]
+}

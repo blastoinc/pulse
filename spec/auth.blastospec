@@ -1,0 +1,61 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-pulse-auth",
+  "repo": "blastoinc/pulse",
+  "revision": 1,
+  "purpose": "Local Pulse accounts, invite-only setup and registration, waitlist intake, password recovery and optional Turnstile. Login and recovery stay available when invite redemption is down. Shared Core sign-in is specified in spec/sso.blastospec.",
+  "runtime": ["Cloudflare Worker", "Node 22"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Accept invite_code or inviteCode.",
+      "Keep both waitlist paths and capability flags invite_codes, invite_only_signup, waitlist and waitlist_enabled."
+    ]
+  },
+  "invariants": [
+    { "id": "invite-before-write", "rule": "Check account availability before and after Admin redemption. Keep the final check and account writes synchronous. Never retry redemption automatically because each success consumes a use.", "severity": "must" },
+    { "id": "invite-secret", "rule": "Send BLASTO_INVITE_SERVICE_SECRET only to Admin redemption in X-Blasto-Service-Secret with manual redirects and no browser headers. Without the secret or BLASTO_INVITE_CODES, setup and registration return 503 INVITE_SERVICE_UNAVAILABLE.", "severity": "must" },
+    { "id": "invite-errors", "rule": "Missing code is 400 INVITE_REQUIRED. Unknown code is 404 INVITE_INVALID. Revoked, expired or exhausted codes are 410. Admin 429 is RATE_LIMITED and forwards Retry-After.", "severity": "must" },
+    { "id": "login-recovery", "rule": "Login, forgot-password and reset-password do not require an invite. Passwords are 8 to 512 characters. Sessions last one day in an HttpOnly pulse cookie or bearer token.", "severity": "must" },
+    { "id": "waitlist-public", "rule": "Forward only public waitlist fields. Return only the pending request ID and status. Limit public signup CORS to POST /api/v1/waitlist and POST /api/waitlist.", "severity": "must" },
+    { "id": "turnstile", "rule": "Turnstile is off when neither key is set and TURNSTILE_REQUIRED is not true. Partial configuration fails closed. When enforced, browser auth and waitlist posts need a valid cf-turnstile-response matching hostname and action.", "severity": "must" },
+    { "id": "sso-managed", "rule": "When CORE_SSO_URL is set, local setup, registration and password reset return 403. Password login is checked by Core.", "severity": "must" }
+  ],
+  "provides": [
+    {
+      "id": "pulse.auth.v1",
+      "api_version": "1",
+      "capabilities": ["invite_only_signup", "waitlist", "password_reset"],
+      "envelope": { "success_fields": ["api_version"], "error_fields": ["error"], "content_type": "application/json" },
+      "compatibility": { "additive_only": true, "defaults_for_missing_fields": true },
+      "endpoints": [
+        { "method": "POST", "path": "/api/auth/setup", "auth": "none", "request_fields": { "email": { "type": "string", "required": true }, "password": { "type": "string", "required": true }, "invite_code": { "type": "string" }, "inviteCode": { "type": "string" }, "cf-turnstile-response": { "type": "string" } }, "notes": "Creates the owner when no owner exists." },
+        { "method": "POST", "path": "/api/auth/register", "auth": "none", "request_fields": { "email": { "type": "string", "required": true }, "password": { "type": "string", "required": true }, "invite_code": { "type": "string" }, "inviteCode": { "type": "string" } }, "notes": "Creates a member workspace after setup." },
+        { "method": "POST", "path": "/api/auth/login", "auth": "none", "request_fields": { "email": { "type": "string" }, "password": { "type": "string", "required": true } } },
+        { "method": "POST", "path": "/api/auth/forgot-password", "auth": "none", "request_fields": { "email": { "type": "string", "required": true } }, "notes": "Always returns ok. Reset links last 30 minutes." },
+        { "method": "POST", "path": "/api/auth/reset-password", "auth": "none", "request_fields": { "token": { "type": "string", "required": true }, "password": { "type": "string", "required": true } } },
+        { "method": "POST", "path": "/api/auth/logout", "auth": "none" },
+        { "method": "GET", "path": "/api/auth/session", "auth": "none" },
+        { "method": "GET", "path": "/api/auth/me", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/v1/waitlist", "auth": "none", "request_fields": { "name": { "type": "string", "required": true }, "email": { "type": "string", "required": true } } },
+        { "method": "POST", "path": "/api/waitlist", "auth": "none", "request_fields": { "name": { "type": "string", "required": true }, "email": { "type": "string", "required": true } } }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "blasto-admin",
+      "interface": "admin.invites.v1",
+      "api_version": "1",
+      "required_capabilities": [],
+      "required_endpoints": [
+        { "method": "POST", "path": "/api/v1/invites/redeem", "required_request_fields": ["code", "email", "product"] },
+        { "method": "POST", "path": "/api/v1/waitlist" }
+      ],
+      "fallback_behavior": "BLASTO_INVITE_CODES replaces redemption only in local or CI fixtures. Waitlist always requires Admin."
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "blasto-pulse-recovery",
+  "repo": "blastoinc/pulse",
+  "revision": 1,
+  "purpose": "Versioned expand-only migrations and crash recovery for Pulse. Recovery API version is 2026-12-22. Only the service owner can run migrations, snapshots and rollback. Public health still reports recovery state.",
+  "runtime": ["Cloudflare Worker", "Node 22"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "2026-12-22",
+    "supports_unupdated_clients": true,
+    "rules": ["Clients that omit X-API-Version 2026-12-22 still receive recovery fields on GET /api/health with api_version 1."]
+  },
+  "invariants": [
+    { "id": "owner-only", "rule": "Service owner only across all workspaces. With shared sign-in, Core pulse:admin decides ownership.", "severity": "must" },
+    { "id": "scope", "rule": "Snapshots cover workspace settings, research runs, opportunities, shares, worksheets and schema history. Accounts, credentials and sessions remain current. Rollback cannot reinstate revoked shares or elevate current viewers.", "severity": "must" },
+    { "id": "watchdog", "rule": "Three boot crashes within five minutes trigger automatic rollback and safe mode. Run migrations or restore a verified snapshot to resume writes.", "severity": "must" },
+    { "id": "writes-paused", "rule": "While safe mode or a recovery lock is active, writes outside recovery, trust, login and logout return 503 Writes paused for recovery.", "severity": "must" },
+    { "id": "expand-only", "rule": "Migrations are immutable expand-only steps. Version 1 defaults email_notifications. Version 2 defaults share role viewer.", "severity": "must" },
+    { "id": "integrity", "rule": "Snapshots store a SHA-256 checksum. A failed integrity check returns 409.", "severity": "must" }
+  ],
+  "provides": [
+    {
+      "id": "pulse.recovery.v1",
+      "api_version": "2026-12-22",
+      "capabilities": ["versioned_migrations", "crash_recovery_rollback"],
+      "envelope": { "success_fields": ["api_version", "capabilities"], "error_fields": ["error", "api_version"], "content_type": "application/json" },
+      "compatibility": { "additive_only": true, "defaults_for_missing_fields": true, "min_supported_version": "2026-12-22" },
+      "endpoints": [
+        { "method": "GET", "path": "/api/health", "auth": "none" },
+        { "method": "GET", "path": "/api/migrations/status", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/migrations/run", "auth": "bearer_or_session", "request_fields": { "dry_run": { "type": "boolean" } } },
+        { "method": "GET", "path": "/api/recovery/snapshots", "auth": "bearer_or_session" },
+        { "method": "POST", "path": "/api/recovery/snapshots", "auth": "bearer_or_session", "request_fields": { "label": { "type": "string" } } },
+        { "method": "POST", "path": "/api/recovery/rollback", "auth": "bearer_or_session", "request_fields": { "snapshot_id": { "type": "string" } } },
+        { "method": "POST", "path": "/api/recovery/crash-report", "auth": "bearer_or_session" }
+      ]
+    }
+  ],
+  "consumes": []
+}
