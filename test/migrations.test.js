@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { runInNewContext } from "node:vm";
-import { KV } from "./adapter.js";
+import { KV, runPage } from "./adapter.js";
 const { MigrationEngine, migrations } = await import("../src/migrations.ts");
 const { PulseApp } = await import("../src/app.ts");
 const digest = (text) => createHash("sha256").update(text).digest("hex");
@@ -275,6 +274,11 @@ test("crash reports restore latest snapshot and pause writes until recovery", as
     false,
   );
   await call("settings", {}, token, 503, {}, "PATCH");
+  // A personal Core preference does not write to the recovering workspace.
+  const theme = await call("profile/theme", { theme_preference: "dark" }, token, 200, {}, "PUT");
+  assert.equal(theme.theme_preference, "dark");
+  assert.equal(theme.synced, false);
+  await call("profile/theme/other", { theme_preference: "dark" }, token, 503, {}, "PUT");
   await call("recovery/snapshots", {}, token, 409);
   assert.equal((await call("recovery/rollback", {}, token)).safe_mode, false);
   await call("settings", {}, token, 200, {}, "PATCH");
@@ -286,20 +290,13 @@ for (const theme of ["light", "dark"])
     const html = await (await app.fetch(new Request(base))).text();
     const elements = {},
       querySelector = (k) => (elements[k] ??= { value: "" });
-    let dark;
     const context = {
       document: {
         querySelector,
-        documentElement: {
-          classList: {
-            toggle(k, on) {
-              dark = on;
-            },
-          },
-        },
+        documentElement: {},
       },
       location: { hash: "" },
-      localStorage: { theme },
+      localStorage: { "blasto.theme_preference": theme },
       scrollTo() {},
       clearTimeout() {},
       setTimeout() {},
@@ -311,11 +308,8 @@ for (const theme of ["light", "dark"])
           }),
         ),
     };
-    await runInNewContext(
-      html.split("<script>")[1].split("</script>")[0],
-      context,
-    );
-    assert.equal(dark, theme === "dark");
+    await runPage(html, context);
+    assert.equal(context.document.documentElement["data-theme"], theme);
     await context.page(3);
     assert.match(elements.main.innerHTML, /System Health &amp; Recovery/);
     await context.click({ action: "snapshot" });

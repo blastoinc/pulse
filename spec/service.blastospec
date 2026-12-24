@@ -36,7 +36,8 @@
       "Synchronize html lang and ltr direction with the active language.",
       "Use Intl.DateTimeFormat for locale-aware English and Spanish dates and times. No hardcoded English-only dates or times or raw ISO display. Preserve calendar dates and wall times in UTC.",
       "API v1 fields are backward-compatible and additive. Preserve timestamps, selection values and provenance.",
-      "Failed login, SSO, MFA, bot check and network errors appear as a localized high-contrast alert banner on every sign-in card."
+      "Failed login, SSO, MFA, bot check and network errors appear as a localized high-contrast alert banner on every sign-in card.",
+      "The vendored UI kit carries its own English and Spanish strings and picks them by html lang. Pass every module-specific pending, success and error label from the catalogs."
     ],
     "api": {
       "GET /api/app-switcher": "Preserve canonical product names in both languages. Localize the twelve switcher_* strings with branding app-switcher-v1 copy and formal Spanish.",
@@ -45,6 +46,7 @@
       "PATCH /api/settings": "Accept optional preferred_language or locale alias. Normalize supported regional tags and reject unsupported preferences with 400.",
       "GET /api/help/docs": "Use lang, saved preference, Accept-Language, then en. Both bundled catalogs share stable article IDs.",
       "POST /api/help/ask": "Use language, saved preference, Accept-Language, then en for retrieval, citations and fallback. Preserve role, platform and product values.",
+      "GET|PUT /api/profile/theme": "theme_preference is system, light or dark in every language. Localize the 400 for any other value. Theme labels and results are UI copy in both catalogs.",
       "/api/trust/*": "Localize errors by Core code and preserve wire enums. Format instants, usage and thresholds in the active locale. Exports preserve Core wire values."
     }
   },
@@ -52,14 +54,20 @@
   "blasto": {
     "entry": "blasto/main.blasto",
     "modules": {
-      "blasto/routes.blasto": "Request classes, health, capability flags and recovery status",
-      "blasto/scoring.blasto": "Research lenses, offline artifact selection, signal validation, weighted scores, ranking, stress verdict and worksheet completion",
-      "blasto/validation.blasto": "Locale, DNS labels and tenant-scoped switcher entitlement decisions"
+      "blasto/routes.blasto": "route classifies requests for PulseApp in src/app.ts. health and features return Health and Features. recovery and migration supply status to src/migrations.ts.",
+      "blasto/scoring.blasto": "profiles supplies the Profile data for lenses in src/research.ts. artifact selects offline examples, score validates and weights signals, rank orders scores, verdict evaluates stress tests and completion measures worksheet progress.",
+      "blasto/validation.blasto": "locale normalizes the primary language subtag for normalizeLanguage. The hostname command checks each label with slug. entitled filters apps by tenant and session Access for src/switcher.ts."
     },
     "target": "wasm32-wasip1",
     "artifact": "generated/blasto/program.wasm",
-    "bridge": "src/blasto-runtime.ts instantiates isolated WASI Preview 1 commands with operation and input arguments, empty environment and 65536 bytes of result data. Storage, credentials and network calls remain in the host.",
-    "verification": ["npm run test:blasto", "npm run build:blasto", "test/blasto.test.js", "test/blasto-worker.test.js"]
+    "checksums": "scripts/build-blasto.mjs records SHA-256 hashes of every source and the WASI module in generated/blasto/checksums.txt.",
+    "loaders": {
+      "worker": "src/blasto-program.ts imports the module typed by src/wasm.d.ts",
+      "node": "src/blasto-node.mjs reads the module from disk",
+      "pulse-bundle": "src/blasto-bundle.mjs loads the embedded module in the Dockerfile build"
+    },
+    "bridge": "In src/blasto-runtime.ts, invoke runs isolated WASI Preview 1 commands with operation and input arguments, an empty environment and a 65536 byte output limit. discovery supplies the service name to src/index.ts and API version and capabilities to PulseApp. Storage, credentials and network calls remain in the host.",
+    "verification": ["npm run test:blasto", "npm run build:blasto", "node scripts/build-blasto.mjs --check", "test/blasto.test.js", "test/blasto-worker.test.js"]
   },
   "distribution": {
     "policy": "compiled-only",
@@ -80,6 +88,7 @@
     "binding": "PULSE",
     "class": "PulseDO",
     "engine": "SQLite",
+    "memory": "src/adapters/memory.ts provides synchronous KV storage and transaction rollback for src/adapters/database.ts. src/adapters/storage.ts re-exports memory for Node.",
     "backends": ["cloudflare", "hyperdrive", "d1", "mysql", "sqlite", "postgres"],
     "setting": "STORAGE_BACKEND",
     "setup": {
@@ -108,7 +117,7 @@
     "resolution": "Signed instance_urls take precedence. Require HTTPS origins except HTTP localhost or 127.0.0.1 in BLASTO_LOCAL_MODE=true. Omit placeholders and invalid or absent destinations.",
     "authorization": "Intersect signed active or grace product grants with session product_scopes. Admin independently requires one of the Core permissions admin:read, admin:operate or admin:admin. Tenant mismatch collapses. The runtime returns 402 LICENSE_SUSPENDED before serving suspended requests.",
     "revision": "Unsigned 32-bit FNV-1a over ordered public current_app and entitled_apps. Compare for inequality.",
-    "web": "48px header with static Pulse branding for zero or one app. Otherwise provide a keyboard menu and Cmd/Ctrl+K local search dialog. Refresh at sign-in, foreground after 60 seconds and entitlements-changed. Discard on logout, error or suspension. Signed-in sessions show a localized Sign out control in the header on every page.",
+    "web": "48px header on desktop and the shared 52px sticky top bar below 768px, both styled with the Blasto UI tokens. The mobile nav sheet lists the same entitled apps as links. Static Pulse branding shows for zero or one app. Otherwise provide a keyboard menu and Cmd/Ctrl+K local search dialog. Refresh at sign-in, foreground after 60 seconds and entitlements-changed. Discard on logout, error or suspension. Signed-in sessions show a localized Sign out control in the header on every page.",
     "icons": "GET /repo-icons/{id}.svg serves the six unchanged branding files as image/svg+xml from the bundle."
   },
   "core_sso": {
@@ -125,7 +134,8 @@
       "backchannel_logout_uri": "/api/auth/sso/backchannel-logout"
     },
     "roles": { "admin": "owner", "analyst": "member", "viewer": "viewer" },
-    "access": "Core permissions decide the role: pulse:admin is owner, pulse:research or pulse:manage is member, anything else is viewer. Viewers can read, ask Help and change their language.",
+    "access": "Core permissions decide the role: pulse:admin is owner, pulse:research or pulse:manage is member, anything else is viewer. Viewers can read, ask Help and change their language and theme.",
+    "theme": "GET and PUT /api/profile/theme use the stored Core session. Never return or log it.",
     "session": "Introspected with Core at most every 15 seconds. Ended when Core reports it inactive. An unreachable Core returns 503.",
     "bearer": "Pulse session tokens and Core access tokens issued to a client whose app is pulse",
     "accounts": "Linked by Core sub, then by email. Local setup, registration and password reset return 403.",
@@ -151,8 +161,39 @@
     "excluded": ["OIDC/PKCE callback", "bearer-authenticated API calls", "logout"]
   },
   "ui": {
+    "implementation": {
+      "src/ui.ts": "html and billing load the theme before styles. syncLanguage updates the header, signedIn shows #logout and auth hides it. renderNav fills the page title and mobile menu.",
+      "src/ui.style.ts": "style applies the kit tokens to desktop and mobile controls, including the header and #logoutError.",
+      "src/ui.switcher.ts": "switcherStyle and switcherUI share the header. renderSheet lists entitled apps in the mobile menu.",
+      "src/ui.trust.ts": "trustUI uses trustButton for management actions. refreshHealth preserves pending actions and errors during polling.",
+      "src/theme.ts": "themePath identifies the authenticated Core profile proxy. themePreference validates ThemePreference values. profileTheme uses the signed-in account and falls back to the cached browser preference. PulseApp rejects a mismatched X-Pulse-User before forwarding a request."
+    },
+    "tests": ["test/adapter.js", "test/theme.test.js", "test/pulse.test.js", "test/sso.test.js", "test/migrations.test.js", "test/database.test.js", "test/runtime.test.js", "test/switcher-browser.test.js"],
     "long_text": "Workflow, clarifying notes, Help questions and Trust payload or usage fields use multi-line textarea inputs with vertical resize. Industry, persona, URLs, names, emails, tokens, identifiers, dates and search stay single-line inputs.",
-    "sign_out": "Signed-in users see a localized Sign out control in the 48px header on every page. It posts POST /api/auth/logout and follows logout_url when Core SSO is enabled. The control stays hidden while signed out. Settings / Setup keeps the same action."
+    "kit": {
+      "source": "blastoinc/branding/ui",
+      "vendored": "src/blasto-ui",
+      "files": ["blasto-ui.css", "blasto-ui.js", "theme-head-snippet.html", "version.json"],
+      "generated": "src/blasto-ui.json",
+      "sync": "scripts/sync-ui.js",
+      "delivery": "Run node scripts/sync-ui.js after replacing the unmodified kit files. bundle embeds the assets for both pages. The runPage test helper executes the theme snippet, kit and application scripts in order.",
+      "module": "pulse in data-module (read by the kit) and data-blasto-module on html"
+    },
+    "theme": {
+      "field": "theme_preference",
+      "values": ["system", "light", "dark"],
+      "default": "system",
+      "light": "06 Iridescent Horizon",
+      "dark": "03 Dusk Atelier",
+      "cookie": "blasto_theme_preference on .blasto.dev",
+      "local_storage": "blasto.theme_preference, with storage events between tabs",
+      "precedence": "Core profile, cookie, localStorage, system",
+      "control": "themeControl offers System, Light and Dark in the desktop header, mobile menu and Settings. System shows the current device theme. loadTheme ignores responses for a previous account or an older choice.",
+      "saving": "themeSaving serializes PUT requests. themeChanges prevents an old response from overriding a newer preference."
+    },
+    "feedback": "act runs service calls from buttons through BlastoUI.runAction with localized pending, success and error labels. notice displays toasts and strip shows research or system status. keepsEdits tracks Settings and worksheet forms through unsaved, saving, saved and error states. mayLeave asks before navigation discards edits. Sign-in, registration and requests with a lease token never offer Retry.",
+    "mobile": "Below 768px the sticky 52px bar opens a nav sheet with scroll lock, Escape, backdrop close and focus return. Use 16px inputs and safe-area insets. Below 480px the signed-in header keeps the Pulse icon and accessible name so Sign out fits without horizontal scroll down to 320px.",
+    "sign_out": "Signed-in users see a localized Sign out control in the desktop and mobile headers on every page. It calls POST /api/auth/logout and follows logout_url when Core SSO is enabled. The control stays hidden while signed out. The mobile menu and Settings / Setup keep the same action."
   },
   "capabilities": [
     "invite_codes",
@@ -219,6 +260,14 @@
       "paths": ["/authorize", "/token", "/introspect", "/revoke", "/logout", "/.well-known/jwks.json"],
       "contract": "core_sso",
       "fallback": "503 while Core is unreachable. Local accounts when CORE_SSO_URL is unset",
+      "optional": true
+    },
+    {
+      "service": "blasto-core",
+      "methods": ["GET", "PUT"],
+      "path": "/api/profile/theme",
+      "authentication": "Shared sign-in session bearer, then the personal Core connection",
+      "fallback": "The browser cookie and localStorage keep the preference",
       "optional": true
     },
     {
@@ -366,6 +415,24 @@
       "fields": ["api_version", "switcher"],
       "switcher": ["current_app", "revision", "entitled_apps"],
       "entitled_app": ["id", "name", "icon_key", "web_url", "uri_scheme", "sso_handoff"]
+    },
+    {
+      "method": "GET",
+      "path": "/api/profile/theme",
+      "authenticated": true,
+      "produces": "application/json",
+      "fields": ["theme_preference", "synced"],
+      "notes": "Reads the Core profile. synced is false when Core is not connected or does not answer, and theme_preference then comes from the shared cookie or is system."
+    },
+    {
+      "method": "PUT",
+      "path": "/api/profile/theme",
+      "authenticated": true,
+      "produces": "application/json",
+      "body": {"theme_preference": "system|light|dark"},
+      "fields": ["theme_preference", "synced"],
+      "errors": {"400": "Invalid theme"},
+      "notes": "Available to viewers and during recovery. Pulse stores nothing. synced is false when only the browser keeps the choice."
     },
     {
       "method": "GET",
@@ -631,7 +698,8 @@
         "body",
         "keywords"
       ],
-      "app_version": "2026-12-24.3"
+      "snapshot": "src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json.",
+      "app_version": "2026-12-24.4"
     },
     {
       "method": "POST",

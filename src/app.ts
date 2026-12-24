@@ -53,6 +53,7 @@ import {
 import { translate } from "./i18n/catalog.ts";
 import { reportIncident, trustRoute, TrustFailure, type CoreLink } from "./trust.ts";
 import { appSwitcher, appIcon } from "./switcher.ts";
+import { profileTheme, themePath, themePreference } from "./theme.ts";
 import { html } from "./ui.ts";
 import { databaseSetup } from "./storage_options.ts";
 import {
@@ -157,7 +158,7 @@ export class PulseApp {
         req.method !== "GET" &&
         !system &&
         // Remote Core controls must remain reachable during local recovery.
-        kind !== "trust" && kind !== "session";
+        kind !== "trust" && kind !== "session" && path !== themePath;
       if (write && (this.engine.safe || this.engine.locked))
         throw new Failure(503, "Writes paused for recovery");
       if (write) this.writing++;
@@ -272,7 +273,7 @@ export class PulseApp {
     )
       throw denied();
     let b: Body = {};
-    if (post || m === "PATCH") {
+    if (post || m === "PATCH" || m === "PUT") {
       const raw = await req.text();
       // Allow JSON escaping of 24 full messages and the page context.
       const limit = kind === "help" ? 610000 : 64000;
@@ -347,9 +348,10 @@ export class PulseApp {
       );
     }
     const trust = kind === "trust";
+    const theme = p === themePath;
     // A different tab may have replaced the session cookie since sign-in.
     const expected = req.headers.get("X-Pulse-User");
-    if (expected && expected !== u.id && (trust || kind === "switcher" || kind === "help" || kind === "settings"))
+    if (expected && expected !== u.id && (trust || theme || kind === "switcher" || kind === "help" || kind === "settings"))
       throw new Failure(401, "Sign in required");
     if (get && kind === "switcher") {
       const session = db.get<Session>(await Auth.key(req));
@@ -357,10 +359,16 @@ export class PulseApp {
         throw new Failure(401, "Sign in required");
       return json({ switcher: appSwitcher(this.client.env, session, sso) });
     }
-    // Viewers may read, ask Help and choose their own language.
-    const personal = kind === "help" || (kind === "settings" &&
+    // Viewers may read, ask Help and choose their own language and theme.
+    const personal = theme || kind === "help" || (kind === "settings" &&
       Object.keys(b).every((k) => k === "preferred_language" || k === "locale"));
     if (u.role === "viewer" && !get && !personal) throw new Failure(403, "readOnly");
+    if (theme) {
+      if (!get && m !== "PUT") throw missing();
+      const save = get ? undefined : themePreference(b.theme_preference);
+      const sid = db.get<Session>(await Auth.key(req))?.core_sid;
+      return json(await profileTheme(req, this.client.env, sid, this.connection(u), save));
+    }
     if (trust) {
       const result = await trustRoute(this.connection(u), m, url, b);
       return result instanceof Response ? result : json({ ok: true, ...result });

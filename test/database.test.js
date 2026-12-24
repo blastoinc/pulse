@@ -3,9 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import "./adapter.js";
+import { runPage } from "./adapter.js";
 
 const { contract } = await import("./database_contract.js");
 const { d1 } = await import("../src/adapters/d1.ts");
@@ -196,9 +195,9 @@ test("owner setup presents both databases in each language and theme", async () 
     },
     fetch: (path, options) => app.fetch(new Request(base + path, options)),
   };
-  await runInNewContext(html.split("<script>")[1].split("</script>")[0], context);
+  await runPage(html, context);
   for (const dark of [true, false]) {
-    context.theme(dark);
+    context.BlastoUI.setPreference(dark ? "dark" : "light");
     for (const [lang, recommended, d1Hint] of [
       ["en", "Hyperdrive with MySQL (recommended)", "fine for many cases"],
       ["es", "Hyperdrive con MySQL (recomendada)", "adecuada para muchos casos"],

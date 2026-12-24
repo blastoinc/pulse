@@ -12,7 +12,8 @@
     "Synchronize html lang and ltr direction with the active language.",
     "Use Intl.DateTimeFormat for locale-aware English and Spanish dates and times. No hardcoded English-only dates or times or raw ISO display. Preserve calendar dates and wall times in UTC.",
     "API v1 fields are backward-compatible and additive. Preserve timestamps, selection values and provenance.",
-    "Failed login, SSO, MFA, bot check and network errors appear as a localized high-contrast alert banner on every sign-in card."
+    "Failed login, SSO, MFA, bot check and network errors appear as a localized high-contrast alert banner on every sign-in card.",
+    "The vendored UI kit carries its own English and Spanish strings and picks them by html lang. Pass every module-specific pending, success and error label from the catalogs."
   ],
   "api": {
     "GET /api/app-switcher": "Preserve canonical product names in both languages. Localize the twelve switcher_* strings with branding app-switcher-v1 copy and formal Spanish.",
@@ -21,6 +22,7 @@
     "PATCH /api/settings": "Accept optional preferred_language or locale alias. Normalize supported regional tags and reject unsupported preferences with 400.",
     "GET /api/help/docs": "Use lang, saved preference, Accept-Language, then en. Both bundled catalogs share stable article IDs.",
     "POST /api/help/ask": "Use language, saved preference, Accept-Language, then en for retrieval, citations and fallback. Preserve role, platform and product values.",
+    "GET|PUT /api/profile/theme": "theme_preference is system, light or dark in every language. Localize the 400 for any other value. Theme labels and results are UI copy in both catalogs.",
     "/api/trust/*": "Localize errors by Core code and preserve wire enums. Format instants, usage and thresholds in the active locale. Exports preserve Core wire values."
   }
 }
