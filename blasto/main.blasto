@@ -197,7 +197,6 @@ function answer(op: string, input: string): string {
 }
 
 function main(op: string, input: string): void {
-    if (op === "profiles") console.log(profiles());
     if (op === "score") {
         const values: float[] = JSON.parse(input);
         console.log(score(values));
@@ -206,14 +205,12 @@ function main(op: string, input: string): void {
         const sections: boolean[] = JSON.parse(input);
         console.log(completion(sections));
     }
-    if (op === "verdict") console.log(verdict(float(input) ?? 0.0));
     if (op === "rank") {
         const scores: u32[] = JSON.parse(input);
         console.log(rank(scores));
     }
     if (op === "artifact") console.log(artifact(input));
     if (op === "route") console.log(route(input));
-    if (op === "features") console.log(features());
     if (op === "locale") console.log(locale(input));
     if (op === "hostname") console.log(input.split(".").every(slug));
     if (op === "entitled") {

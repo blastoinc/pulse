@@ -1376,14 +1376,6 @@ p { margin: 0 0 20px; }
   const language = ${JSON.stringify(preferred ?? null)} || normalize(localStorage.locale) || root.lang;
   const labels = ${copy}[language];
   const switcher = ${payload};
-  const catalog = [
-    ["command-center", "Command Center", "command"],
-    ["core", "Blasto Core", "core"],
-    ["vibe", "Blasto Vibe", "vibe"],
-    ["pulse", "Blasto Pulse", "pulse"],
-    ["bots", "Blasto Bots", "bots"],
-    ["admin", "Blasto Admin", "admin"],
-  ];
   root.lang = language;
   document.title = labels[0];
   document.querySelector("p").textContent = labels[1];
@@ -1392,11 +1384,7 @@ p { margin: 0 0 20px; }
   logout.textContent = labels[3];
   const trigger = document.querySelector("#switcher .app-pill");
   trigger.setAttribute("aria-label", labels[4]);
-  const host = location.hostname;
-  const env = host === "dev.blasto.dev" || host.endsWith(".dev.blasto.dev") ? ".dev.blasto.dev"
-    : host === "blasto.dev" || host.endsWith(".blasto.dev") ? ".blasto.dev" : "";
-  const listed = Object.fromEntries((switcher?.entitled_apps ?? []).map(app => [app.id, app]));
-  const apps = catalog.map(([id, name, subdomain]) => listed[id] || (env ? { id, name, web_url: "https://" + subdomain + env } : null)).filter(Boolean);
+  const apps = switcher?.entitled_apps ?? [];
   const menu = document.createElement("div");
   menu.className = "popup panel";
   menu.hidden = true;

@@ -58,38 +58,10 @@ export const switcherStyle = String.raw`
 export const switcherUI = String.raw`
 const switcher = (() => {
   const root = $("#switcher") || { innerHTML: "" }, mark = root.innerHTML;
-  const catalog = [
-    ["command-center", "Command Center", "command"],
-    ["core", "Blasto Core", "core"],
-    ["vibe", "Blasto Vibe", "vibe"],
-    ["pulse", "Blasto Pulse", "pulse"],
-    ["bots", "Blasto Bots", "bots"],
-    ["admin", "Blasto Admin", "admin"],
-  ];
   let accountId, state, generation = 0, last = 0, cleanup;
   const icon = key => '<img src="/repo-icons/' + esc(key) + '.svg" width="20" height="20" alt="">';
-  function siblingApps() {
-    const host = globalThis.location?.hostname || "";
-    const env = host === "dev.blasto.dev" || host.endsWith(".dev.blasto.dev") ? ".dev.blasto.dev"
-      : host === "blasto.dev" || host.endsWith(".blasto.dev") ? ".blasto.dev" : "";
-    if (!env) return [];
-    return catalog.map(([id, name, subdomain]) => ({
-      id, name, icon_key: id, web_url: "https://" + subdomain + env,
-    }));
-  }
-  function appsFor(payload) {
-    const listed = payload?.entitled_apps ?? [];
-    const byId = Object.fromEntries(listed.map(app => [app.id, app]));
-    const fallback = siblingApps();
-    const merged = catalog.map(([id, name]) => {
-      const app = byId[id] || fallback.find(item => item.id === id);
-      return app ? { ...app, name } : null;
-    }).filter(Boolean);
-    return merged.length ? merged : listed;
-  }
   function currentState() {
-    const apps = appsFor(state);
-    return { current_app: "pulse", revision: state?.revision ?? 0, entitled_apps: apps };
+    return { current_app: "pulse", revision: state?.revision ?? 0, entitled_apps: state?.entitled_apps ?? [] };
   }
   // The same apps, as links in the mobile menu.
   function renderSheet() {
