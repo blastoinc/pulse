@@ -1369,7 +1369,7 @@ p { margin: 0 0 20px; }
   <button id="logout" type="button" class="btn btn-secondary"${signedIn ? "" : " hidden"}>${translate(lang, "logout")}</button>
 </header>
 <main><div class="card"><h1 class="page-title">Blasto Pulse</h1><p>${translate(lang, "billing.lock")}</p>
-<a class="btn btn-primary" href="${renewUrl}">${translate(lang, "billing.renew")}</a></div></main>
+<a class="btn btn-primary" href="${renewUrl.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}">${translate(lang, "billing.renew")}</a></div></main>
 <script nonce="${nonce}">
   const root = document.documentElement;
   const normalize = ${normalizeLanguage};

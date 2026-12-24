@@ -1,4 +1,4 @@
-import { fault, object, packed, pair, quote, raw, text, texts, yes } from "./json.blasto";
+import { fault, object, packed, pair, parts, quote, raw, text, texts, yes } from "./json.blasto";
 import { digits, only } from "./text.blasto";
 import { siblingEnv, slug } from "./validation.blasto";
 
@@ -104,10 +104,16 @@ export function fingerprint(text: string): u64 {
     return hash;
 }
 
-// The top bar lists every app with a safe address. Destination apps enforce their own Access.
+export function offersProduct(products: string[], id: string): boolean {
+    return products.includes(quote("*")) || products.includes(quote(id));
+}
+
+// The top bar lists licensed apps with safe addresses. Destination apps enforce their own Access.
 export function switcherView(a: Map<string, string>): string {
     const items: string[] = [];
     const urls = packed(raw(a, "urls"));
+    const products = parts(raw(a, "products"));
+    const signed = yes(a, "signed");
     const apps = blastoApps();
     for (const app of apps.all) {
         let origin = "";
@@ -119,7 +125,7 @@ export function switcherView(a: Map<string, string>): string {
             return fault(503, "rulesUnavailable");
         }
         // These values need no JSON escapes, so the text matches JSON.stringify.
-        if (origin !== "") items.push(`{"id":"${app.id}","name":"${app.name}","icon_key":"${app.id}","web_url":"${origin}","uri_scheme":${app.scheme === "" ? "null" : "\"" + app.scheme + "\""},"sso_handoff":${yes(a, "sso")}}`);
+        if (origin !== "" && (!signed || offersProduct(products.all, app.id))) items.push(`{"id":"${app.id}","name":"${app.name}","icon_key":"${app.id}","web_url":"${origin}","uri_scheme":${app.scheme === "" ? "null" : "\"" + app.scheme + "\""},"sso_handoff":${yes(a, "sso")}}`);
     }
     const found = "[" + items.join(",") + "]";
     return object([pair("current_app", quote("pulse")),

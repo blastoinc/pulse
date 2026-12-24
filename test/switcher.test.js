@@ -43,8 +43,16 @@ test("v1 switcher is canonical, unique and hashes only public fields", () => {
   assert.deepEqual(visible(operator, {}), []);
   for (const override of [{ access: "suspended_unpaid" }, { state: "expired" }, { state: "revoked" }])
     assert.deepEqual(visible(operator, { verifiedManifest: () => ({ ...manifest, ...override }) }), ids);
+});
+
+test("signed products filter every switcher address source before hashing", () => {
   const grant = products => ({ verifiedManifest: () => ({ ...manifest, entitlements: { products } }) });
-  assert.deepEqual(visible(operator, grant(["pulse"])), ids);
+  assert.deepEqual(visible(operator, grant(["pulse"])), ["pulse"]);
+  assert.deepEqual(visible(operator, grant([])), []);
+  assert.deepEqual(visible(operator, grant(["bots", "pulse", "unknown"])), ["pulse", "bots"]);
+  assert.deepEqual(visible({}, { verifiedManifest: () => ({ entitlements: { products: ["pulse"] } }),
+    CORE_URL: urls.core }, true, "https://pulse.blasto.dev/"), ["pulse"]);
+  assert.notEqual(appSwitcher(grant(["pulse"]), operator, true).revision, appSwitcher(config, operator, true).revision);
   assert.deepEqual(visible({}, grant(["*"])), ids);
 });
 

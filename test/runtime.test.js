@@ -135,39 +135,80 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
   const serve = runtime(store, env);
   const health = () => serve(new Request("http://localhost/api/health"));
   assert.equal((await health()).status, 200);
+  for (const ahead of [1, 60000, 300000, 300001]) {
+    now += 60000;
+    result = issue("active", { issuedAt: iso(now + ahead) });
+    assert.equal((await health()).status, ahead <= 300000 ? 200 : 402);
+  }
+  assert.equal(store.db.get("_pulse_license"), undefined);
+  result = issue("active");
+  assert.equal((await health()).status, 200);
+  const cached = store.db.get("_pulse_license");
+  const due = now + 3600000;
+  now += 3600000;
+  result = { signed: bad };
+  assert.equal((await health()).status, 402);
+  assert.deepEqual(store.db.get("_pulse_license"), cached);
+  for (status of [408, 429, 503]) {
+    now += 30000;
+    assert.equal((await health()).status, 200);
+    assert.deepEqual(store.db.get("_pulse_license"), cached);
+    const other = runtime(store, { ...env, ADMIN_PUBLIC_URL: "https://other.test",
+      ADMIN: { fetch: async () => new Response(null, { status }) } });
+    const unavailable = await other(new Request("http://localhost/"));
+    assert.equal(unavailable.status, 503);
+    assert.equal(unavailable.headers.get("Retry-After"), "30");
+    assert.equal((await unavailable.json()).code, "LICENSE_UNAVAILABLE");
+  }
+  status = 200;
   result = null;
-  now += 72 * 3600000;
+  now = due + 71 * 3600000;
   assert.equal((await health()).status, 200);
   now += 3600000;
-  assert.equal((await health()).status, 402);
+  assert.equal((await health()).status, 503);
   result = issue("active", { expires_at: iso(now + 3600000) });
   assert.equal((await health()).status, 200);
   status = 402;
-  result = { ...issue("suspended_unpaid"), ok: false, code: "LICENSE_SUSPENDED" };
+  result = {};
+  now += 60000;
+  const denied = await health();
+  assert.equal(denied.status, 402);
+  assert.equal((await denied.json()).code, "LICENSE_SUSPENDED");
+  assert.equal(store.db.get("_pulse_license"), undefined);
+  const renewUrl = "https://renew.test/subscription?a=1&b=2";
+  result = { ...issue("suspended_unpaid", { renewUrl }), ok: false, code: "LICENSE_SUSPENDED" };
   now += 60000;
   assert.equal((await health()).status, 402);
   assert.equal(store.db.get("_pulse_license"), undefined);
   const suspended = await serve(new Request("http://localhost/api/app-switcher"));
   assert.equal(suspended.status, 402);
-  assert.equal((await suspended.json()).code, "LICENSE_SUSPENDED");
+  const body = await suspended.json();
+  assert.equal(body.code, "LICENSE_SUSPENDED");
+  assert.equal(body.renewUrl, renewUrl);
+  for (const unsafe of ["https://user:pass@renew.test/", "http://renew.test/", "invalid"]) {
+    result = issue("suspended_unpaid", { renewUrl: unsafe });
+    assert.equal((await (await health()).json()).renewUrl, "https://admin.blasto.dev/billing");
+  }
   const icon = await serve(new Request("http://localhost/repo-icons/pulse.svg"));
   assert.equal(icon.status, 200);
   assert.equal(icon.headers.get("Content-Type"), "image/svg+xml");
   status = 200;
   for (result of [null, issue("expired"), issue("active", { expires_at: iso(now) }),
-    issue("active", { issuedAt: iso(now + 1) }), issue("suspended_unpaid"),
+    issue("suspended_unpaid"),
     issue("revoked"), { signed: bad }, null]) {
     const res = await serve(new Request("http://localhost/api/research/runs", {
       method: "POST", headers: { Origin: "http://localhost:3000" },
     }));
-    assert.equal(res.status, 402);
+    assert.equal(res.status, result ? 402 : 503);
     assert.equal(res.headers.get("Access-Control-Allow-Origin"), "http://localhost:3000");
-    assert.equal((await res.json()).code, "LICENSE_SUSPENDED");
+    assert.equal((await res.json()).code, result ? "LICENSE_SUSPENDED" : "LICENSE_UNAVAILABLE");
   }
+  result = issue("suspended_unpaid", { renewUrl });
   for (const lang of ["en", "es"]) {
     const page = await serve(new Request("http://localhost/", { headers: { "Accept-Language": lang } }));
     const html = await page.text();
     assert.equal(page.headers.get("Content-Language"), lang);
+    assert.ok(html.includes('href="https://renew.test/subscription?a=1&amp;b=2"'));
     assert.ok(html.indexOf(`<script nonce=`) < html.indexOf("<style>"), "theme snippet runs before any styles");
     const script = [...html.matchAll(/<script nonce="[^"]+">([\s\S]+?)<\/script>/g)].at(-1)[1];
     for (const theme of ["light", "dark"]) {
@@ -191,7 +232,7 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
       assert.equal(link.textContent, lang === "es" ? "Renovar licencia" : "Renew license");
     }
   }
-  result = issue("active", { instance_urls: { pulse: "https://pulse.test" } });
+  result = issue("active", { instance_urls: { pulse: "https://pulse.test", bots: "https://bots.test" } });
   // Unsigned check-in fields must never expand the signed grant.
   result.entitlements.products.push("vibe");
   result.instance_urls.vibe = "https://vibe.test";

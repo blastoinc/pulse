@@ -20,11 +20,12 @@ export function licenseConfig(a: Map<string, string>): string {
 export function checkIn(a: Map<string, string>): string {
     const status = whole(a, "status");
     const silent = status < 200 || (status >= 300 && status < 400);
-    const offline = silent || status >= 500;
+    const offline = silent || status === 408 || status === 429 || status >= 500;
     const cached = packed(raw(a, "cached"));
     const allowed = offline ? number(raw(a, "grace"), 0.0) > 0.0 && text(cached, "binding") !== ""
         && raw(cached, "binding") === raw(a, "binding") : status === 200 || status === 402;
-    return object([pair("offline", flag(offline)), pair("allowed", flag(allowed))]);
+    const clear = status === 401 || status === 402 || status === 403;
+    return object([pair("offline", flag(offline)), pair("allowed", flag(allowed)), pair("clear", flag(clear))]);
 }
 
 export function timestamp(raw: string, parsed: string): boolean {
@@ -50,6 +51,11 @@ export function least(a: float, b: float): float {
     return a < b ? a : b;
 }
 
+// Only issuance tolerates a clock difference. The deadline remains exclusive.
+export function withinGrant(issued: float, now: float, deadline: float): boolean {
+    return issued <= now + 300000.0 && now < deadline;
+}
+
 export function grant(a: Map<string, string>): string {
     const m = packed(raw(a, "m"));
     const times = packed(raw(a, "times"));
@@ -61,9 +67,11 @@ export function grant(a: Map<string, string>): string {
     const allowance = offline ? least(number(raw(a, "grace"), 0.0), signedGrace) : signedGrace;
     const expiry = raw(m, "expires_at") === "null" ? never : number(raw(times, "expiry"), 0.0);
     const deadline = least(expiry, due + allowance);
-    if (!validManifest(a) || whole(a, "status") === 402 || text(m, "access") !== "active"
-        || !["active", "grace"].includes(text(m, "state")) || number(raw(times, "issued"), never) > now || now >= deadline)
-        return `{"allowed":false}`;
+    const valid = validManifest(a);
+    if (!valid || whole(a, "status") === 402 || text(m, "access") !== "active"
+        || !["active", "grace"].includes(text(m, "state"))
+        || !withinGrant(number(raw(times, "issued"), never), now, deadline))
+        return object([pair("allowed", "false"), pair("clear", flag(!offline)), pair("valid", flag(valid))]);
     const next = least(least(deadline, now + (offline ? 30000.0 : 60000.0)), now < due ? due : never);
     return object([pair("allowed", "true"), pair("due", `${due}`), pair("next", `${next}`)]);
 }
@@ -75,7 +83,13 @@ export function exempt(a: Map<string, string>): boolean {
 }
 
 export function suspended(a: Map<string, string>): string {
-    const renew = quote(text(a, "origin") + "/billing");
+    if (yes(a, "offline")) return object([pair("page", "false"), pair("status", "503"),
+        pair("headers", object([pair("Cache-Control", quote("no-store")), pair("Retry-After", quote("30"))])),
+        pair("body", object([pair("api_version", quote("1")), pair("code", quote("LICENSE_UNAVAILABLE")),
+            pair("error", copy("billing.unavailable"))]))]);
+    const url = packed(raw(a, "renew"));
+    const safe = text(url, "protocol") === "https:" && text(url, "hostname") !== "" && !yes(url, "credentials");
+    const renew = safe ? raw(url, "href") : quote(text(a, "origin") + "/billing");
     if (text(a, "method") !== "GET" || text(a, "path") !== "/") return object([pair("page", "false"), pair("renew", renew),
         pair("headers", object([pair("Cache-Control", quote("no-store"))])),
         pair("body", object([pair("api_version", quote("1")), pair("code", quote("LICENSE_SUSPENDED")),

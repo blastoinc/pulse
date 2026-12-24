@@ -23,14 +23,17 @@ export function appIcon(path: string) {
   return id ? new Response(icons[id], { headers }) : new Response(null, { status: 404 });
 }
 
-/** Every Blasto app with a safe address. The session never changes the list. */
+/** Licensed Blasto apps with safe addresses. The session never changes the list. */
 export function appSwitcher(env: Config, _session: Session | undefined, sso: boolean, requestUrl?: string) {
   const { COMMAND_CENTER_URL, CORE_URL, CORE_SSO_URL, VIBE_URL, PULSE_URL, BOTS_URL, ADMIN_PUBLIC_URL } = env;
+  const manifest = env.verifiedManifest?.();
   const found = ask("switcher.addresses", {
-    signed: pack(env.verifiedManifest?.()?.instance_urls), url: urlFacts(requestUrl),
+    signed: pack(manifest?.instance_urls), url: urlFacts(requestUrl),
     env: pack({ COMMAND_CENTER_URL, CORE_URL, CORE_SSO_URL, VIBE_URL, PULSE_URL, BOTS_URL, ADMIN_PUBLIC_URL }),
   }, addresses);
   const urls = Object.fromEntries(Object.entries(found).map(([id, all]) =>
     [id, all.map(url => ({ ...urlFacts(url), ...pack({ written: url }) }))]));
-  return ask("switcher.view", { sso, urls: pack(urls), local: env.BLASTO_LOCAL_MODE }, view);
+  return ask("switcher.view", {
+    sso, urls: pack(urls), local: env.BLASTO_LOCAL_MODE, signed: !!manifest, products: manifest?.entitlements?.products,
+  }, view);
 }
