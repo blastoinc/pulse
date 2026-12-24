@@ -1,0 +1,71 @@
+export function route(path: string): string {
+    if (path === "/api/waitlist" || path === "/api/v1/waitlist") return "waitlist";
+    if (path.startsWith("/api/migrations/") || path.startsWith("/api/recovery/")) return "system";
+    if (path.startsWith("/api/trust/")) return "trust";
+    if (path === "/api/auth/login" || path === "/api/auth/logout" || path === "/api/auth/sso/backchannel-logout") return "session";
+    if (path === "/api/help/ask") return "help";
+    if (path === "/api/settings") return "settings";
+    if (path === "/api/app-switcher") return "switcher";
+    if (path === "/api/health") return "health";
+    if (path === "/api/capabilities") return "capabilities";
+    return "standard";
+}
+
+export function recovery(safe: boolean, locked: boolean): string {
+    return safe ? "safe_mode" : locked ? "running" : "healthy";
+}
+
+export function migration(valid: boolean, pending: boolean): string {
+    return valid ? (pending ? "pending" : "current") : "checksum_mismatch";
+}
+
+export interface Health { ok: boolean; service: string; api_version: string; capabilities: string[]; }
+
+export function health(version: string): string {
+    const data: Health = {
+        ok: true, service: "blasto-pulse", api_version: version,
+        capabilities: ["versioned_migrations", "crash_recovery_rollback"]
+    };
+    return JSON.stringify(data);
+}
+
+export interface Features {
+    models: string[];
+    in_app_docs: boolean;
+    help_assistant: boolean;
+    trust_guardrails_client: boolean;
+    offline: boolean;
+    stress_test: boolean;
+    weighted_scoring: boolean;
+    worksheets: string[];
+    sharing: string[];
+    vibe_import: boolean;
+    licenses: boolean;
+    password_reset: boolean;
+    invite_codes: boolean;
+    invite_only_signup: boolean;
+    waitlist: boolean;
+    waitlist_enabled: boolean;
+}
+
+export function features(): string {
+    const flags: Features = {
+        models: ["auto", "fast", "reasoning"],
+        in_app_docs: true,
+        help_assistant: true,
+        trust_guardrails_client: true,
+        offline: true,
+        stress_test: true,
+        weighted_scoring: true,
+        worksheets: ["markdown", "json"],
+        sharing: ["viewer", "editor"],
+        vibe_import: true,
+        licenses: true,
+        password_reset: true,
+        invite_codes: true,
+        invite_only_signup: true,
+        waitlist: true,
+        waitlist_enabled: true
+    };
+    return JSON.stringify(flags);
+}

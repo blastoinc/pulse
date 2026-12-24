@@ -1,3 +1,4 @@
+import { discovery, invoke } from "./blasto-runtime.ts";
 import { cors as localCors } from "./local.ts";
 import { appVersion, articles, excerpts, helpRequest } from "./help.ts";
 import { Auth, address, profile } from "./auth.ts";
@@ -47,7 +48,6 @@ import {
 import {
   DEFAULT_LANGUAGE,
   languageFromAcceptLanguage,
-  normalizeLanguage,
   type Language,
 } from "./i18n/languages.ts";
 import { translate } from "./i18n/catalog.ts";
@@ -63,6 +63,12 @@ import {
   verifyTurnstile,
 } from "./turnstile.ts";
 
+function normalizeLanguage(tag: unknown): Language | null {
+  if (typeof tag !== "string") return null;
+  const lang = invoke("locale", tag.trim().replaceAll("\0", "�"));
+  return lang === "en" || lang === "es" ? lang : null;
+}
+
 function json(body: object, status = 200, cookie?: string) {
   return Response.json(
     { api_version: "1", ...body },
@@ -75,8 +81,6 @@ function json(body: object, status = 200, cookie?: string) {
     },
   );
 }
-const isWaitlist = (path: string) =>
-  path === "/api/v1/waitlist" || path === "/api/waitlist";
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -132,9 +136,10 @@ export class PulseApp {
       languageFromAcceptLanguage(req.headers.get("Accept-Language")) ??
       DEFAULT_LANGUAGE;
     const path = new URL(req.url).pathname;
-    if (isWaitlist(path) && req.method === "OPTIONS")
+    const kind = invoke("route", path);
+    if (kind === "waitlist" && req.method === "OPTIONS")
       return new Response(null, { status: 204, headers: cors });
-    const system = /^\/api\/(migrations|recovery)\//.test(path);
+    const system = kind === "system";
     const error = (message: string, status: number) =>
       json(
         system
@@ -148,18 +153,17 @@ export class PulseApp {
         req.method !== "GET" &&
         !system &&
         // Remote Core controls must remain reachable during local recovery.
-        !path.startsWith("/api/trust/") &&
-        !["/api/auth/login", "/api/auth/logout", "/api/auth/sso/backchannel-logout"].includes(path);
+        kind !== "trust" && kind !== "session";
       if (write && (this.engine.safe || this.engine.locked))
         throw new Failure(503, "Writes paused for recovery");
       if (write) this.writing++;
       try {
-        return await this.route(req, system, lang);
+        return await this.route(req, kind, lang);
       } finally {
         if (write) this.writing--;
       }
     } catch (e) {
-      if (isWaitlist(path) || e instanceof SignupError) {
+      if (kind === "waitlist" || e instanceof SignupError) {
         const failure = e instanceof Failure ? e : new Failure(500, "Internal error");
         const message = translate(lang, failure.message);
         const response = json({
@@ -168,7 +172,7 @@ export class PulseApp {
         }, failure.status);
         if (e instanceof SignupError && e.retryAfter)
           response.headers.set("Retry-After", e.retryAfter);
-        if (isWaitlist(path))
+        if (kind === "waitlist")
           for (const [key, val] of Object.entries(cors)) response.headers.set(key, val);
         return response;
       }
@@ -178,11 +182,11 @@ export class PulseApp {
           return json({
             ok: false, code: e.code, error: translate(lang, e.message), ...e.details,
           }, e.status);
-        if (path.startsWith("/api/trust/") && e.status === 400)
+        if (kind === "trust" && e.status === 400)
           return json({ ok: false, code: "invalid_request", error: translate(lang, e.message) }, 400);
         return error(translate(lang, e.message), e.status);
       }
-      if (req.method !== "GET" && !path.startsWith("/api/trust/")) {
+      if (req.method !== "GET" && kind !== "trust") {
         const user = await this.auth.current(req).catch(() => undefined);
         if (user) await this.incident(user, "error");
       }
@@ -228,7 +232,8 @@ export class PulseApp {
       return response;
     }
   }
-  private async route(req: Request, recoveryRoute: boolean, lang: Language) {
+  private async route(req: Request, kind: string, lang: Language) {
+    const recoveryRoute = kind === "system";
     const url = new URL(req.url),
       p = url.pathname,
       m = req.method,
@@ -237,45 +242,26 @@ export class PulseApp {
       db = this.db;
     if (get && p.startsWith("/repo-icons/")) return appIcon(p);
     if (get && p === "/") return this.page(req, lang);
-    if (get && p === "/api/health")
+    if (get && kind === "health")
       return json({
-        ok: true,
-        service: "blasto-pulse",
+        ...discovery,
         ...this.engine.health(),
-        capabilities,
         recovery_api_version: version,
-        api_version:
-          req.headers.get("X-API-Version") === version ? version : "1",
+        api_version: req.headers.get("X-API-Version") === version ? version : discovery.api_version,
       });
-    if (get && p === "/api/capabilities")
+    if (get && kind === "capabilities")
       return json({
-        service: "blasto-pulse",
+        service: discovery.service,
         capabilities: {
           lenses,
           prompts,
-          models: ["auto", "fast", "reasoning"],
-          in_app_docs: true,
-          help_assistant: true,
-          trust_guardrails_client: true,
-          offline: true,
-          stress_test: true,
-          weighted_scoring: true,
-          worksheets: ["markdown", "json"],
-          sharing: ["viewer", "editor"],
-          vibe_import: true,
-          licenses: true,
-          password_reset: true,
-          invite_codes: true,
-          invite_only_signup: true,
-          waitlist: true,
-          waitlist_enabled: true,
-          versioned_migrations: true,
-          crash_recovery_rollback: true,
+          ...JSON.parse(invoke("features")),
+          ...Object.fromEntries(capabilities.map(name => [name, true])),
         },
       });
     if (p.startsWith("/api/auth/sso/")) return this.sso(req, p, lang);
     if (
-      !get && !(post && isWaitlist(p)) &&
+      !get && !(post && kind === "waitlist") &&
       req.headers.has("origin") &&
       req.headers.get("origin") !== url.origin &&
       !localCors(req, this.client.env)
@@ -285,7 +271,7 @@ export class PulseApp {
     if (post || m === "PATCH") {
       const raw = await req.text();
       // Allow JSON escaping of 24 full messages and the page context.
-      const limit = p === "/api/help/ask" ? 610000 : 64000;
+      const limit = kind === "help" ? 610000 : 64000;
       if (raw.length > limit) throw new Failure(413, "Request too large");
       try {
         if (raw) b = record(JSON.parse(raw));
@@ -293,7 +279,7 @@ export class PulseApp {
         throw new Failure(400, "Invalid JSON");
       }
     }
-    if (post && isWaitlist(p)) {
+    if (post && kind === "waitlist") {
       await verifyTurnstile(
         b["cf-turnstile-response"],
         this.client.env,
@@ -356,19 +342,19 @@ export class PulseApp {
         401,
       );
     }
-    const trust = p.startsWith("/api/trust/");
+    const trust = kind === "trust";
     // A different tab may have replaced the session cookie since sign-in.
     const expected = req.headers.get("X-Pulse-User");
-    if (expected && expected !== u.id && (trust || p === "/api/app-switcher" || p === "/api/help/ask" || p === "/api/settings"))
+    if (expected && expected !== u.id && (trust || kind === "switcher" || kind === "help" || kind === "settings"))
       throw new Failure(401, "Sign in required");
-    if (get && p === "/api/app-switcher") {
+    if (get && kind === "switcher") {
       const session = db.get<Session>(await Auth.key(req));
       if (!session || session.email !== u.email || session.revision !== u.revision)
         throw new Failure(401, "Sign in required");
       return json({ switcher: appSwitcher(this.client.env, session, sso) });
     }
     // Viewers may read, ask Help and choose their own language.
-    const personal = p === "/api/help/ask" || (p === "/api/settings" &&
+    const personal = kind === "help" || (kind === "settings" &&
       Object.keys(b).every((k) => k === "preferred_language" || k === "locale"));
     if (u.role === "viewer" && !get && !personal) throw new Failure(403, "readOnly");
     if (trust) {
@@ -438,8 +424,8 @@ export class PulseApp {
     };
     // Keep credentials outside workspace settings and recovery snapshots.
     const linkKey = "help-core:" + u.id;
-    const link = p === "/api/help/ask" || p === "/api/settings" ? this.connection(u) : undefined;
-    if (post && p === "/api/help/ask") {
+    const link = kind === "help" || kind === "settings" ? this.connection(u) : undefined;
+    if (post && kind === "help") {
       const language = b.language === undefined ? lang : normalizeLanguage(b.language);
       if (!language) throw new Failure(400, "Invalid language");
       const request = helpRequest(b, language);
@@ -453,7 +439,7 @@ export class PulseApp {
         citations: request.docs.map(({ id, title, category }) => ({ id, title, category })),
       });
     }
-    if (p === "/api/settings") {
+    if (kind === "settings") {
       let connected = !!link;
       let bot = link?.bot_id ?? "";
       if (m === "PATCH") {
@@ -618,20 +604,27 @@ export class PulseApp {
             q = query.get("q")?.toLowerCase() ?? "",
             tag = query.get("tag"),
             min = Number(query.get("min_score"));
-          return json({
-            opportunities: this.list<Opportunity>("opp:")
-              .filter(
-                (o) =>
-                  access(o) &&
-                  o.score.pulse_score >= min &&
-                  (!tag || o.tags.includes(tag)) &&
-                  [o.title, o.problem, o.target_customer, ...o.tags]
-                    .join(" ")
-                    .toLowerCase()
-                    .includes(q),
-              )
-              .sort((a, b) => b.score.pulse_score - a.score.pulse_score),
-          });
+          const visible = this.list<Opportunity>("opp:")
+            .filter(
+              (o) =>
+                access(o) &&
+                o.score.pulse_score >= min &&
+                (!tag || o.tags.includes(tag)) &&
+                [o.title, o.problem, o.target_customer, ...o.tags]
+                  .join(" ")
+                  .toLowerCase()
+                  .includes(q),
+            );
+          // Rank only distinct scores (0..100), preserving KV order within ties.
+          const buckets = new Map<number, Opportunity[]>();
+          for (const item of visible) {
+            const points = item.score.pulse_score;
+            const bucket = buckets.get(points);
+            if (bucket) bucket.push(item);
+            else buckets.set(points, [item]);
+          }
+          const order: number[] = JSON.parse(invoke("rank", JSON.stringify([...buckets.keys()])));
+          return json({ opportunities: order.flatMap(points => buckets.get(points)!) });
         }
         if (post) {
           const o = opportunity(b, ws, undefined, lang);

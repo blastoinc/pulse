@@ -5,3 +5,4 @@
 !src/**
 **/*.map
 **/.env*
+!generated/blasto/program.wasm

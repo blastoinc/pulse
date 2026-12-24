@@ -1,4 +1,5 @@
-import { memory, type Storage } from "./storage.ts";
+import { memory } from "./memory.ts";
+import type { Storage } from "./storage.ts";
 
 export type Row = [key: string, value: string];
 export interface Database {

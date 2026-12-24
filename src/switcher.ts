@@ -1,7 +1,6 @@
+import { invoke } from "./blasto-runtime.ts";
 import type { Config, Session } from "./types.ts";
 import icons from "./icons.json" with { type: "json" };
-
-const adminPermissions = new Set(["admin:read", "admin:operate", "admin:admin"]);
 
 const apps = [
   ["command-center", "Command Center", "COMMAND_CENTER_URL", "blasto-command-center://"],
@@ -30,8 +29,7 @@ function origin(value: unknown, local: boolean) {
         !(local && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/i.test(value))) return;
     const host = url.hostname;
     if (host.length > 253 || url.port === "0" ||
-        (!host.startsWith("[") && host.split(".").some(label =>
-          !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) ||
+        (!host.startsWith("[") && invoke("hostname", host) !== "true") ||
         /(?:^|\.)(?:invalid|example\.(?:com|org|net))$/.test(host) ||
         /(?:^|\.)(?:placeholder|change-?me|replace-?me|your-?domain|your-?host)(?:\.|$)/.test(host) ||
         /^(?:example|0\.0\.0\.0|\[::\])$/.test(host)) return;
@@ -41,17 +39,18 @@ function origin(value: unknown, local: boolean) {
 
 export function appSwitcher(env: Config, session: Session, sso: boolean) {
   const manifest = env.verifiedManifest?.();
-  const active = manifest?.access === "active" && ["active", "grace"].includes(manifest.state) &&
-    (!session.tenant_id || session.tenant_id === manifest.tenant_id);
-  const scopes = session.product_scopes;
   const entitled_apps = [];
-  if (active) {
-    const products = manifest.entitlements.products;
+  if (manifest) {
+    const visible: string[] = JSON.parse(invoke("entitled", JSON.stringify({
+      active: manifest.access === "active" && ["active", "grace"].includes(manifest.state),
+      sameTenant: !session.tenant_id || session.tenant_id === manifest.tenant_id,
+      sharedLogin: sso && !!session.core_sid,
+      permissions: session.permissions ?? [],
+      products: manifest.entitlements.products.filter(p => typeof p === "string"),
+      scopes: session.product_scopes ?? ["*"],
+    })));
     for (const [id, name, setting, uri_scheme] of apps) {
-      if (id === "admin") {
-        if (!sso || !session.core_sid || !session.permissions?.some(p => adminPermissions.has(p))) continue;
-      } else if (!(products.includes("*") || products.includes(id)) ||
-          (scopes && !scopes.includes("*") && !scopes.includes(id))) continue;
+      if (!visible.includes(id)) continue;
       const configured = env[setting] || (id === "core" ? env.CORE_SSO_URL : undefined);
       const web_url = origin(manifest.instance_urls?.[id] ?? configured, env.BLASTO_LOCAL_MODE === "true");
       if (web_url) entitled_apps.push({ id, name, icon_key: id, web_url, uri_scheme, sso_handoff: sso });
