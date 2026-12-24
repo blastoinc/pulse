@@ -335,6 +335,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           <option value="es" lang="es" ${lang === "es" ? "selected" : ""}>${t("spanish")}</option>
         </select>
         <button id="theme" aria-label="${t("theme")}">◐</button>
+        <button id="logout" type="button" data-action="logout" hidden>${t("logout")}</button>
       </div>
     </header>
     <nav class="wrap"></nav>
@@ -376,6 +377,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         $("#theme").ariaLabel = t("theme");
         $("#language").ariaLabel = t("language");
         $("#language").value = lang;
+        $("#logout").textContent = t("logout");
         $("#message").textContent = "";
       }
       syncLanguage();
@@ -435,6 +437,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         loginError = "";
         loginErrorKey = "";
         user = account;
+        $("#logout").hidden = false;
         switcher.reset(account);
         if (pendingLanguage) {
           await saveLanguage();
@@ -662,6 +665,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         trustFlags = null;
         switcher.reset();
         user = null;
+        $("#logout").hidden = true;
         loadChat();
         if (ssoLogin) mode = "login";
         if (authMode && authMode !== mode) {
