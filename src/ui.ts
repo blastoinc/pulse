@@ -1,5 +1,8 @@
 import { switcherStyle, switcherUI } from "./ui.switcher.ts";
+import { style } from "./ui.style.ts";
 import { trustUI } from "./ui.trust.ts";
+// Generated from src/blasto-ui by scripts/sync-ui.js.
+import ui from "./blasto-ui.json" with { type: "json" };
 import { catalogs, messageFor, translate } from "./i18n/catalog.ts";
 import { normalizeLanguage, type Language } from "./i18n/languages.ts";
 import { INTL_LOCALES } from "./i18n/locale-format.ts";
@@ -11,336 +14,53 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
   const uiCatalogs = JSON.stringify(catalogs, (key, value) =>
     key.startsWith("doc.") ? undefined : value,
   ).replaceAll("<", "\\u003c");
+  const languages = '<option value="en" lang="en">' + t("english") + '</option><option value="es" lang="es"' +
+    (lang === "es" ? " selected" : "") + ">" + t("spanish") + "</option>";
+  const themeControl = '<div data-blasto-theme-control data-label="themeLabel" aria-label="' + t("themeLabel") + '"></div>';
   return String.raw`<!doctype html>
-<html lang="${lang}" dir="ltr">
+<html lang="${lang}" dir="ltr" data-module="pulse" data-blasto-module="pulse">
   <head>
+    ${ui.head}
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>${t("title")}</title>
+    <style>${ui.css}</style>
     <style>
-      :root {
-        --bg: #f7f6f2;
-        --card: #fffefa;
-        --accent: #ad4828;
-        --ink: #292620;
-        --muted: #716c62;
-        --line: #dedad0;
-        --on: #fffefa;
-        color-scheme: light;
-      }
-      :root.dark {
-        --bg: #1f1e1d;
-        --card: #282725;
-        --accent: #f29a75;
-        --ink: #f7f6f2;
-        --muted: #c5bdb6;
-        --line: #464340;
-        --on: #1f1e1d;
-        color-scheme: dark;
-      }
-      * {
-        box-sizing: border-box;
-      }
-      body {
-        margin: 0;
-        background: var(--bg);
-        color: var(--ink);
-        font: 15px/1.55 system-ui;
-        overflow-wrap: anywhere;
-      }
-      #language { width: auto; }
-      header {
-        background: var(--card);
-        border-bottom: 1px solid var(--line);
-      }
-      .wrap,
-      main {
-        max-width: 1120px;
-        margin: auto;
-        padding: 0 24px;
-      }
-      .row,
-      nav {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        flex-wrap: wrap;
-      }
-      svg {
-        background: var(--accent);
-        border-radius: 11px;
-        color: var(--on);
-      }
-      button,
-      input,
-      textarea,
-      select,
-      .button {
-        border: 1px solid var(--line);
-        background: var(--card);
-        color: inherit;
-        border-radius: 9px;
-        padding: 11px 14px;
-        font: inherit;
-      }
-      input:not([type="checkbox"]),
-      select,
-      textarea {
-        display: block;
-        width: 100%;
-        margin-top: 6px;
-      }
-      button,
-      .button,
-      summary {
-        cursor: pointer;
-        font-weight: 600;
-        text-decoration: none;
-      }
-      button:hover,
-      .button:hover,
-      summary,
-      a {
-        color: var(--accent);
-        border-color: var(--accent);
-      }
-      .primary,
-      nav .active,
-      .primary:hover {
-        background: var(--accent);
-        color: var(--on);
-        border-color: var(--accent);
-      }
-      nav button {
-        border-color: transparent;
-        font-size: 14px;
-      }
-      main {
-        padding-block: 40px;
-      }
-      h1,
-      h2,
-      h3,
-      p {
-        margin: 0 0 14px;
-      }
-      h1 {
-        font: normal clamp(34px, 5vw, 52px)/1.1 Georgia;
-        letter-spacing: -1.6px;
-      }
-      h2 {
-        font-size: 21px;
-        letter-spacing: -0.6px;
-      }
-      small,
-      .label,
-      .tag {
-        color: var(--accent);
-        font-size: 12px;
-        letter-spacing: 0.08em;
-        font-weight: 700;
-        text-transform: uppercase;
-      }
-      p {
-        color: var(--muted);
-      }
-      article,
-      aside {
-        background: var(--card);
-        border: 1px solid var(--line);
-        padding: 26px;
-        border-radius: 18px;
-        margin: 18px 0;
-      }
-      .grid {
-        display: grid;
-        grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
-        gap: 22px;
-      }
-      .fields {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
-        gap: 14px;
-      }
-      label {
-        display: block;
-        font-size: 14px;
-        font-weight: 550;
-        margin-bottom: 14px;
-      }
-      input,
-      select,
-      textarea {
-        font-weight: 400;
-        accent-color: var(--accent);
-      }
-      textarea {
-        resize: vertical;
-      }
-      .choice,
-      .tag {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        border: 1px solid var(--line);
-        border-radius: 30px;
-        padding: 7px 12px;
-        margin: 4px 5px 5px 0;
-        background: var(--bg);
-      }
-      .choice:has(:checked) {
-        color: var(--accent);
-        border-color: var(--accent);
-      }
-      fieldset {
-        padding: 0;
-        border: 0;
-        margin: 18px 0;
-        min-width: 0;
-      }
-      legend {
-        font-weight: 650;
-        margin-bottom: 6px;
-      }
-      hr {
-        border: 0;
-        border-top: 1px solid var(--line);
-        margin: 22px 0;
-      }
-      .login {
-        max-width: 490px;
-        margin: 5vh auto;
-      }
-      .login-alert {
-        display: flex;
-        align-items: flex-start;
-        gap: 12px;
-        margin: 0 0 18px;
-        padding: 16px 18px;
-        border: 3px solid #7f1d1d;
-        border-radius: 12px;
-        background: #b91c1c;
-        color: #fff;
-        font-size: 18px;
-        font-weight: 750;
-        line-height: 1.35;
-        scroll-margin: 16px;
-      }
-      .login-alert[hidden] {
-        display: none !important;
-      }
-      .login-alert svg {
-        flex: none;
-        width: 28px;
-        height: 28px;
-        background: transparent;
-        border-radius: 0;
-        color: #fff;
-      }
-      .login-alert strong {
-        display: block;
-        font-size: 18px;
-        font-weight: 750;
-        color: #fff;
-      }
-      :root.dark .login-alert {
-        background: #dc2626;
-        border-color: #fecaca;
-        color: #fff;
-      }
-      progress {
-        width: 100%;
-        height: 10px;
-        accent-color: var(--accent);
-      }
-      .score {
-        margin-left: auto;
-        font: 36px Georgia;
-        color: var(--accent);
-      }
-      #message {
-        position: fixed;
-        bottom: 20px;
-        left: 50%;
-        transform: translateX(-50%);
-        background: var(--ink);
-        color: var(--bg);
-        padding: 12px 22px;
-        border-radius: 12px;
-        z-index: 1;
-      }
-      #message:empty,
-      [hidden] {
-        display: none !important;
-      }
-      details {
-        margin: 14px 0;
-      }
-      .cf-turnstile {
-        margin: 12px 0;
-      }
-      summary {
-        padding: 8px 0;
-      }
-      section {
-        scroll-margin-top: 30px;
-      }
-      footer {
-        text-align: center;
-        padding: 20px;
-        color: var(--muted);
-      }
-      #helpPanel { max-width: 790px; margin: auto; }
-      #helpPanel summary { font-size: 19px; }
-      #helpPanel summary p { font-size: 15px; font-weight: 400; margin-bottom: 0; }
-      .helpText { white-space: pre-wrap; margin-top: 12px; }
-      #chat { max-height: 46vh; overflow-y: auto; }
-      #chat article { padding: 16px 20px; }
-      #chat article:nth-child(odd) { margin-left: 10%; }
-      .sources { gap: 6px; }
-      .sources button { margin-top: 10px; border-radius: 20px; font-size: 13px; padding: 6px 12px; }
-      @media (max-width: 850px) {
-        .grid {
-          display: block;
-        }
-        nav {
-          order: 3;
-          gap: 2px;
-          width: 100%;
-        }
-        nav button {
-          padding: 9px;
-          font-size: 13px;
-          flex: auto;
-        }
-        main,
-        .wrap {
-          padding-inline: 14px;
-        }
-        article,
-        aside {
-          padding: 18px;
-        }
-      }
+      ${style}
       ${switcherStyle}
     </style>
   </head>
   <body>
-    <header>
-      <div id="switcher"><div class="pill"><img src="/repo-icons/pulse.svg" width="20" height="20" alt=""><span>Blasto Pulse</span></div></div>
+    <header class="blasto-topbar">
+      <div id="switcher"><div class="app-pill"><img src="/repo-icons/pulse.svg" width="20" height="20" alt=""><span>Blasto Pulse</span></div></div>
       <div id="switcher-status" role="status"></div>
-      <div class="row">
-        <select id="language" aria-label="${t("language")}">
-          <option value="en" lang="en">${t("english")}</option>
-          <option value="es" lang="es" ${lang === "es" ? "selected" : ""}>${t("spanish")}</option>
-        </select>
-        <button id="theme" aria-label="${t("theme")}">◐</button>
-      </div>
+      <span id="pageTitle" class="topbar-title"></span>
+      <select id="language" aria-label="${t("language")}">${languages}</select>
+      <button id="theme" type="button" class="icon-btn" popovertarget="appearance" data-label="appearance" aria-label="${t("appearance")}">◐</button>
+      <button id="menu" type="button" class="icon-btn" aria-controls="navSheet" aria-expanded="false" data-label="menu" aria-label="${t("menu")}">☰</button>
     </header>
-    <nav class="wrap"></nav>
+    <div id="appearance" popover>
+      <span class="eyebrow" data-text="appearance">${t("appearance")}</span>
+      ${themeControl}
+    </div>
+    <nav class="wrap" data-label="pages" aria-label="${t("pages")}"></nav>
     <main></main>
-    <div id="message" role="status"></div>
     <footer>${t("footer")}</footer>
+    <div class="blasto-nav-backdrop" hidden></div>
+    <div id="navSheet" class="blasto-nav-sheet" data-label="menu" aria-label="${t("menu")}" hidden>
+      <div class="sheet-head"><span data-text="menu">${t("menu")}</span><button type="button" class="icon-btn" data-blasto-nav-close data-label="closeMenu" aria-label="${t("closeMenu")}">✕</button></div>
+      <div id="sheetApps" class="sheet-section"></div>
+      <div id="sheetPages" class="sheet-section"></div>
+      <div class="sheet-section">
+        <span class="eyebrow" data-text="appearance">${t("appearance")}</span>
+        ${themeControl}
+        <label><span data-text="language">${t("language")}</span><select id="sheetLanguage">${languages}</select></label>
+      </div>
+      <div id="sheetAccount" class="sheet-section"></div>
+    </div>
+    <script>
+${ui.js}
+    </script>
     <script>
       const $ = (s) => document.querySelector(s),
         main = $("main");
@@ -373,10 +93,13 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         document.documentElement.dir = "ltr";
         document.title = t("title");
         $("footer").textContent = t("footer");
-        $("#theme").ariaLabel = t("theme");
         $("#language").ariaLabel = t("language");
-        $("#language").value = lang;
-        $("#message").textContent = "";
+        $("#language").value = $("#sheetLanguage").value = lang;
+        for (const node of document.querySelectorAll("[data-text]")) node.textContent = t(node.dataset.text);
+        for (const node of document.querySelectorAll("[data-label]")) node.ariaLabel = t(node.dataset.label);
+        // The kit writes each control once, so empty them to pick up the new language.
+        for (const node of document.querySelectorAll("[data-blasto-theme-control]")) node.replaceChildren();
+        BlastoUI.syncThemeControls();
       }
       syncLanguage();
       const ssoLogin = ${JSON.stringify(ssoLogin)}, ssoError = ${JSON.stringify(ssoError)};
@@ -393,6 +116,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           ...(main.querySelectorAll?.("input, select, textarea") ?? []),
         ];
         const previous = controls();
+        const unsaved = BlastoUI.hasUnsavedChanges();
         if (!user) {
           pendingLanguage = lang;
           if (loginErrorKey) loginError = t(loginErrorKey);
@@ -421,9 +145,12 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           if (field.type === "checkbox") field.checked = old.checked;
           else field.value = old.value;
         });
+        const form = unsaved && $("#settings, #plan");
+        if (form) BlastoUI.setFormDirty(form, true);
         if (user && currentTab === 1) cards();
         if (user && currentTab === 4) $('#helpPanel input')?.oninput?.();
       };
+      $("#sheetLanguage").onchange = (event) => $("#language").onchange(event);
       async function saveLanguage() {
         try {
           await api("settings", { preferred_language: lang }, "PATCH");
@@ -446,19 +173,26 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         loadChat();
         const target = helpTarget();
         discoverTrust();
+        loadTheme();
         return target ? page(4, target) : page(0);
       }
       const human = (v) => esc(t(v));
-      const btn = (label, action, key = "", primary = false) =>
+      // variant: true for the primary action, or the name of another kit variant.
+      const btn = (label, action, key = "", variant = "secondary") =>
         '<button type="button" data-action="' +
         action +
         '" data-key="' +
         esc(key) +
-        '" class="' +
-        (primary ? "primary" : "") +
+        '" class="btn btn-' +
+        (variant === true ? "primary" : variant || "secondary") +
         '">' +
         esc(label) +
         "</button>";
+      const strip = (kind, label, summary) =>
+        '<div class="status-strip" role="status" data-kind="' + kind + '"><span class="pill pill-' + kind + '">' +
+        label + '</span><span class="status-strip-summary">' + summary + "</span></div>";
+      const themeControl = () =>
+        '<div data-blasto-theme-control aria-label="' + t("themeLabel") + '"></div>';
       const field = (
         label,
         name,
@@ -520,7 +254,8 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         esc(label) +
         "</label>";
       const canEdit = () => user?.role !== "viewer";
-      const submit = (t) => '<button class="primary">' + t + "</button>";
+      const submit = (label, variant = "primary") =>
+        '<div class="form-actions"><button class="btn btn-' + variant + '">' + label + "</button></div>";
       const turnstileWidget = (action) =>
         turnstileSiteKey
           ? '<div class="cf-turnstile" data-sitekey="' +
@@ -537,6 +272,8 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
             el.dataset.ready = "1";
             el.dataset.widgetId = globalThis.turnstile.render(el, {
               sitekey: turnstileSiteKey,
+              // The normal widget is 300px wide, which overflows the card on small phones.
+              size: el.clientWidth && el.clientWidth < 300 ? "compact" : "normal",
               action: el.dataset.action,
             });
           }
@@ -570,31 +307,41 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         user,
         opps = [],
         sheets = [],
-        timer,
         reset = location.hash.match(/^#reset=(.+)$/)?.[1];
       if (reset) history.replaceState(null, "", "/");
-      function notice(t) {
-        $("#message").textContent = t;
-        clearTimeout(timer);
-        timer = setTimeout(() => ($("#message").textContent = ""), 4500);
+      const notice = (message, kind = "success") => BlastoUI.toast(message, { kind });
+      let themeChanges = 0, themeSaving = Promise.resolve();
+      BlastoUI.initTheme({
+        onChange(theme_preference) {
+          const change = ++themeChanges, account = user;
+          const popover = $("#appearance");
+          if (popover.matches?.(":popover-open")) popover.hidePopover();
+          if (!account) return notice(t("themeLocal"));
+          // Save in order, so Core ends up with the last choice.
+          themeSaving = themeSaving.then(async () => {
+            const saved = user === account &&
+              await api("profile/theme", { theme_preference }, "PUT").catch(() => null);
+            if (change === themeChanges && user === account)
+              notice(t(saved?.synced ? "themeSaved" : "themeLocal"));
+          });
+        },
+      });
+      BlastoUI.initNavSheet($("#navSheet"));
+      matchMedia("(min-width: 768px)").addEventListener("change", () => BlastoUI.closeNavSheet());
+      // The Core profile wins over this browser's copy. Without Core, the copy stays.
+      async function loadTheme() {
+        const account = user, change = themeChanges;
+        const profile = await api("profile/theme").catch(() => null);
+        if (profile?.synced && user === account && change === themeChanges)
+          BlastoUI.initTheme({ profilePreference: profile.theme_preference });
       }
-      function theme(on) {
-        document.documentElement.classList.toggle("dark", on);
-        localStorage.theme = on ? "dark" : "light";
-      }
-      theme(
-        localStorage.theme
-          ? localStorage.theme === "dark"
-          : matchMedia("(prefers-color-scheme:dark)").matches,
-      );
-      $("#theme").onclick = () => theme(localStorage.theme !== "dark");
       async function api(path, data, method = data ? "POST" : "GET", download = false) {
         const response = await fetch("/api/" + path, {
           method,
           headers: {
             "Accept-Language": lang,
             "Content-Type": "application/json",
-            ...(user && (path === "help/ask" || path === "settings" || path.startsWith("trust/"))
+            ...(user && (path === "help/ask" || path === "settings" || path === "profile/theme" || path.startsWith("trust/"))
               ? { "X-Pulse-User": user.id } : {}),
           },
           body: data ? JSON.stringify(data) : undefined,
@@ -604,7 +351,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         if (!response.ok) {
           if (response.status === 402 && result.code === "LICENSE_SUSPENDED") { switcher.reset(); location.reload(); }
           if (response.status === 401 && !result.code && !path.startsWith("auth/")) auth("login");
-          throw Object.assign(new Error(result.error), result);
+          throw Object.assign(new Error(result.error), result, { status: response.status });
         }
         return result;
       }
@@ -640,7 +387,9 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         banner.focus?.({ preventScroll: true });
       }
       function loginFailureMessage(error) {
-        const text = typeof error?.error === "string" ? error.error.trim() : "";
+        // Signup errors carry a stable code in error and the localized text in message.
+        const value = (error?.ok === false && error.message) || error?.error;
+        const text = typeof value === "string" ? value.trim() : "";
         if (text) return text;
         return t("loginNetwork");
       }
@@ -658,6 +407,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         revealLoginAlert();
       }
       function auth(mode) {
+        BlastoUI.closeNavSheet();
         leaveHealth();
         trustFlags = null;
         switcher.reset();
@@ -670,7 +420,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         }
         authMode = mode;
         const creating = mode === "setup" || mode === "register";
-        $("nav").innerHTML = "";
+        for (const key of ["nav", "#sheetPages", "#sheetAccount"]) $(key).innerHTML = "";
         const names = {
           setup: t("ownerSetup"),
           login: t("login"),
@@ -678,15 +428,16 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           "forgot-password": t("requestReset"),
           "reset-password": t("reset"),
         };
+        $("#pageTitle").textContent = names[mode];
         main.innerHTML =
-          '<article class="login"><small>Blasto Pulse</small><h1>' +
+          '<article class="card login"><small>Blasto Pulse</small><h1>' +
           names[mode] +
           "</h1><p>" +
           t("intro") +
           "</p>" +
           loginAlertMarkup() +
           (ssoLogin
-            ? '<a class="button primary" href="' + ssoLogin + '">' + t("ssoLogin") + "</a></article>"
+            ? '<a class="btn btn-primary" href="' + ssoLogin + '">' + t("ssoLogin") + "</a></article>"
             : localAuth(mode, names, creating));
         mountTurnstile();
         revealLoginAlert();
@@ -717,7 +468,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
               '</form><a href="https://blasto.dev/#waitlist" target="_blank" rel="noopener noreferrer">' +
               t("waitlistSite") + "</a></details>"
             : "") +
-          '<hr><div class="row">' +
+          '<hr><div class="action-group">' +
           (mode === "login"
             ? btn(t("register"), "auth", "register") +
               btn(t("forgot"), "auth", "forgot-password")
@@ -804,7 +555,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
       if (typeof window !== "undefined") {
         window.addEventListener("hashchange", () => {
           const target = helpTarget();
-          if (user && target) return page(4, target).catch(report);
+          if (user && target && mayLeave()) return page(4, target).catch(report);
         });
       }
       function navigateHelp(view, article) {
@@ -841,7 +592,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
             return (!category.value || doc.category === category.value) &&
               terms.every(term => text.includes(term));
           }).map(doc =>
-            '<article><small>' + esc(doc.category) + '</small><details id="doc-' +
+            '<article class="card"><small>' + esc(doc.category) + '</small><details id="doc-' +
             esc(doc.id) + '"' + (article === doc.id ? " open" : "") +
             '><summary>' + esc(doc.title) + '<p>' + esc(doc.summary) +
             '</p></summary><div class="helpText">' + esc(doc.body) +
@@ -859,29 +610,30 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
       function renderChat() {
         const panel = $("#helpPanel");
         panel.innerHTML = '<p>' + t("helpIntro") + '</p><div id="chat" role="log">' +
-          chat.map(m => '<article><small>' +
+          chat.map(m => '<article class="card"><small>' +
             (m.role === "user" ? t("helpYou") : t("helpAssistant")) +
             '</small><div class="helpText">' + esc(m.content) +
             '</div><div class="row sources">' +
             (m.citations || []).map(c => btn(c.title, "citation", c.id)).join("") +
             '</div></article>').join("") +
-          (sending ? "<p>" + t("loading") + "</p>" : "") +
+          (sending ? strip("info", t("helpAssistant"), t("helpThinking")) : "") +
           '</div><form id="ask"><label>' + t("helpQuestion") +
           '<textarea rows="3" name="question" maxlength="4000" required' +
-          (sending ? " disabled" : "") + '></textarea></label><div class="row">' +
-          (sending ? "" : submit(t("helpSend")) + btn(t("helpClear"), "clearChat")) +
-          '</div></form>';
+          (sending ? " disabled" : "") + '></textarea></label>' +
+          (sending ? "" : submit(t("helpSend")) +
+            (chat.length ? '<div class="action-group">' + btn(t("helpClear"), "clearChat", "", "ghost") + "</div>" : "")) +
+          '</form>';
         $("#chat").scrollTop = $("#chat").scrollHeight;
       }
       async function ask(question) {
         if (sending) return;
         const content = question.trim();
-        if (!content || content.length > 4000) return notice(t("invalidHelp"));
+        if (!content || content.length > 4000) throw problem(t("invalidHelp"));
         const thread = chat;
         thread.push({ role: "user", content });
         sending = true;
         renderChat();
-        let failed = false;
+        let failed;
         try {
           const result = await api("help/ask", {
             messages: thread.slice(-24).map(m => ({
@@ -894,8 +646,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         } catch (e) {
           if (thread !== chat) return;
           thread.pop();
-          failed = true;
-          report(e);
+          failed = e;
         }
         sending = false;
         storeChat();
@@ -905,11 +656,17 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           if (failed) input.value = content;
           input.focus();
         }
+        if (failed) throw failed;
       }
       function renderNav() {
-        $("nav").innerHTML = tabs()
-          .map((t, i) => btn(t, "tab", i, currentTab === i))
+        const names = tabs();
+        $("nav").innerHTML = $("#sheetPages").innerHTML = names
+          .map((name, i) =>
+            '<button type="button" class="nav-item" data-action="tab" data-key="' + i + '"' +
+            (currentTab === i ? ' aria-current="page"' : "") + ">" + esc(name) + "</button>")
           .join("");
+        $("#pageTitle").textContent = names[currentTab] ?? "";
+        $("#sheetAccount").innerHTML = "<p>" + esc(user.email) + "</p>" + btn(t("logout"), "logout");
       }
       async function page(tab, key, article) {
         const previousHealth = health;
@@ -919,7 +676,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         currentTab = tab;
         currentKey = key;
         renderNav();
-        main.innerHTML = "<p>" + t("loading") + "</p>";
+        main.innerHTML = '<p role="status">' + t("loading") + "</p>";
         scrollTo(0, 0);
         if (tab === 4) return helpView(key, article);
         if (tab === 5) return healthView(previousHealth);
@@ -933,7 +690,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
             t("friction") +
             "</h1><p>" +
             t("start") +
-            '</p><div class="grid"><article>' +
+            '</p><div class="grid"><article class="card">' +
             (canEdit() ? '<form id="run"><h2>' +
             t("newRun") +
             '</h2><div class="fields">' +
@@ -954,8 +711,8 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
             "</h2>" +
             questions(cap.prompts) +
             submit(t("run")) +
-            "</form>" : "<p>" + t("readOnly") + "</p>") +
-            "</article><div><aside><small>" +
+            '<div id="runStatus"></div></form>' : "<p>" + t("readOnly") + "</p>") +
+            '</article><div><aside class="card"><small>' +
             t("history") +
             "</small><h2>" +
             t("recent") +
@@ -980,7 +737,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
                   btn(t("review"), "review", r.id),
               )
               .join("") || "<p>" + t("noRuns") + "</p>") +
-            "</aside><aside><h2>" +
+            '</aside><aside class="card"><h2>' +
             t("scoreGuide") +
             "</h2><p>" +
             t("weights") +
@@ -997,7 +754,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
             t("ranked") +
             "</small><h1>" +
             t("opportunities") +
-            '</h1><div class="fields">' +
+            '</h1><div id="runResult"></div><div class="fields">' +
             field(t("search"), "search", t("searchHint"), "search", "", true) +
             "<label>" +
             t("minimum") +
@@ -1026,7 +783,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
             t("worksheets") +
             "</h1>" +
             (w
-              ? '<div class="grid"><article><label>' +
+              ? '<div class="grid"><article class="card"><label>' +
                 t("opportunity") +
                 '<select id="sheet">' +
                 sheets
@@ -1043,7 +800,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
                 '">' +
                 questions(w.sections, w) +
                 (canEdit() ? submit(t("savePlan")) : "") +
-                "</form></article><aside><h2>" +
+                '</form></article><aside class="card"><h2>' +
                 t("complete", { percent: w.completion_pct }) +
                 '</h2><progress max="100" value="' +
                 w.completion_pct +
@@ -1056,17 +813,20 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
                       '<p><a href="#sec-' + s.id + '">' + human(s.label) + "</a></p>",
                   )
                   .join("") +
-                '<a class="button" href="/api/worksheets/' +
+                '<a class="btn btn-secondary" href="/api/worksheets/' +
                 w.id +
                 '/export">' +
                 t("export") +
                 "</a></aside></div>"
-              : "<article>" +
+              : '<article class="card">' +
                 t("open") +
                 " " +
                 btn(t("opportunities"), "tab", 1) +
                 "</article>");
-          if (w) $("#sheet").onchange = (e) => page(2, e.target.value).catch(report);
+          if (w) $("#sheet").onchange = (e) => {
+            if (mayLeave()) return page(2, e.target.value).catch(report);
+            e.target.value = w.id;
+          };
           return;
         }
         const { settings: s } = await api("settings"),
@@ -1087,8 +847,10 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           t("settings") +
           "</h1>" +
           recovery +
+          '<article class="card"><h2>' + t("appearance") + "</h2><p>" + t("appearanceHint") +
+          "</p>" + themeControl() + "</article>" +
           (trustFlags ? btn(t("trust.health"), "tab", 5) : "") +
-          '<div class="grid"><div><article><h2>' +
+          '<div class="grid"><div><article class="card"><h2>' +
           t("connections") +
           '</h2><form id="settings">' +
           field(t("coreUrl"), "core_url", t("offlineHint"), "url", s.core_url, true) +
@@ -1103,7 +865,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           t("memory") +
           "</p>" +
           (canEdit() ? submit(t("save")) : "<p>" + t("readOnly") + "</p>") +
-          "</form></article><article><h2>" +
+          '</form></article><article class="card"><h2>' +
           t("sharing") +
           "</h2>" +
           opps
@@ -1113,7 +875,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
                 : "<p>" + t("shared") + " · " + esc(o.title) + "</p>",
             )
             .join("") +
-          '<div id="sharing"></div></article></div><aside><h2>' +
+          '<div id="sharing"></div></article></div><aside class="card"><h2>' +
           t("setup") +
           "</h2>" +
           Object.entries(checklist)
@@ -1130,6 +892,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           "</p>" +
           btn(t("logout"), "logout") +
           "</aside></div>";
+        BlastoUI.syncThemeControls();
       }
       async function recoveryCard() {
         const status = await api("migrations/status");
@@ -1145,20 +908,21 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
             (s.schema_only ? " (" + t("schemaOnly") + ")" : "") + " · v" +
             s.schema_version + " · " + esc(dateTime(s.created_at)) + "</option>";
         });
-        return "<article><small>" + human("recovery." + status.recovery_status) +
-          "</small><h2>" + t("recoveryTitle") + '</h2><div class="row"><b>' +
-          t("schemaVersion", { version: status.schema_version }) + "</b><span>" +
-          t("migrations") + " · " + human("migration." + status.migration_status) +
-          "</span><span>" + t("watchdog", { crashes: watch.crashes, threshold: watch.threshold }) +
-          "</span></div>" +
+        const kind = { healthy: "success", running: "info" }[status.recovery_status] || "warning";
+        return '<article class="card"><h2>' + t("recoveryTitle") + "</h2>" +
+          strip(kind, human("recovery." + status.recovery_status), [
+            t("schemaVersion", { version: status.schema_version }),
+            t("migrations") + " · " + human("migration." + status.migration_status),
+            t("watchdog", { crashes: watch.crashes, threshold: watch.threshold }),
+          ].join(" · ")) +
           (options.length
             ? "<p><label>" + t("snapshots", { count: options.length }) +
               '<select id="snapshot">' + options.join("") + "</select></label></p>"
             : "<p>" + t("noSnapshots") + "</p>") +
-          '<div class="row">' +
+          '<div class="action-group">' +
           (status.safe_mode ? "" : btn(t("createSnapshot"), "snapshot", "", true)) +
           btn(t("runMigrations"), "migrate") +
-          (options.length ? btn(t("rollback"), "rollback") : "") +
+          (options.length ? btn(t("rollback"), "rollback", "", "danger") : "") +
           "</div><p>" + t("rollbackWarning") + "</p></article>";
       }
       function cards() {
@@ -1178,7 +942,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
             )
             .map(
               (o) =>
-                '<article><div class="row"><h2>' +
+                '<article class="card"><div class="row"><h2>' +
                 esc(o.title) +
                 '</h2><span class="score">' +
                 o.score.pulse_score +
@@ -1215,7 +979,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
                   .join("") +
                 "</details>" +
                 (o.stress_test
-                  ? "<aside><h2>" +
+                  ? '<aside class="card"><h2>' +
                     t("stress") +
                     "</h2>" +
                     Object.entries(o.stress_test)
@@ -1233,7 +997,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
                     "</aside>"
                   : "") +
                 (canEdit()
-                  ? '<div class="row">' +
+                  ? '<div class="action-group">' +
                     btn(t("stress"), "stress", o.id) +
                     btn(t("worksheet"), "worksheet", o.id) +
                     (o.workspace_id === user.workspace_id
@@ -1244,7 +1008,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
                 "</article>",
             )
             .join("") ||
-          "<article>" +
+          '<article class="card">' +
             t("noMatches") +
             " " +
             btn(t("discover"), "tab", 0) +
@@ -1273,12 +1037,58 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           submit(t("share")) +
           "</form>";
       }
+      const problem = (message, status) =>
+        Object.assign(new Error(message), { error: message, status });
+      const errorText = (e) => (e.ok === false && e.message) || e.error || t("failed");
       function report(e) {
         if (!user && authMode) return showLoginError(e);
-        notice((e.ok === false && e.message) || e.error || t("failed"));
+        notice(errorText(e), "error");
       }
-      async function click({ action, key: k }) {
-        if (action.startsWith("trust.")) return trustClick(action.slice(6), k);
+      const mayLeave = () => !BlastoUI.hasUnsavedChanges() || confirm(t("leaveUnsaved"));
+      // These only change what is on screen. The new view is the feedback.
+      const navigation = ["tab", "auth", "help", "citation", "review", "clearChat"];
+      const leaving = ["tab", "help", "citation", "review", "logout", "snapshot", "migrate", "rollback"];
+      // Pending and success labels by action or form ID. The kit supplies the default ones.
+      const labels = {
+        snapshot: ["creatingSnapshot", "snapshotCreated"],
+        migrate: ["runningMigrations", "migrationsComplete"],
+        rollback: ["restoringSnapshot", "snapshotRestored"],
+        stress: ["stressRunning", "stressReady"],
+        worksheet: ["openingWorksheet"],
+        shares: ["loading", "sharesLoaded"],
+        send: ["sending"],
+        logout: ["signingOut"],
+        auth: ["submitting"],
+        waitlist: ["sending", "requestSent"],
+        run: ["running"],
+        settings: ["saving", "saved"],
+        plan: ["saving", "saved"],
+        share: ["sharingProject", "projectShared"],
+        "trust-check": ["checking", "checked"],
+        "trust-search": ["searching"],
+        "trust-preview": ["checking", "checked"],
+        "trust.csv": ["preparing", "exported"],
+        "trust.json": ["preparing", "exported"],
+      };
+      /** Runs a task with the kit's pending, success and error states on its button. */
+      function act(button, name, task, opts = {}) {
+        const [pending, success] = labels[name] || [];
+        return BlastoUI.runAction(button, async () => {
+          try { return await task(); }
+          catch (e) { throw problem(errorText(e), e.status); }
+        }, {
+          ...opts,
+          pendingLabel: pending && t(pending),
+          successLabel: success && t(success),
+          onError(e) {
+            opts.onError?.(e);
+            // The view was replaced while the task ran, and the inline error went with it.
+            if (!button.isConnected) report(e);
+          },
+        });
+      }
+      async function click({ action, key: k, reason }) {
+        if (action.startsWith("trust.")) return trustClick(action.slice(6), k, reason);
         if (action === "help") return navigateHelp(k);
         if (action === "citation") return navigateHelp("docs", k);
         if (action === "clearChat") {
@@ -1327,6 +1137,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           );
           opps[opps.findIndex((o) => o.id === k)] = opportunity;
           cards();
+          return notice(t("stressReady"));
         }
         if (action === "worksheet") {
           const existing = (await api("worksheets")).worksheets.find(
@@ -1371,7 +1182,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           } catch (e) {
             resetTurnstile(form);
             showLoginError(e);
-            return;
+            return false;
           }
         }
         if (form.id === "auth") {
@@ -1386,11 +1197,10 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           } catch (e) {
             resetTurnstile(form);
             showLoginError(e);
-            return;
+            return false;
           }
         }
         if (form.id === "run") {
-          notice(t("running"));
           const { run } = await api("research/runs", {
             industry: b.industry,
             persona: b.persona,
@@ -1399,8 +1209,13 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
             lenses: data.getAll("lenses"),
             ...answers(data, cap.prompts),
           });
-          notice(run.source === "offline" ? t("offlineReady") : t("coreReady"));
-          return page(1, run.id);
+          const ready = run.source === "offline" ? t("offlineReady") : t("coreReady");
+          notice(ready);
+          await page(1, run.id);
+          const count = run.opportunity_ids.length;
+          $("#runResult").innerHTML = strip("success", ready,
+            (count === 1 ? t("idea") : t("ideas", { count })) + " · " + dateTime(run.created_at));
+          return;
         }
         if (form.id === "settings") {
           await api(
@@ -1416,7 +1231,8 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           );
           await discoverTrust();
           notice(t("saved"));
-          return page(3);
+          await page(3);
+          return BlastoUI.setFormDirty($("#settings"), "saved");
         }
         if (form.id === "plan") {
           await api(
@@ -1424,29 +1240,69 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
             answers(data, sheets.find((w) => w.id === k).sections),
             "PATCH",
           );
-          return page(2, k);
+          notice(t("saved"));
+          await page(2, k);
+          return BlastoUI.setFormDirty($("#plan"), "saved");
         }
         if (form.id === "share") {
           await api("projects/" + k + "/shares", b);
+          notice(t("projectShared"));
           return sharing(k);
         }
       }
       document.onclick = (e) => {
         const button = e.target.closest("[data-action]");
-        if (button) {
-          button.disabled = true;
-          click(button.dataset)
-            .catch(report)
-            .finally(() => (button.disabled = false));
+        if (!button) return;
+        const data = { ...button.dataset }, { action } = data;
+        if (leaving.includes(action) && !mayLeave()) return;
+        if (action === "trust.reset" || action === "trust.resume") {
+          data.reason = prompt(t("trust.reason"))?.trim();
+          if (!data.reason) return;
         }
+        if (!navigation.includes(action)) return act(button, action, () => click(data));
+        button.disabled = true;
+        click(data)
+          .catch(report)
+          .finally(() => (button.disabled = false));
+      };
+      const keepsEdits = (form) => canEdit() && ["settings", "plan"].includes(form?.id);
+      document.oninput = (e) => {
+        if (keepsEdits(e.target.form)) BlastoUI.setFormDirty(e.target.form, true);
       };
       document.onsubmit = (e) => {
         e.preventDefault();
-        const button = e.target.querySelector("button");
-        button.disabled = true;
-        save(e.target)
-          .catch(report)
-          .finally(() => (button.disabled = false));
+        const form = e.target, button = e.submitter || form.querySelector(".form-actions .btn");
+        if (form.id === "auth" || form.id === "waitlist")
+          return act(button, form.id, async () => {
+            if (await save(form) === false) throw problem(loginError);
+          }, {
+            // The sign-in alert already shows the message, and each try needs a new bot check.
+            errorBox: document.createElement("div"),
+          });
+        const opts = {};
+        if (form.id === "run") {
+          const status = opts.statusStrip = $("#runStatus .status-strip") ||
+            BlastoUI.statusStrip.create($("#runStatus"), {});
+          opts.onError = () => (status.hidden = true);
+        }
+        if (form.id === "trust-preview" && form.elements.lease_token?.value)
+          // The lease token is never kept, so a retry could not repeat this request.
+          opts.onError = () => form.querySelector(".action-error-actions .link-btn")?.remove();
+        return act(button, form.id, async () => {
+          if (opts.statusStrip) {
+            opts.statusStrip.hidden = false;
+            BlastoUI.statusStrip.update(opts.statusStrip, {
+              kind: "info", label: t("running"), progress: true, summary: form.elements.workflow.value,
+            });
+          }
+          const edits = keepsEdits(form);
+          if (edits) BlastoUI.setFormDirty(form, "saving");
+          try { return await save(form); }
+          catch (e) {
+            if (edits && form.isConnected) BlastoUI.setFormDirty(form, "error");
+            throw e;
+          }
+        }, opts);
       };
       async function init() {
         cap = (await api("capabilities")).capabilities;
@@ -1476,22 +1332,34 @@ export function billing(lang: Language, renewUrl: string, nonce: string, preferr
   const labels = (language: Language) => ["title", "billing.lock", "billing.renew"]
     .map(key => translate(language, key));
   const copy = JSON.stringify({ en: labels("en"), es: labels("es") }).replaceAll("<", "\\u003c");
-  return `<!doctype html><html lang="${lang}" dir="ltr"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+  return `<!doctype html>
+<html lang="${lang}" dir="ltr" data-module="pulse" data-blasto-module="pulse">
+<head>
+${ui.head.replace("<script>", `<script nonce="${nonce}">`)}
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${translate(lang, "title")}</title>
+<style>${ui.css}</style>
 <style>
-html{color-scheme:light dark}body{font:1.2rem/1.6 system-ui;max-width:32rem;margin:18vh auto;padding:2rem}a{display:inline-block;background:#a43f24;color:white;padding:.6rem 1rem;border-radius:.5rem}</style>
-<main><h1>Blasto Pulse</h1><p>${translate(lang, "billing.lock")}</p>
-<a href="${renewUrl}">${translate(lang, "billing.renew")}</a></main>
+body { margin: 0; }
+main { max-width: 32rem; margin: 18vh auto; padding: 0 16px; }
+h1 { margin: 0 0 14px; }
+p { margin: 0 0 20px; }
+</style>
+</head>
+<body>
+<main><div class="card"><h1 class="page-title">Blasto Pulse</h1><p>${translate(lang, "billing.lock")}</p>
+<a class="btn btn-primary" href="${renewUrl}">${translate(lang, "billing.renew")}</a></div></main>
 <script nonce="${nonce}">
   const root = document.documentElement;
   const normalize = ${normalizeLanguage};
   const language = ${JSON.stringify(preferred ?? null)} || normalize(localStorage.locale) || root.lang;
   const labels = ${copy}[language];
   root.lang = language;
-  if (["light", "dark"].includes(localStorage.theme)) root.style.colorScheme = localStorage.theme;
   document.title = labels[0];
   document.querySelector("p").textContent = labels[1];
   document.querySelector("a").textContent = labels[2];
-</script></html>`;
+</script>
+</body>
+</html>`;
 }

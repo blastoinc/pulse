@@ -165,14 +165,14 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
     const page = await serve(new Request("http://localhost/", { headers: { "Accept-Language": lang } }));
     const html = await page.text();
     assert.equal(page.headers.get("Content-Language"), lang);
-    const script = html.match(/<script nonce="[^"]+">([\s\S]+?)<\/script>/)[1];
+    assert.ok(html.indexOf(`<script nonce=`) < html.indexOf("<style>"), "theme snippet runs before any styles");
+    const script = [...html.matchAll(/<script nonce="[^"]+">([\s\S]+?)<\/script>/g)].at(-1)[1];
     for (const theme of ["light", "dark"]) {
       const link = {}, text = {}, root = { lang: "en", style: {} };
       runInNewContext(script, {
         document: { documentElement: root, querySelector: key => key === "a" ? link : text },
         localStorage: { theme, locale: lang },
       });
-      assert.equal(root.style.colorScheme, theme);
       assert.equal(root.lang, lang);
       assert.equal(link.textContent, lang === "es" ? "Renovar licencia" : "Renew license");
     }

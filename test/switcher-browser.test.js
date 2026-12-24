@@ -27,7 +27,7 @@ async function exercise() {
     return { ok: true, json: async () => ({ switcher: payload }) };
   };
   for (lang of ["en", "es"]) for (const dark of [true, false]) {
-    document.documentElement.classList.toggle("dark", dark);
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
     payload = { current_app: "pulse", revision: 1, entitled_apps: apps.slice(1, 2) };
     switcher.reset({ id: "user" });
     await tick();

@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runInNewContext } from "node:vm";
-import { KV } from "./adapter.js";
+import { KV, runPage } from "./adapter.js";
 const { PulseApp } = await import("../src/app.ts");
 const { translate } = await import("../src/i18n/catalog.ts");
 
@@ -416,12 +415,12 @@ test("the sign-in page offers Core and signs out everywhere in both languages an
         ...options, headers: { ...options.headers, ...(authorization && { Authorization: "Bearer " + authorization }) },
       })),
     };
-    await runInNewContext(html.split("<script>")[1].split("</script>")[0], context);
+    await runPage(html, context);
     return { context, elements, location };
   }
   const guest = await open(await (await request("/api/auth/sso/callback")).text());
   for (const dark of [true, false]) {
-    guest.context.theme(dark);
+    guest.context.BlastoUI.setPreference(dark ? "dark" : "light");
     for (const lang of ["en", "es"]) {
       await guest.elements["#language"].onchange({ target: { value: lang } });
       const page = guest.elements.main.innerHTML;
@@ -459,4 +458,37 @@ test("switcher uses Core scopes and Admin permissions from the requesting sessio
   const ids = async ({ token }) => (await call("app-switcher", { token })).switcher.entitled_apps.map(a => a.id);
   assert.deepEqual(await ids(first), ["pulse"]);
   assert.deepEqual(await ids(second), ["core", "admin"]);
+});
+
+test("theme preference uses the Core session without exposing it", async (t) => {
+  const { app, state, login, call, serve } = fixture(t, { role: "viewer" });
+  const { token } = await login();
+  const [sid] = state.live, seen = [];
+  let saved = "dark";
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (!String(url).endsWith("/api/profile/theme")) return serve(url, init);
+    seen.push({ url, method: init.method, authorization: init.headers.Authorization });
+    if (init.method === "PUT") saved = JSON.parse(init.body).theme_preference;
+    return Response.json({ theme_preference: saved });
+  });
+  const read = await call("profile/theme", { token });
+  assert.equal(read.theme_preference, "dark");
+  assert.equal(read.synced, true);
+  // Viewers may choose their own theme.
+  const written = await call("profile/theme", { token, method: "PUT", data: { theme_preference: "light" } });
+  assert.equal(written.synced, true);
+  assert.equal(saved, "light");
+  assert.deepEqual(seen, ["GET", "PUT"].map(method =>
+    ({ url: core + "/api/profile/theme", method, authorization: "Bearer " + sid })));
+  assert.ok(!JSON.stringify([read, written]).includes(sid));
+  // The optional service binding carries the same request.
+  const bound = [];
+  app.client.env.CORE = { fetch: async (request, init) => {
+    const url = request.url ?? String(request);
+    if (!url.endsWith("/api/profile/theme")) return serve(url, init ?? request);
+    bound.push(request.headers.get("Authorization"));
+    return Response.json({ theme_preference: "system" });
+  } };
+  assert.equal((await call("profile/theme", { token })).theme_preference, "system");
+  assert.deepEqual(bound, ["Bearer " + sid]);
 });

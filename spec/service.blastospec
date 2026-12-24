@@ -36,7 +36,8 @@
       "Synchronize html lang and ltr direction with the active language.",
       "Use Intl.DateTimeFormat for locale-aware English and Spanish dates and times. No hardcoded English-only dates or times or raw ISO display. Preserve calendar dates and wall times in UTC.",
       "API v1 fields are backward-compatible and additive. Preserve timestamps, selection values and provenance.",
-      "Failed login, SSO, MFA, bot check and network errors appear as a localized high-contrast alert banner on every sign-in card."
+      "Failed login, SSO, MFA, bot check and network errors appear as a localized high-contrast alert banner on every sign-in card.",
+      "The vendored UI kit carries its own English and Spanish strings and picks them by html lang. Pass every module-specific pending, success and error label from the catalogs."
     ],
     "api": {
       "GET /api/app-switcher": "Preserve canonical product names in both languages. Localize the twelve switcher_* strings with branding app-switcher-v1 copy and formal Spanish.",
@@ -45,6 +46,7 @@
       "PATCH /api/settings": "Accept optional preferred_language or locale alias. Normalize supported regional tags and reject unsupported preferences with 400.",
       "GET /api/help/docs": "Use lang, saved preference, Accept-Language, then en. Both bundled catalogs share stable article IDs.",
       "POST /api/help/ask": "Use language, saved preference, Accept-Language, then en for retrieval, citations and fallback. Preserve role, platform and product values.",
+      "GET|PUT /api/profile/theme": "theme_preference is system, light or dark in every language. Localize the 400 for any other value. Theme labels and results are UI copy in both catalogs.",
       "/api/trust/*": "Localize errors by Core code and preserve wire enums. Format instants, usage and thresholds in the active locale. Exports preserve Core wire values."
     }
   },
@@ -95,7 +97,7 @@
     "resolution": "Signed instance_urls take precedence. Require HTTPS origins except HTTP localhost or 127.0.0.1 in BLASTO_LOCAL_MODE=true. Omit placeholders and invalid or absent destinations.",
     "authorization": "Intersect signed active or grace product grants with session product_scopes. Admin independently requires one of the Core permissions admin:read, admin:operate or admin:admin. Tenant mismatch collapses. The runtime returns 402 LICENSE_SUSPENDED before serving suspended requests.",
     "revision": "Unsigned 32-bit FNV-1a over ordered public current_app and entitled_apps. Compare for inequality.",
-    "web": "48px header with static Pulse branding for zero or one app. Otherwise provide a keyboard menu and Cmd/Ctrl+K local search dialog. Refresh at sign-in, foreground after 60 seconds and entitlements-changed. Discard on logout, error or suspension.",
+    "web": "48px header on desktop and the shared 52px sticky top bar below 768px, both styled with the Blasto UI tokens. The mobile nav sheet lists the same entitled apps as links. Static Pulse branding shows for zero or one app. Otherwise provide a keyboard menu and Cmd/Ctrl+K local search dialog. Refresh at sign-in, foreground after 60 seconds and entitlements-changed. Discard on logout, error or suspension.",
     "icons": "GET /repo-icons/{id}.svg serves the six unchanged branding files as image/svg+xml from the bundle."
   },
   "core_sso": {
@@ -112,7 +114,8 @@
       "backchannel_logout_uri": "/api/auth/sso/backchannel-logout"
     },
     "roles": { "admin": "owner", "analyst": "member", "viewer": "viewer" },
-    "access": "Core permissions decide the role: pulse:admin is owner, pulse:research or pulse:manage is member, anything else is viewer. Viewers can read, ask Help and change their language.",
+    "access": "Core permissions decide the role: pulse:admin is owner, pulse:research or pulse:manage is member, anything else is viewer. Viewers can read, ask Help and change their language and theme.",
+    "theme": "GET and PUT /api/profile/theme use the stored Core session. Never return or log it.",
     "session": "Introspected with Core at most every 15 seconds. Ended when Core reports it inactive. An unreachable Core returns 503.",
     "bearer": "Pulse session tokens and Core access tokens issued to a client whose app is pulse",
     "accounts": "Linked by Core sub, then by email. Local setup, registration and password reset return 403.",
@@ -138,7 +141,28 @@
     "excluded": ["OIDC/PKCE callback", "bearer-authenticated API calls", "logout"]
   },
   "ui": {
-    "long_text": "Workflow, clarifying notes, Help questions and Trust payload or usage fields use multi-line textarea inputs with vertical resize. Industry, persona, URLs, names, emails, tokens, identifiers, dates and search stay single-line inputs."
+    "long_text": "Workflow, clarifying notes, Help questions and Trust payload or usage fields use multi-line textarea inputs with vertical resize. Industry, persona, URLs, names, emails, tokens, identifiers, dates and search stay single-line inputs.",
+    "kit": {
+      "source": "blastoinc/branding/ui",
+      "vendored": "src/blasto-ui",
+      "generated": "src/blasto-ui.json",
+      "sync": "scripts/sync-ui.js",
+      "delivery": "Inlined in both HTML pages, so the content security policy and the compiled-only distribution stay unchanged. The theme snippet runs first in head, before any styles.",
+      "module": "pulse in data-module (read by the kit) and data-blasto-module on html"
+    },
+    "theme": {
+      "field": "theme_preference",
+      "values": ["system", "light", "dark"],
+      "default": "system",
+      "light": "06 Iridescent Horizon",
+      "dark": "03 Dusk Atelier",
+      "cookie": "blasto_theme_preference on .blasto.dev",
+      "local_storage": "blasto.theme_preference, with storage events between tabs",
+      "precedence": "Core profile, cookie, localStorage, system",
+      "control": "Appearance, Theme in the desktop header, the mobile menu and Settings. System shows the current device theme."
+    },
+    "feedback": "Buttons that call the service run through BlastoUI.runAction with pending, success and error states. Results use toasts, research runs and system status use status strips, and Settings and worksheets show unsaved, saving, saved and error states. Navigation asks before it discards unsaved edits. Sign-in, registration and requests with a lease token never offer Retry.",
+    "mobile": "Below 768px: sticky 52px top bar, nav sheet with scroll lock, Escape, backdrop close and focus return, 16px inputs, safe-area insets and no horizontal page scroll from 320px."
   },
   "capabilities": [
     "invite_codes",
@@ -205,6 +229,14 @@
       "paths": ["/authorize", "/token", "/introspect", "/revoke", "/logout", "/.well-known/jwks.json"],
       "contract": "core_sso",
       "fallback": "503 while Core is unreachable. Local accounts when CORE_SSO_URL is unset",
+      "optional": true
+    },
+    {
+      "service": "blasto-core",
+      "methods": ["GET", "PUT"],
+      "path": "/api/profile/theme",
+      "authentication": "Shared sign-in session bearer, then the personal Core connection",
+      "fallback": "The browser cookie and localStorage keep the preference",
       "optional": true
     },
     {
@@ -352,6 +384,24 @@
       "fields": ["api_version", "switcher"],
       "switcher": ["current_app", "revision", "entitled_apps"],
       "entitled_app": ["id", "name", "icon_key", "web_url", "uri_scheme", "sso_handoff"]
+    },
+    {
+      "method": "GET",
+      "path": "/api/profile/theme",
+      "authenticated": true,
+      "produces": "application/json",
+      "fields": ["theme_preference", "synced"],
+      "notes": "Reads the Core profile. synced is false when Core is not connected or does not answer, and theme_preference then comes from the shared cookie or is system."
+    },
+    {
+      "method": "PUT",
+      "path": "/api/profile/theme",
+      "authenticated": true,
+      "produces": "application/json",
+      "body": {"theme_preference": "system|light|dark"},
+      "fields": ["theme_preference", "synced"],
+      "errors": {"400": "Invalid theme"},
+      "notes": "Available to viewers and during recovery. Pulse stores nothing. synced is false when only the browser keeps the choice."
     },
     {
       "method": "GET",
@@ -617,7 +667,7 @@
         "body",
         "keywords"
       ],
-      "app_version": "2026-12-24.2"
+      "app_version": "2026-12-24.3"
     },
     {
       "method": "POST",

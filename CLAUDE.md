@@ -16,6 +16,10 @@ The authenticated reader and assistant use src/help.ts and the frozen doc.* entr
 
 Keep both src/index.ts and src/server.ts behind src/runtime.ts before PulseApp construction. Gate any future scheduled work with the same signed authorization. Local mode changes only loopback transport behavior. Keep host imports isolated, preserve the synchronous storage contract and ship minified bundles without maps. See docs/self-hosting.md and test/runtime.test.js.
 
+## UI kit and theme
+
+src/blasto-ui holds unedited copies of blastoinc/branding/ui. After replacing them, run node scripts/sync-ui.js to regenerate src/blasto-ui.json. Put module styles in src/ui.style.ts on the kit's tokens. Run new service calls from buttons through act() in src/ui.ts so they show pending, success and error states.
+
 ## Compiled-only distribution
 
 Ship customers only compiled, minified bundles through the Docker image and Cloudflare Worker. Never include src/, TypeScript files or source maps. Copy only pulse.mjs from the build stage into the Docker runtime stage. Keep minify true and upload_source_maps false in wrangler.jsonc and deploy with --minify. CI enforces this with scripts/verify-compiled.mjs. Update the check and distribution in spec/service.blastospec together with any packaging change.

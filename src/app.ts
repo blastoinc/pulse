@@ -53,6 +53,7 @@ import {
 import { translate } from "./i18n/catalog.ts";
 import { reportIncident, trustRoute, TrustFailure, type CoreLink } from "./trust.ts";
 import { appSwitcher, appIcon } from "./switcher.ts";
+import { profileTheme, themePreference } from "./theme.ts";
 import { html } from "./ui.ts";
 import { databaseSetup } from "./storage_options.ts";
 import {
@@ -149,7 +150,8 @@ export class PulseApp {
         !system &&
         // Remote Core controls must remain reachable during local recovery.
         !path.startsWith("/api/trust/") &&
-        !["/api/auth/login", "/api/auth/logout", "/api/auth/sso/backchannel-logout"].includes(path);
+        // The theme is stored in Core, never here.
+        !["/api/profile/theme", "/api/auth/login", "/api/auth/logout", "/api/auth/sso/backchannel-logout"].includes(path);
       if (write && (this.engine.safe || this.engine.locked))
         throw new Failure(503, "Writes paused for recovery");
       if (write) this.writing++;
@@ -282,7 +284,7 @@ export class PulseApp {
     )
       throw denied();
     let b: Body = {};
-    if (post || m === "PATCH") {
+    if (post || m === "PATCH" || m === "PUT") {
       const raw = await req.text();
       // Allow JSON escaping of 24 full messages and the page context.
       const limit = p === "/api/help/ask" ? 610000 : 64000;
@@ -359,7 +361,7 @@ export class PulseApp {
     const trust = p.startsWith("/api/trust/");
     // A different tab may have replaced the session cookie since sign-in.
     const expected = req.headers.get("X-Pulse-User");
-    if (expected && expected !== u.id && (trust || p === "/api/app-switcher" || p === "/api/help/ask" || p === "/api/settings"))
+    if (expected && expected !== u.id && (trust || p === "/api/app-switcher" || p === "/api/help/ask" || p === "/api/settings" || p === "/api/profile/theme"))
       throw new Failure(401, "Sign in required");
     if (get && p === "/api/app-switcher") {
       const session = db.get<Session>(await Auth.key(req));
@@ -367,10 +369,16 @@ export class PulseApp {
         throw new Failure(401, "Sign in required");
       return json({ switcher: appSwitcher(this.client.env, session, sso) });
     }
-    // Viewers may read, ask Help and choose their own language.
-    const personal = p === "/api/help/ask" || (p === "/api/settings" &&
+    // Viewers may read, ask Help and choose their own language and theme.
+    const personal = p === "/api/help/ask" || p === "/api/profile/theme" || (p === "/api/settings" &&
       Object.keys(b).every((k) => k === "preferred_language" || k === "locale"));
     if (u.role === "viewer" && !get && !personal) throw new Failure(403, "readOnly");
+    if (p === "/api/profile/theme") {
+      if (!get && m !== "PUT") throw missing();
+      const save = get ? undefined : themePreference(b.theme_preference);
+      const sid = db.get<Session>(await Auth.key(req))?.core_sid;
+      return json(await profileTheme(req, this.client.env, sid, this.connection(u), save));
+    }
     if (trust) {
       const result = await trustRoute(this.connection(u), m, url, b);
       return result instanceof Response ? result : json({ ok: true, ...result });

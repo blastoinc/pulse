@@ -3,7 +3,7 @@ import type { Language } from "./i18n/languages.ts";
 import type { Body } from "./types.ts";
 
 // Release stamp for the help snapshot shipped in this Worker.
-export const appVersion = "2026-12-24.2";
+export const appVersion = "2026-12-24.3";
 const ids = ["start", "core", "signals", "worksheets", "apps", "support"];
 
 export function articles(language: Language) {

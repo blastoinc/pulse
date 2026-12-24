@@ -1,6 +1,7 @@
 // Part of the self-contained script served by html().
 export const trustUI = String.raw`
       let trustFlags, monitoredBot, health, discovery = 0;
+      const dangerous = ["stopBot", "deny"];
       async function discoverTrust() {
         const account = user, request = ++discovery;
         let result;
@@ -28,14 +29,14 @@ export const trustUI = String.raw`
       const trustData = value => '<div class="helpText">' + esc(JSON.stringify(value,
         (k, v) => typeof v === "string" && /^\d{4}-\d\d-\d\d(?:T\d\d:|$)/.test(v)
           ? dateTime(v) : typeof v === "number" ? trustNumber(v) : v, 2)) + "</div>";
-      const trustButton = (name, id, primary = false) =>
-        btn(trustText(name), "trust." + name, id, primary);
+      const trustButton = (name, id) =>
+        btn(trustText(name), "trust." + name, id, dangerous.includes(name) ? "danger" : "secondary");
       const trustCard = (title, body) =>
-        "<article><h2>" + trustLabel(title) + "</h2>" + body + "</article>";
+        '<article class="card"><h2>' + trustLabel(title) + "</h2>" + body + "</article>";
       const trustList = (rows, render) => rows.map(render).join("<hr>") ||
         "<p>" + t("trust.empty") + "</p>";
       const stopBot = bot => health.flags.kill_switch && bot
-        ? trustButton("stopBot", bot, true) : "";
+        ? trustButton("stopBot", bot) : "";
       const stopKey = stop => JSON.stringify([stop.scope, stop.scope_id]);
       function stopsView({ stops }) {
         return trustList(stops, stop => {
@@ -47,14 +48,14 @@ export const trustUI = String.raw`
       }
       function breakersView({ alerts, rules }) {
         return trustList(alerts, a =>
-          '<div class="row"><small>' + t("trust.trip") + "</small><b>" +
+          '<div class="row"><span class="pill pill-danger">' + t("trust.trip") + "</span><b>" +
           esc(a.bot_id) + "</b> · " + esc(a.service) + " · " + trustLabel(a.signal) +
           " · " + dateTime(a.at) + stopBot(a.bot_id) + "</div>"
         ) + "<hr>" + trustList(rules, r =>
           '<div class="row"><b>' + esc(r.bot_id) + "</b>" + esc(r.service) + " · " +
           trustLabel(r.signal) + " · " + t("trust.window", {
             count: trustNumber(r.threshold), seconds: trustNumber(r.window_seconds)
-          }) + '<span class="tag">' + trustLabel(r.open ? "open" : "closed") + "</span>" +
+          }) + '<span class="pill pill-' + (r.open ? "danger" : "success") + '">' + trustLabel(r.open ? "open" : "closed") + "</span>" +
           (r.open ? trustButton("reset", r.id) : stopBot(r.bot_id)) + "</div>"
         ) + "<p>" + t("trust.resetHint") + "</p>";
       }
@@ -68,18 +69,18 @@ export const trustUI = String.raw`
           (row.limit == null ? t("trust.unlimited") : trustNumber(row.limit));
       }
       function usageView({ headroom, alerts, frozen }) {
-        return (frozen ? '<p role="alert"><b>' + t("trust.frozen") + "</b></p>" : "") +
-          alerts.map(a => '<p><span class="tag">' +
+        return (frozen ? '<p role="alert"><span class="pill pill-danger">' + t("trust.frozen") + "</span></p>" : "") +
+          alerts.map(a => '<p><span class="pill pill-warning">' +
             new Intl.NumberFormat(locales[lang], { style: "percent" }).format(a.threshold / 100) +
             "</span> " + capRow(a) + "</p>").join("") +
           trustList(headroom, row => capRow(row) +
-            (row.remaining === 0 ? ' <span class="tag">' + t("trust.frozen") + "</span>" : ""));
+            (row.remaining === 0 ? ' <span class="pill pill-danger">' + t("trust.frozen") + "</span>" : ""));
       }
       function approvalsView({ approvals }) {
         return trustList(approvals.filter(a => a.status === "pending" && a.risk_tier === "high_risk"), a =>
           "<b>" + esc(a.action) + "</b> · " + trustLabel(a.risk_tier) + " · " +
           esc(a.bot_id) + " · " + esc(a.user) + " · " + dateTime(a.created_at) +
-          trustData(a.preview) + '<div class="row">' +
+          trustData(a.preview) + '<div class="action-group">' +
           trustButton("approve", a.id) + trustButton("deny", a.id) + "</div>");
       }
       function auditView({ entries }) {
@@ -100,21 +101,21 @@ export const trustUI = String.raw`
           return;
         }
         const state = health = {
-          flags: f, bot: previous?.bot ?? monitoredBot, q: previous?.q ?? "", revision: 0
+          flags: f, bot: previous?.bot ?? monitoredBot, q: previous?.q ?? "", revision: 0, markup: {}
         };
         const panel = id => '<section id="trust-' + id + '" aria-live="polite">' + t("loading") + "</section>";
         const botField = field(t("trust.bot"), "bot_id", "", "text", state.bot, true);
         main.innerHTML = "<small>" + t("coreName") + "</small><h1>" + t("trust.health") +
-          "</h1><p>" + t("trust.refresh") + "</p>" +
+          "</h1><p>" + t("trust.refresh") + '</p><div id="trustStatus"></div>' +
           (f.kill_switch ? trustCard("stops",
             '<form id="trust-stop"><div class="fields"><label>' + t("trust.scope") +
             '<select name="scope">' + ["bot","user","store","org"].map(s =>
               option(s, trustText(s))).join("") + "</select></label>" +
             field(t("trust.target"), "scope_id", "", "text", state.bot, true) +
-            "</div>" + submit(t("trust.stop")) + "</form><p>" + t("trust.stopHint") +
+            "</div>" + submit(t("trust.stop"), "danger") + "</form><p>" + t("trust.stopHint") +
             "</p>" + panel("stops")) : "") +
           (f.circuit_breakers ? trustCard("breakers", panel("breakers")) : "") +
-          (f.hard_caps ? trustCard("caps", '<form id="trust-usage" class="row">' +
+          (f.hard_caps ? trustCard("caps", '<form id="trust-check" class="row">' +
             botField + submit(t("trust.check")) + "</form>" + panel("usage")) : "") +
           (f.approvals && f.secret_redaction ? trustCard("approvals", panel("approvals")) : "") +
           (f.dry_run && f.secret_redaction ? trustCard("dry",
@@ -132,8 +133,8 @@ export const trustUI = String.raw`
               '<input type="password" autocomplete="off" name="lease_token"></label></div></details>' : "") +
             submit(t("trust.dry")) + '</form><section id="decision" aria-live="polite"></section>') : "") +
           (f.audit && f.secret_redaction ? trustCard("audit",
-            '<form id="trust-audit" class="row">' + field(t("search"), "q", "", "search", "", true) +
-            submit(t("search")) + trustButton("json") + trustButton("csv") + "</form>" + panel("audit")) : "");
+            '<form id="trust-search" class="row">' + field(t("search"), "q", "", "search", "", true) +
+            submit(t("search")) + '</form><div class="action-group">' + trustButton("json") + trustButton("csv") + "</div>" + panel("audit")) : "");
         if (f.kill_switch) {
           const scope = $("#trust-stop select"), target = $("#trust-stop input");
           scope.onchange = () => {
@@ -143,22 +144,29 @@ export const trustUI = String.raw`
         }
         await refreshHealth(true);
       }
-      async function refreshHealth(audit = false) {
+      async function refreshHealth(audit = false, polling = false) {
         const state = health;
         if (!state) return;
         if (state.timer) clearTimeout(state.timer);
         const f = state.flags, revision = ++state.revision;
+        const errors = {};
         async function load(id, path, render) {
           const panel = $("#trust-" + id);
           const active = () => health === state && revision === state.revision;
+          let markup;
           try {
             const result = await api("trust/" + path);
             if (!active()) return;
-            const markup = render(result);
-            if (panel.innerHTML !== markup) panel.innerHTML = markup;
+            markup = render(result);
           } catch (e) {
-            if (active()) panel.textContent = e.error || t("failed");
+            if (!active()) return;
+            errors[id] = e;
+            markup = '<p class="action-error">' + esc(errorText(e)) + "</p>";
           }
+          // Leave a running action, or an error with its Retry button, in place until it is settled.
+          if (markup === state.markup[id] ||
+              (polling && panel.querySelector?.('[aria-busy="true"], .action-error:not([hidden]) .link-btn'))) return;
+          panel.innerHTML = state.markup[id] = markup;
         }
         await Promise.all([
           f.kill_switch && load("stops", "kill-switch", stopsView),
@@ -167,8 +175,13 @@ export const trustUI = String.raw`
           f.approvals && f.secret_redaction && load("approvals", "approvals", approvalsView),
           audit && f.audit && f.secret_redaction && load("audit", "audit?q=" + encodeURIComponent(state.q), auditView),
         ]);
-        if (health === state && revision === state.revision && typeof setTimeout === "function")
-          state.timer = setTimeout(() => refreshHealth().catch(report), 30000);
+        if (health !== state || revision !== state.revision) return errors;
+        const failed = Object.keys(errors).length;
+        $("#trustStatus").innerHTML = strip(failed ? "danger" : "success",
+          failed ? t("failed") : t("trust.live"), t("trust.updated", { time: esc(dateTime(Date.now())) }));
+        if (typeof setTimeout === "function")
+          state.timer = setTimeout(() => refreshHealth(false, true).catch(report), 30000);
+        return errors;
       }
       async function trustWrite(path, body) {
         const state = health;
@@ -178,7 +191,7 @@ export const trustUI = String.raw`
           await refreshHealth(true);
         }
       }
-      async function trustClick(action, key) {
+      async function trustClick(action, key, reason) {
         if (!health) return;
         if (action === "csv" || action === "json") {
           const state = health;
@@ -189,15 +202,14 @@ export const trustUI = String.raw`
           a.href = URL.createObjectURL(file);
           a.download = "pulse-audit." + action;
           a.click();
-          return setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+          setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+          return notice(t("exported"));
         }
         if (action === "stopBot") return trustWrite("kill-switch/pause", { scope: "bot", scope_id: key });
         const id = encodeURIComponent(key);
         if (action === "approve" || action === "deny")
           return trustWrite("approvals/" + id + "/" + action, {});
         if (action === "undo") return trustWrite("audit/" + id + "/undo", {});
-        const reason = prompt(t("trust.reason"))?.trim();
-        if (!reason) return;
         if (action === "reset") return trustWrite("breakers/" + id + "/reset", { reason });
         if (action === "resume") {
           const [scope, scope_id] = JSON.parse(key);
@@ -207,13 +219,17 @@ export const trustUI = String.raw`
       async function trustSubmit(form, b) {
         if (!health) return;
         if (form.id === "trust-stop") return trustWrite("kill-switch/pause", b);
-        if (form.id === "trust-usage") {
+        if (form.id === "trust-check") {
           health.bot = b.bot_id.trim();
-          return refreshHealth(true);
+          const { usage } = await refreshHealth(true) || {};
+          if (usage) throw usage;
+          return;
         }
-        if (form.id === "trust-audit") {
+        if (form.id === "trust-search") {
           health.q = b.q.trim();
-          return refreshHealth(true);
+          const { audit } = await refreshHealth(true) || {};
+          if (audit) throw audit;
+          return;
         }
         const panel = $("#decision");
         panel.textContent = "";
@@ -221,7 +237,7 @@ export const trustUI = String.raw`
         for (const key of Object.keys(b)) if (!b[key].trim()) delete b[key];
         try {
           for (const key of ["payload","usage"]) b[key] = JSON.parse(b[key] || "{}");
-        } catch { return notice(t("Invalid JSON")); }
+        } catch { throw problem(t("Invalid JSON")); }
         let result;
         try {
           result = await api("trust/dry-run", b);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { KV } from "./adapter.js";
+import { KV, runPage } from "./adapter.js";
 const { PulseApp } = await import("../src/app.ts");
 const owner = { email: "owner@example.org", password: "correct horse" };
 const other = { ...owner, email: "other@example.org" };
@@ -373,7 +373,6 @@ test("license status prefers ADMIN_API_URL and accepts both legacy origins", asy
 });
 
 test("embedded UI renders all five tabs and creates a worksheet", async () => {
-  const { runInNewContext } = await import("node:vm");
   const { app, call, setup } = fixture(),
     token = await setup();
   const {
@@ -409,10 +408,7 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
         }),
       ),
   };
-  await runInNewContext(
-    html.split("<script>")[1].split("</script>")[0],
-    context,
-  );
+  await runPage(html, context);
   assert.equal(sessionStorage["pulse.help.other.en"], undefined);
   assert.match(elements.main.innerHTML, /Run research/);
   assert.match(html, /textarea \{[^}]*resize: vertical/);
@@ -447,13 +443,13 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
   const { formatDateTime } = await import("../src/i18n/datetime.ts");
   const { license } = await call("license/status", null, token);
   for (const dark of [true, false]) {
-    context.theme(dark);
+    context.BlastoUI.setPreference(dark ? "dark" : "light");
     for (const lang of ["es", "en"]) {
       await elements["#language"].onchange({ target: { value: lang } });
       assert.equal(context.document.documentElement.lang, lang);
       assert.equal(context.document.documentElement.dir, "ltr");
       assert.equal(context.localStorage.locale, lang);
-      assert.equal(context.localStorage.theme, dark ? "dark" : "light");
+      assert.equal(context.localStorage["blasto.theme_preference"], dark ? "dark" : "light");
       assert.equal(
         (await call("settings", null, token)).settings.preferred_language,
         lang,
@@ -524,12 +520,12 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
     navigator: { languages: ["fr", "es-419"], language: "en" },
     localStorage: { theme: "dark" },
   };
-  await runInNewContext(html.split("<script>")[1].split("</script>")[0], guest);
+  await runPage(html, guest);
   assert.match(elements.main.innerHTML, /Iniciar sesión/);
   await elements["#language"].onchange({ target: { value: "en" } });
   assert.match(elements.main.innerHTML, /Sign in/);
   for (const dark of [true, false]) {
-    guest.theme(dark);
+    guest.BlastoUI.setPreference(dark ? "dark" : "light");
     for (const language of ["en", "es"]) {
       await elements["#language"].onchange({ target: { value: language } });
       for (const mode of ["setup", "register"]) {
@@ -557,7 +553,7 @@ test("language negotiation, account precedence and shared project isolation", as
     );
   assert.match(
     await (await page("fr, en;q=0.2, es-419;q=0.8")).text(),
-    /<html lang="es" dir="ltr">/,
+    /<html lang="es" dir="ltr"[ >]/,
   );
   assert.match(await (await page("fr, es;q=0")).text(), /<html lang="en"/);
   const a = await setup(),
@@ -888,7 +884,6 @@ test("search filters survive both audit exports and CSV is private", async (t) =
 });
 
 test("Health polls, deduplicates trips and gates controls in both languages and themes", async (t) => {
-  const { runInNewContext } = await import("node:vm");
   const { app, token, core } = await connected(t);
   const base = "https://pulse.blasto.dev";
   const html = await (await app.fetch(new Request(base))).text();
@@ -927,15 +922,17 @@ test("Health polls, deduplicates trips and gates controls in both languages and 
       ...opts, headers: { ...opts.headers, Authorization: "Bearer " + token },
     })),
   };
-  await runInNewContext(html.split("<script>")[1].split("</script>")[0], context);
+  await runPage(html, context);
   await context.page(5);
   for (const dark of [true, false]) {
-    context.theme(dark);
+    context.BlastoUI.setPreference(dark ? "dark" : "light");
     for (const lang of ["es", "en"]) {
       await elements["#language"].onchange({ target: { value: lang } });
-      assert.equal(context.localStorage.theme, dark ? "dark" : "light");
+      assert.equal(context.localStorage["blasto.theme_preference"], dark ? "dark" : "light");
       assert.match(elements.main.innerHTML, lang === "es" ? /Parada de emergencia/ : /Emergency Stop/);
       assert.match(elements.main.innerHTML, lang === "es" ? /Simulación/ : /Dry run/);
+      const ids = [...elements.main.innerHTML.matchAll(/ id="([^"]+)"/g)].map(match => match[1]);
+      assert.equal(new Set(ids).size, ids.length, "forms and panels need separate IDs");
       await poll();
       const panel = id => elements["#trust-" + id].innerHTML;
       assert.equal(panel("breakers").match(/trust\.stopBot/g).length, 1);
@@ -1192,7 +1189,6 @@ test("Turnstile protects waitlist posts and fails closed when partially configur
 });
 
 test("failed login shows a prominent red alert banner on every auth screen", async () => {
-  const { runInNewContext } = await import("node:vm");
   const { translate } = await import("../src/i18n/catalog.ts");
   const { app, setup } = fixture();
   await setup();
@@ -1232,7 +1228,7 @@ test("failed login shows a prominent red alert banner on every auth screen", asy
       },
       fetch: fetchImpl ?? ((path, options) => app.fetch(new Request(base + path, options))),
     };
-    await runInNewContext(html.split("<script>")[1].split("</script>")[0], context);
+    await runPage(html, context);
     return { context, elements, banner };
   }
 
@@ -1251,7 +1247,7 @@ test("failed login shows a prominent red alert banner on every auth screen", asy
 
   const { context, elements, banner } = await open();
   for (const dark of [true, false]) {
-    context.theme(dark);
+    context.BlastoUI.setPreference(dark ? "dark" : "light");
     for (const lang of ["en", "es"]) {
       await elements["#language"].onchange({ target: { value: lang } });
       for (const mode of ["login", "setup", "register", "forgot-password", "reset-password"]) {
@@ -1275,6 +1271,11 @@ test("failed login shows a prominent red alert banner on every auth screen", asy
   assert.equal(network.banner.hidden, false);
   assert.ok(network.banner.innerHTML.includes(translate("en", "loginNetwork")));
   assert.doesNotMatch(network.banner.innerHTML, /Failed to fetch/);
+
+  const invite = await open();
+  invite.context.auth("register");
+  await submit(invite.context, "register", { email: other.email, password: other.password, invite_code: "BAD" });
+  assert.ok(invite.banner.innerHTML.includes(translate("en", "INVITE_INVALID")));
 
   const bot = await open(async () => Response.json({
     api_version: "1", error: translate("en", "Bot check failed"),

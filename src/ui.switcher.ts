@@ -1,63 +1,59 @@
 export const switcherStyle = String.raw`
-header {
-  position:sticky; top:0; z-index:100; height:48px; padding:0 16px;
-  display:flex; align-items:center; justify-content:space-between;
-  --line:#d9d9cf; --ink:#1f1e1d; --muted:#5b5c53; --soft:#fff1e6;
-  --hover:#f2f1ed; --pressed:#e9e8e4; --scrim:rgba(31,30,29,.4);
-  --shadow:0 8px 24px rgba(31,30,29,.12),0 2px 6px rgba(31,30,29,.08);
-}
-.dark header {
-  --line:#3a3936; --ink:#f7f6f2; --muted:#a9a79d; --soft:#2e2521;
-  --hover:#343331; --pressed:#3d3c3a; --scrim:rgba(0,0,0,.56);
-  --shadow:0 8px 24px rgba(0,0,0,.48),0 2px 6px rgba(0,0,0,.32);
-}
-header .row { flex-wrap:nowrap; gap:6px }
-header #theme,header #language { height:32px; padding:0 8px; margin:0; font-size:14px }
-nav.wrap:not(:empty) { padding-block:10px; justify-content:center }
-#switcher { position:relative; min-width:0; max-width:240px; color:var(--ink); font:500 14px/20px Inter,system-ui,sans-serif }
+#switcher { flex:0 1 auto; position:relative; min-width:0; max-width:240px; color:var(--blasto-ink); font:500 14px/20px var(--blasto-font-body) }
 #switcher img { width:20px; height:20px; flex:none; border-radius:21.875% }
-.dark #switcher img { box-shadow:0 0 0 1px rgba(169, 167, 157, 0.70) }
-#switcher svg { background:none; color:var(--muted); flex:none; border-radius:0 }
-#switcher .pill, #switcher .app {
-  display:flex; align-items:center; gap:8px; color:inherit; background:transparent;
-  max-width:100%; height:32px; padding:0 10px 0 6px; border:1px solid transparent;
-  border-radius:9999px; font-weight:600; white-space:nowrap; transition:background-color 120ms ease-out;
+:root[data-theme="dark"] #switcher img { box-shadow:0 0 0 1px var(--blasto-line-strong) }
+#switcher svg { color:var(--blasto-muted); flex:none }
+#switcher .app-pill, #switcher .app {
+  display:flex; align-items:center; gap:8px; color:inherit; background:transparent; font:inherit; cursor:pointer;
+  max-width:100%; min-height:32px; height:32px; padding:0 10px 0 6px; border:1px solid transparent;
+  border-radius:var(--blasto-radius-pill); font-weight:600; white-space:nowrap; transition:background-color var(--blasto-dur-fast) var(--blasto-ease);
 }
-#switcher .pill span { overflow:hidden; text-overflow:ellipsis }
-#switcher button:hover { background:var(--hover) }
-#switcher button:active { background:var(--pressed) }
-#switcher button:focus-visible, #switcher dialog { outline:2px solid var(--accent); outline-offset:2px }
-#switcher [aria-expanded=true].pill,#switcher [aria-current=page].app,#switcher [aria-selected=true].app { background:var(--soft); font-weight:600 }
-.pill svg { transition:transform 120ms }
-#switcher [aria-expanded=true].pill svg { transform:rotate(180deg); color:var(--accent) }
+#switcher .app-pill { background:var(--blasto-module-soft); border-color:var(--blasto-module-border); color:var(--blasto-module-accent-text) }
+#switcher div.app-pill { cursor:default }
+#switcher .app-pill span { overflow:hidden; text-overflow:ellipsis }
+#switcher .app:hover { background:var(--blasto-surface-hover) }
+#switcher .app:active { background:var(--blasto-bg-sunken) }
+#switcher button.app-pill:hover, #switcher [aria-expanded=true].app-pill { border-color:var(--blasto-module-accent) }
+#switcher button:focus-visible, #switcher dialog { outline:2px solid var(--blasto-focus); outline-offset:2px }
+#switcher [aria-current=page].app,#switcher [aria-selected=true].app { background:var(--blasto-module-soft); font-weight:600 }
+.app-pill svg { transition:transform var(--blasto-dur-fast) }
+#switcher .app-pill svg { color:inherit }
+#switcher [aria-expanded=true].app-pill svg { transform:rotate(180deg) }
 #switcher .panel {
-  background:var(--card); color:var(--ink); border:1px solid var(--line); box-shadow:var(--shadow);
-  width:240px; max-width:calc(100vw - 32px); border-radius:10px; padding:6px;
+  background:var(--blasto-surface-raised); color:var(--blasto-ink); border:1px solid var(--blasto-line); box-shadow:var(--blasto-shadow-overlay);
+  width:240px; max-width:calc(100vw - 32px); border-radius:var(--blasto-radius-card); padding:6px;
   max-height:calc(100vh - 72px); overflow:auto;
 }
 #switcher .popup { position:absolute; left:0; top:calc(100% + 6px); z-index:1000 }
-.popup .label { color:var(--muted); padding:6px 10px 4px; font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.06em }
-#switcher .app { width:100%; height:40px; gap:10px; padding:0 10px; border-radius:6px; font-weight:500 }
+.popup .label { color:var(--blasto-muted); padding:6px 10px 4px; font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:var(--blasto-tracking-eyebrow) }
+#switcher .app { width:100%; height:40px; gap:10px; padding:0 10px; border-radius:var(--blasto-radius-input); font-weight:500 }
 #switcher .app + .app { margin-top:2px }
-#switcher .app:focus-visible,#switcher [aria-selected=true].app { outline:2px solid var(--accent); outline-offset:-2px }
-#switcher .app b { margin-left:auto; font-size:16px; color:var(--accent) }
-#switcher kbd { font:11px ui-monospace,monospace; border:1px solid var(--muted); border-radius:4px; padding:1px 5px; color:var(--muted) }
-.popup .hint { display:flex; justify-content:space-between; margin-top:6px; border-top:1px solid var(--line); padding:8px 10px; font-size:12px; color:var(--muted) }
-#switcher dialog.panel { width:480px; margin:max(48px,12vh) auto 0; max-height:80vh; border-radius:16px; padding:0 }
-#switcher dialog::backdrop { background:var(--scrim) }
-#switcher .search { display:flex; align-items:center; gap:10px; height:48px; padding:0 16px; border-bottom:1px solid var(--line) }
-#switcher input { margin:0; padding:0; min-width:0; background:none; border:none; outline:none; font-size:15px }
-#switcher input::placeholder { color:var(--muted) }
+#switcher .app:focus-visible,#switcher [aria-selected=true].app { outline:2px solid var(--blasto-focus); outline-offset:-2px }
+#switcher .app b { margin-left:auto; font-size:16px; color:var(--blasto-module-accent-text) }
+#switcher kbd { flex:none; white-space:nowrap; font:11px var(--blasto-font-mono); border:1px solid var(--blasto-line-strong); border-radius:4px; padding:1px 5px; color:var(--blasto-muted) }
+.popup .hint { display:flex; justify-content:space-between; margin-top:6px; border-top:1px solid var(--blasto-line); padding:8px 10px; font-size:12px; color:var(--blasto-muted) }
+#switcher dialog.panel { width:480px; margin:max(48px,12vh) auto 0; max-height:80vh; border-radius:var(--blasto-radius-lg); padding:0 }
+#switcher dialog::backdrop { background:rgba(20,19,24,.55) }
+#switcher .search { display:flex; align-items:center; gap:10px; height:48px; padding:0 16px; border-bottom:1px solid var(--blasto-line) }
+#switcher input { margin:0; padding:0; min-width:0; min-height:0; background:none; border:none; outline:none; font-size:15px }
+#switcher input::placeholder { color:var(--blasto-muted) }
 #switcher [role=listbox] { padding:6px }
 #switcher dialog .app { height:44px; gap:12px; padding:0 12px }
-#switcher .empty { text-align:center; padding:16px; color:var(--muted) }
+#switcher .empty { text-align:center; padding:16px; color:var(--blasto-muted) }
 #switcher-status, #switcher .live { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+@media(prefers-color-scheme:dark) {
+  :root:not([data-theme="light"]) #switcher img { box-shadow:0 0 0 1px var(--blasto-line-strong) }
+}
 @media(max-width:767px) {
-  header { padding-left:12px }
+  #switcher { max-width:62% }
+  #switcher .app-pill { min-height:36px; height:36px }
+  #switcher button.app-pill { min-height:44px; height:44px }
+  #switcher .app, #switcher dialog .app { height:48px }
+  #switcher input { font-size:16px }
   .popup .hint { display:none }
 }
 @media(prefers-reduced-motion:reduce) {
-  #switcher .pill, #switcher .app, .pill svg { transition:none }
+  #switcher .app-pill, #switcher .app, .app-pill svg { transition:none }
 }
 `;
 
@@ -66,16 +62,29 @@ const switcher = (() => {
   const root = $("#switcher"), mark = root.innerHTML;
   let accountId, state, generation = 0, last = 0, cleanup;
   const icon = key => '<img src="/repo-icons/' + esc(key) + '.svg" width="20" height="20" alt="">';
+  // The same entitled apps, as links in the mobile menu.
+  function renderSheet() {
+    const sheet = $("#sheetApps"), apps = state?.entitled_apps ?? [];
+    if (!sheet) return;
+    sheet.innerHTML = apps.length <= 1 ? "" :
+      '<span class="eyebrow">' + esc(t("switcher_sheet_title")) + '</span>' + apps.map(app => {
+        const label = icon(app.icon_key) + '<span>' + esc(app.name) + '</span>';
+        return app.id === state.current_app
+          ? '<button type="button" class="nav-item" aria-current="page">' + label + '</button>'
+          : '<a class="nav-item" rel="noopener noreferrer" href="' + esc(app.web_url) + '">' + label + '</a>';
+      }).join("");
+  }
   function render() {
     cleanup?.();
     cleanup = null;
     root.innerHTML = mark;
+    renderSheet();
     if (!state || state.entitled_apps.length <= 1) return;
     const apps = state.entitled_apps;
     const label = esc(t("switcher_menu_label"));
     const shortcut = /Mac|iPhone|iPad/.test(device?.platform) ? "⌘K" : "Ctrl+K";
     root.innerHTML =
-      '<button type="button" class="pill" aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-switcher-menu" aria-label="' + esc(t("switcher_aria_label")) + '">' +
+      '<button type="button" class="app-pill" aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-switcher-menu" aria-label="' + esc(t("switcher_aria_label")) + '">' +
       icon("pulse") + '<span>Blasto Pulse</span><svg width="14" height="14" aria-hidden="true"><path d="M3 5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>' +
       '<div class="popup panel" hidden><div class="label">' + label + '</div>' +
       '<div id="blasto-app-switcher-menu" role="menu" aria-label="' + label + '"></div>' +
@@ -85,7 +94,7 @@ const switcher = (() => {
       '<input role="combobox" aria-expanded="true" aria-controls="app-results" aria-autocomplete="list" aria-label="' + esc(t("switcher_search_placeholder")) +
       '" placeholder="' + esc(t("switcher_search_placeholder")) + '"><kbd>' + "Esc" + '</kbd></div>' +
       '<div id="app-results" role="listbox" aria-label="' + label + '"></div><div aria-live="polite"></div></dialog>';
-    const trigger = root.querySelector(".pill"), popup = root.querySelector(".popup");
+    const trigger = root.querySelector(".app-pill"), popup = root.querySelector(".popup");
     const menu = popup.querySelector("[role=menu]"), dialog = root.querySelector("dialog");
     const input = dialog.querySelector("input"), list = dialog.querySelector("[role=listbox]");
     const status = dialog.querySelector("[aria-live]");
@@ -147,6 +156,7 @@ const switcher = (() => {
       if ((event.metaKey || event.ctrlKey) && key.toLowerCase() === "k") {
         event.preventDefault();
         if (!dialog.open) {
+          BlastoUI.closeNavSheet();
           previous = popup.hidden ? document.activeElement : trigger;
           close(false);
           input.value = "";
