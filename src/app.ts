@@ -1,5 +1,5 @@
 import {
-  ask, bool, constant, copy, either, flags, list as listOf, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts, yes,
+  ask, bool, constant, copy, either, errorStatus, flags, list as listOf, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts, yes,
   discovery, type Answer,
 } from "./blasto-runtime.ts";
 import { refuse, RulesFailure } from "./failure.ts";
@@ -188,7 +188,7 @@ export class PulseApp {
       status: e instanceof Failure ? e.status : undefined, message: e instanceof Failure ? e.message : undefined,
       code: trust ? e.code : undefined, retry: signup ? e.retryAfter : undefined,
     }, object({
-      status: num, body: mapOf(either(bool, copy)), retry: maybe(str), cors: maybe(bool), system: maybe(bool),
+      status: errorStatus, body: mapOf(either(bool, copy)), retry: maybe(str), cors: maybe(bool), system: maybe(bool),
     }));
     const response = json({
       ...Object.fromEntries(Object.entries(body).map(([key, item]) =>
@@ -203,10 +203,11 @@ export class PulseApp {
     // Only the language is needed, so this skips the check with Core.
     const u = await Auth.lookup(this.db, req, true);
     lang = u?.preferred_language ?? lang;
-    const login = coreOrigin(this.client.env) && policy().login_path;
-    const { site_key, headers } = ask("route.page", { lang, site: this.client.env.TURNSTILE_SITE_KEY },
+    const { client: { env } } = this, sso = !!coreOrigin(env);
+    const { site_key, headers } = ask("route.page", { lang, site: env.TURNSTILE_SITE_KEY },
       object({ site_key: str, headers: mapOf(str) }));
-    return new Response(html(lang, u?.preferred_language, login, error?.message, site_key), {
+    return new Response(html(lang, u?.preferred_language, sso ? policy().login_path : "", error?.message, site_key,
+      appSwitcher(env, undefined, sso, req.url)), {
       status: error?.status ?? 200, headers,
     });
   }
@@ -298,7 +299,7 @@ export class PulseApp {
     const sheets = () => this.list<PlanningWorksheet>("sheet:").filter((w) => w.opportunity_id === key);
     switch (action) {
       case "switcher":
-        return json({ switcher: appSwitcher(env, session!, sso) });
+        return json({ switcher: appSwitcher(env, session, sso, req.url) });
       case "theme.read":
       case "theme.save": {
         const save = action === "theme.save" ? themePreference(b.theme_preference) : undefined;
@@ -484,12 +485,15 @@ export class PulseApp {
       await this.incident(u, "invariant");
       return result(report);
     }
-    const { dry_run, label, snapshot_id } = ask("route.recovery", { action, b: pack(b) },
-      object({ dry_run: maybe(bool), label: maybe(str), snapshot_id: maybe(str) }));
-    if (action === "recovery.run") return result(await engine.run(dry_run));
-    if (action === "recovery.snapshot") return result({ snapshot: await engine.snapshot(label!) });
-    if (action === "recovery.rollback") return result({ snapshot: await engine.rollback(snapshot_id) });
-    throw missing();
+    // Every answer is explicit. A lost field must not turn a preview into a run or pick another snapshot.
+    const facts = { action, b: pack(b) };
+    if (action === "recovery.run")
+      return result(await engine.run(ask("route.recovery", facts, object({ dry_run: bool })).dry_run));
+    if (action === "recovery.snapshot")
+      return result({ snapshot: await engine.snapshot(ask("route.recovery", facts, object({ label: str })).label) });
+    if (action !== "recovery.rollback") throw missing();
+    const { snapshot_id } = ask("route.recovery", facts, object({ snapshot_id: nullable(str) }));
+    return result({ snapshot: await engine.rollback(snapshot_id ?? undefined) });
   }
   private language(asked: unknown, lang: Language, strict = false) {
     return ask("workspace.language", { asked, lang, strict }, oneOf("en", "es"));

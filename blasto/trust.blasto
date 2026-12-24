@@ -43,12 +43,17 @@ export function send(ask: Ask): string {
         pair("csv", flag(ask.csv))]);
 }
 
+// One call to Core. A lease that must be valid first is explicit, or null.
+export function planned(verify: string, call: string): string {
+    return object([pair("verify", verify === "" ? "null" : verify), pair("call", call)]);
+}
+
 export function read(path: string, fields: string, query: string): string {
-    return object([pair("call", send({ path: path, fields: fields, query: query, body: "", rule: "", csv: false }))]);
+    return planned("", send({ path: path, fields: fields, query: query, body: "", rule: "", csv: false }));
 }
 
 export function write(path: string, fields: string, body: string): string {
-    return object([pair("call", send({ path: path, fields: fields, query: "", body: body, rule: "", csv: false }))]);
+    return planned("", send({ path: path, fields: fields, query: "", body: body, rule: "", csv: false }));
 }
 
 export function chosen(query: Map<string, string>, names: string): string {
@@ -79,8 +84,8 @@ export function refused(answer: string): boolean {
 }
 
 export function trustReads(path: string, query: Map<string, string>, flags: Map<string, string>): string {
-    if (path === "breakers") return !has(flags, "circuit_breakers") ? trustOff() : object([pair("call",
-        send({ path: path, fields: "rules alerts", query: "", body: "", rule: "alerts", csv: false }))]);
+    if (path === "breakers") return !has(flags, "circuit_breakers") ? trustOff() : planned("",
+        send({ path: path, fields: "rules alerts", query: "", body: "", rule: "alerts", csv: false }));
     if (path === "kill-switch") return has(flags, "kill_switch") ? read(path, "paused stops", "") : trustOff();
     if (path === "caps") return has(flags, "hard_caps") ? read(path, "policies", "") : trustOff();
     if (path === "usage") return has(flags, "hard_caps")
@@ -93,8 +98,8 @@ export function trustReads(path: string, query: Map<string, string>, flags: Map<
         const format = text(query, "format");
         if (exporting && !["", "json", "csv"].includes(format)) return trustInvalid();
         const names = "actor bot tenant action risk_tier surface from to q limit" + (exporting ? " format" : "");
-        return object([pair("call", send({ path: path, fields: "entries", query: chosen(query, names), body: "",
-            rule: "", csv: exporting && format === "csv" }))]);
+        return planned("", send({ path: path, fields: "entries", query: chosen(query, names), body: "",
+            rule: "", csv: exporting && format === "csv" }));
     }
     return trustError(404, "not_found");
 }
@@ -136,12 +141,12 @@ export function leased(path: string, b: Map<string, string>, flags: Map<string, 
         context.push(pair("lease_token", token));
         const body = object([object(context).slice(1, -1), pair("scopes", given)]);
         verify = send({ path: "leases/verify", fields: "valid lease", query: "", body: body, rule: "valid", csv: false });
-        if (!preview) return object([pair("call", verify)]);
+        if (!preview) return planned("", verify);
     }
     const body: string[] = [pair("action", action), object(context).slice(1, -1)];
     for (const name of ["payload", "risk_tier", "usage", "approval_id"]) body.push(pair(name, optional(raw(b, name))));
-    return object([pair("verify", verify), pair("call", send({ path: path,
-        fields: "action risk_tier decision code headroom preview side_effects", query: "", body: object(body), rule: "", csv: false }))]);
+    return planned(verify, send({ path: path,
+        fields: "action risk_tier decision code headroom preview side_effects", query: "", body: object(body), rule: "", csv: false }));
 }
 
 export function optional(value: string): string {
@@ -241,7 +246,7 @@ export function trustReply(a: Map<string, string>): string {
             pair("Cache-Control", quote("no-store"))]))]) : trustDown();
     }
     if (text(a, "api_version") !== "v1") return trustDown();
-    if (raw(a, "ok") === "false" && !(status >= 200 && status < 300)) {
+    if (raw(a, "ok") === "false" && status >= 400) {
         const known = ["invalid_request", "unauthorized", "forbidden", "carplay_forbidden", "invalid_lease", "not_found",
             "approval_required", "approval_invalid", "paused", "breaker_open", "undo_unavailable", "cap_exceeded"];
         if (!known.includes(code)) return trustDown();

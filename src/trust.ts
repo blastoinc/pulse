@@ -1,5 +1,5 @@
 import {
-  ask, bool, dict, either, list, mapOf, maybe, nullable, num, object, oneOf, pack, positions, str, type Answer,
+  ask, bool, dict, either, errorStatus, list, mapOf, maybe, nullable, object, oneOf, pack, positions, str, type Answer,
 } from "./blasto-runtime.ts";
 import { serviceRequest } from "./core_client.ts";
 import { RulesFailure } from "./failure.ts";
@@ -26,11 +26,14 @@ const guardrails = object({
   api_version: oneOf("v1"), base: oneOf(base), risk_tiers: bool, approvals: bool, hard_caps: bool, audit: bool,
   undo: bool, scoped_leases: bool, secret_redaction: bool, kill_switch: bool, dry_run: bool, circuit_breakers: bool,
 });
-const refusal = object({ error: object({ status: num, code: str, details: maybe(list(str)) }) });
+const refusal = object({ error: object({ status: errorStatus, code: str, details: maybe(list(str)) }) });
 const call = object({
   path: str, fields: list(str), query: mapOf(str), body: maybe(dict), rule: oneOf("", "alerts", "valid"), csv: bool,
 });
 type Call = Answer<typeof call>;
+// Only an audit download skips the credential filter, so no other reply may ask for one.
+const download = object({ headers: mapOf(str) });
+const accepted = object({});
 
 /** The guardrails that Core reports, or null without a compatible Core. */
 export async function discover(link?: CoreLink) {
@@ -116,12 +119,12 @@ async function request(link: CoreLink, { path, fields, query, body, rule, csv }:
     status, type, csv, rule, echoed: [link.token, link.token.replaceAll('"', '""')].some(token => text.includes(token)),
     api_version: result?.api_version, ok: result?.ok, code: result?.code, valid: result?.valid,
     alerts: Array.isArray(result?.alerts) && result.alerts.every((alert: unknown) => pack(alert)),
-  }, either(refusal, object({ headers: maybe(mapOf(str)) })));
+  }, either(refusal, csv && status === 200 ? download : accepted));
   if ("error" in answer) {
     const { status, code, details } = answer.error;
     throw new TrustFailure(status, code, details && clean(result, details, secrets, false));
   }
-  if (answer.headers) return new Response(text, { headers: answer.headers });
+  if ("headers" in answer) return new Response(text, { headers: answer.headers as Record<string, string> });
   const view = clean(result, fields, secrets, true);
   if (rule === "alerts") view.alerts = latest(view.alerts as Body[]);
   return view;
@@ -149,7 +152,8 @@ export async function trustRoute(link: CoreLink | undefined, method: string, url
     method, path: url.pathname, query: pack(query), b: pack(b), flags: pack(flags), bot_id: link?.bot_id,
   }, either(refusal, either(
     object({ view: object({ trust_guardrails: nullable(guardrails), bot_id: maybe(str) }) }),
-    object({ verify: maybe(call), call }),
+    // The rules must say that no lease needs checking, so a lost check never passes.
+    object({ verify: nullable(call), call }),
   )));
   if ("error" in plan) throw new TrustFailure(plan.error.status, plan.error.code);
   if ("view" in plan) return plan.view;

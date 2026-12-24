@@ -6,6 +6,8 @@ import type { Config, Env } from "./types.ts";
 import { languageFromAcceptLanguage, type Language } from "./i18n/languages.ts";
 import { render, translate } from "./i18n/catalog.ts";
 import { billing } from "./ui.ts";
+import { appSwitcher } from "./switcher.ts";
+import { coreOrigin } from "./core-sso.ts";
 import { cors } from "./local.ts";
 
 type Settings = Config & Partial<Env>;
@@ -125,7 +127,7 @@ export class License {
       // Without a verified manifest there is nothing to reuse, whatever the rule says.
       if (this.manifest && ask("license.fresh", {
         refresh, checking: !!this.checking, now: Date.now(), next: this.next,
-      }, bool)) return true;
+      }, oneOf("fresh", "check")) === "fresh") return true;
     } catch { /* check again, which refuses when the rules cannot answer */ }
     this.next = 0;
     this.manifest = undefined;
@@ -133,17 +135,31 @@ export class License {
       .finally(() => { this.checking = undefined; });
   }
 
+  /** Whether the lock screen needs this request. Without a clear answer it stays locked. */
+  private exempt(req: Request) {
+    try {
+      return ask("license.exempt", { method: req.method, path: new URL(req.url).pathname },
+        oneOf("exempt", "licensed")) === "exempt";
+    } catch {
+      return false;
+    }
+  }
+
   private async denied(req: Request) {
     let lang: Language = "en";
     try {
-      const preferred = (await Auth.lookup(this.db, req).catch(() => undefined))?.preferred_language;
+      const user = await Auth.lookup(this.db, req).catch(() => undefined);
+      const preferred = user?.preferred_language;
       lang = preferred ?? languageFromAcceptLanguage(req.headers.get("Accept-Language")) ?? lang;
       const nonce = crypto.randomUUID();
       const answer = ask("license.denied", {
         origin: this.config().origin, method: req.method, path: new URL(req.url).pathname, lang, nonce,
       }, denial);
       const init = { status: 402, headers: answer.headers };
-      if (!("body" in answer)) return new Response(billing(lang, answer.renew, nonce, preferred), init);
+      if (!("body" in answer)) {
+        const switcher = appSwitcher(this.env, undefined, !!coreOrigin(this.env), req.url);
+        return new Response(billing(lang, answer.renew, nonce, preferred, !!user, switcher), init);
+      }
       return Response.json(Object.fromEntries(
         Object.entries(answer.body).map(([key, item]) => [key, render(lang, item)])), init);
     } catch {
@@ -164,7 +180,7 @@ export class License {
     try { headers = cors(req, this.env); } catch { return this.denied(req); }
     if (headers && req.method === "OPTIONS")
       return new Response(null, { status: 204, headers });
-    const response = await this.allowed(req.method !== "GET")
+    const response = await this.allowed(req.method !== "GET") || this.exempt(req)
       ? await run() : await this.denied(req);
     if (headers) {
       for (const [k, v] of Object.entries(headers)) response.headers.set(k, v);

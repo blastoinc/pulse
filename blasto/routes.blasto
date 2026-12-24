@@ -263,7 +263,7 @@ export function recoveryInput(a: Map<string, string>): string {
     if (action === "recovery.run") {
         const dry = raw(b, "dry_run");
         if (!["", "true", "false"].includes(dry)) return fault(400, "Expected boolean");
-        return object([pair("dry_run", dry)]);
+        return object([pair("dry_run", flag(dry === "true"))]);
     }
     if (action === "recovery.snapshot") {
         const label = raw(b, "label") === "" ? quote("Manual snapshot") : required(raw(b, "label"));
@@ -271,7 +271,7 @@ export function recoveryInput(a: Map<string, string>): string {
         if (longer(textOf(label), 100)) return fault(400, "Snapshot label too long");
         return object([pair("label", label)]);
     }
-    const chosen = raw(b, "snapshot_id") === "" ? "" : required(raw(b, "snapshot_id"));
+    const chosen = raw(b, "snapshot_id") === "" ? "null" : required(raw(b, "snapshot_id"));
     return failed(chosen) ? chosen : object([pair("snapshot_id", chosen)]);
 }
 
@@ -369,7 +369,7 @@ export function routeOps(op: string, a: Map<string, string>): string {
         "route.discovery" => health("1"),
         "route.recovery_status" => quote(recovery(!no(a, "safe"), !no(a, "locked"))),
         "route.migration_status" => quote(migration(yes(a, "valid"), !no(a, "pending"))),
-        "route.live" => flag(text(a, "method") === "GET" && text(a, "path") === "/healthz"),
+        "route.live" => quote(text(a, "method") === "GET" && text(a, "path") === "/healthz" ? "live" : "app"),
         _ => ""
     };
 }

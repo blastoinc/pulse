@@ -1,4 +1,4 @@
-import { ask, bool, copy, maybe, num, object, oneOf, pack, str, yes } from "./blasto-runtime.ts";
+import { ask, bool, copy, either, maybe, num, object, oneOf, pack, str, yes } from "./blasto-runtime.ts";
 import { sessionCookie } from "./local.ts";
 import {
   acceptBearer,
@@ -58,10 +58,10 @@ export function profile(user: User) {
   return ask("auth.profile", { id, email, role, workspace_id, preferred_language }, publicUser);
 }
 const session = object({ email: str, expires: num, revision: num });
-const start = object({
-  step: oneOf("sso.logout", "sso.login", "logout", "reset", "forgot", "login", "create"),
-  email: maybe(str), token: maybe(str),
-});
+const start = either(
+  object({ step: oneOf("sso.logout", "sso.login", "logout") }),
+  either(object({ step: oneOf("reset"), token: str }), object({ step: oneOf("forgot", "login", "create"), email: str })),
+);
 // A Request never changes its credentials, so read and hash them once.
 const keys = new WeakMap<Request, Promise<string>>();
 
@@ -115,7 +115,7 @@ export class Auth {
       action, sso: !!coreOrigin(env), password_size: passwordSize(b),
       b: pack({ email: b.email, token: b.token }),
     }, start);
-    const password = b.password as string, email = step.email!, account = "user:" + email;
+    const password = b.password as string, email = "email" in step ? step.email : "", account = "user:" + email;
     switch (step.step) {
       case "sso.logout": {
         const key = await Auth.key(req);
@@ -139,7 +139,7 @@ export class Auth {
         return { cookie: sessionCookie(req, env, "pulse", "", 0), ok: true };
       }
       case "reset": {
-        const key = "reset:" + (await digest(step.token!));
+        const key = "reset:" + (await digest(step.token));
         const salt = id();
         const hash = await derive(password, salt);
         const s = db.get<Session>(key);

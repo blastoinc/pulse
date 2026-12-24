@@ -19,7 +19,7 @@ Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on
 
 Pulse posts BLASTO_LICENSE_KEY as license_key and optional LICENSE_TENANT_ID as tenant_id to ADMIN_PUBLIC_URL/api/v1/licenses/checkin over HTTPS. Configure LICENSE_ED25519_PUBLIC_KEY with the base64url SPKI DER public key. Pulse verifies the Ed25519 signature over the first base64url segment of Admin’s signed field and checks tenant binding and Pulse or wildcard entitlement.
 
-Only a verified active or grace manifest grants access. Reads refresh authorization after 60 seconds or at expiry, whichever comes first. Writes check in before execution and research checks again before saving results. There is no background scheduler. Transport failures and HTTP 5xx permit a previously verified grant until expiry or nextCheckInAt plus the signed offlineGraceHours, whichever comes first. LICENSE_OFFLINE_GRACE_HOURS caps offline grace (default 72). Offline retries occur on traffic after 30 seconds. Zero disables offline use. Invalid signatures, missing configuration, definitive denials and non-active statuses lock access. A blocked request retries Admin so renewal can take effect immediately. The root displays a billing page linking to /billing on Admin. APIs return HTTP 402 with api_version 1, status suspended_unpaid, code LICENSE_SUSPENDED, error and renewUrl. No customer records are removed. Keep outbound HTTPS available even for offline research.
+Only a verified active or grace manifest grants access. Reads refresh authorization after 60 seconds or at expiry, whichever comes first. Writes check in before execution and research checks again before saving results. There is no background scheduler. Transport failures and HTTP 5xx permit a previously verified grant until expiry or nextCheckInAt plus the signed offlineGraceHours, whichever comes first. LICENSE_OFFLINE_GRACE_HOURS caps offline grace (default 72). Offline retries occur on traffic after 30 seconds. Zero disables offline use. Invalid signatures, missing configuration, definitive denials and non-active statuses lock access. A blocked request retries Admin so renewal can take effect immediately. The root displays a billing page linking to /billing on Admin. Only the public icons at GET /repo-icons/{id}.svg and POST /api/auth/logout keep working, so people can still sign out. APIs return HTTP 402 with api_version 1, status suspended_unpaid, code LICENSE_SUSPENDED, error and renewUrl. No customer records are removed. Keep outbound HTTPS available even for offline research.
 
 ## Persistence and mail
 
@@ -46,11 +46,14 @@ for the current-app row. A signed license manifest can supply tenant
 without paths, credentials, queries or fragments. With `BLASTO_LOCAL_MODE=true`,
 HTTP also works on localhost and 127.0.0.1.
 
-The authenticated `GET /api/app-switcher` lists only licensed apps allowed by
-the session's product scopes. Admin requires its own configured origin
-and one of the Core permissions `admin:read`, `admin:operate` or `admin:admin`.
-The header stays static with fewer than two destinations.
-Otherwise use the menu or Cmd/Ctrl + K to search.
+The authenticated `GET /api/app-switcher` returns the six Blasto apps in
+canonical order when each destination URL resolves. Signed `instance_urls`
+win, then the environment origins above. On `*.dev.blasto.dev` or
+`*.blasto.dev`, missing origins fall back to the sibling host on that
+same environment. Admin itself still requires one of the Core permissions
+`admin:read`, `admin:operate` or `admin:admin`.
+The top-left switcher always opens this menu. Use Cmd/Ctrl + K to search
+when two or more destinations exist.
 Sign-in, foreground refresh and the browser event `entitlements-changed`
 reload the list. Switching opens the configured origin and leaves authentication
 to the destination's Core sign-in flow.

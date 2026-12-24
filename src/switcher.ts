@@ -1,12 +1,20 @@
 import {
-  ask, bool, list, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts,
+  ask, bool, list, mapOf, nullable, num, object, oneOf, pack, str, urlFacts,
 } from "./blasto-runtime.ts";
 import type { Config, Session } from "./types.ts";
 import icons from "./icons.json" with { type: "json" };
 
+// The rules in blasto/switcher.blasto choose the apps, their order and their addresses.
 const appId = oneOf("command-center", "core", "vibe", "pulse", "bots", "admin");
+const written = list(str);
 const addresses = object({
-  "command-center": maybe(str), core: maybe(str), vibe: maybe(str), pulse: maybe(str), bots: maybe(str), admin: maybe(str),
+  "command-center": written, core: written, vibe: written, pulse: written, bots: written, admin: written,
+});
+const view = object({
+  current_app: oneOf("pulse"), revision: num,
+  entitled_apps: list(object({
+    id: appId, name: str, icon_key: appId, web_url: str, uri_scheme: nullable(str), sso_handoff: bool,
+  })),
 });
 
 export function appIcon(path: string) {
@@ -15,21 +23,14 @@ export function appIcon(path: string) {
   return id ? new Response(icons[id], { headers }) : new Response(null, { status: 404 });
 }
 
-export function appSwitcher(env: Config, session: Session, sso: boolean) {
-  const manifest = env.verifiedManifest?.();
+/** Every Blasto app with a safe address. The session never changes the list. */
+export function appSwitcher(env: Config, _session: Session | undefined, sso: boolean, requestUrl?: string) {
   const { COMMAND_CENTER_URL, CORE_URL, CORE_SSO_URL, VIBE_URL, PULSE_URL, BOTS_URL, ADMIN_PUBLIC_URL } = env;
-  const written = ask("switcher.addresses", {
-    signed: pack(manifest?.instance_urls),
+  const found = ask("switcher.addresses", {
+    signed: pack(env.verifiedManifest?.()?.instance_urls), url: urlFacts(requestUrl),
     env: pack({ COMMAND_CENTER_URL, CORE_URL, CORE_SSO_URL, VIBE_URL, PULSE_URL, BOTS_URL, ADMIN_PUBLIC_URL }),
   }, addresses);
-  const urls = Object.fromEntries(Object.entries(written).map(([id, url]) =>
-    [id, { ...urlFacts(url), ...pack({ written: url }) }]));
-  return ask("switcher.view", {
-    sso, licensed: !!manifest, manifest: pack(manifest), session: pack(session), urls: pack(urls), local: env.BLASTO_LOCAL_MODE,
-  }, object({
-    current_app: oneOf("pulse"), revision: num,
-    entitled_apps: list(object({
-      id: appId, name: str, icon_key: appId, web_url: str, uri_scheme: nullable(str), sso_handoff: bool,
-    })),
-  }));
+  const urls = Object.fromEntries(Object.entries(found).map(([id, all]) =>
+    [id, all.map(url => ({ ...urlFacts(url), ...pack({ written: url }) }))]));
+  return ask("switcher.view", { sso, urls: pack(urls), local: env.BLASTO_LOCAL_MODE }, view);
 }

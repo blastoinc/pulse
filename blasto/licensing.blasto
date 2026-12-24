@@ -1,6 +1,7 @@
 import {
     clock, copy, fault, flag, members, nullish, object, packed, pair, parts, quote, raw, text, textOf, whole, yes
 } from "./json.blasto";
+import { actionFor, place, route } from "./routes.blasto";
 import { digits, number } from "./text.blasto";
 
 // Every rule here denies access unless Admin or a signed grant clearly allows it.
@@ -67,6 +68,12 @@ export function grant(a: Map<string, string>): string {
     return object([pair("allowed", "true"), pair("due", `${due}`), pair("next", `${next}`)]);
 }
 
+// The lock screen still needs public icons and a working Sign out. Nothing else runs without a license.
+export function exempt(a: Map<string, string>): boolean {
+    const path = text(a, "path");
+    return ["icon", "auth.logout"].includes(actionFor(text(a, "method"), path, route(path), place(path)));
+}
+
 export function suspended(a: Map<string, string>): string {
     const renew = quote(text(a, "origin") + "/billing");
     if (text(a, "method") !== "GET" || text(a, "path") !== "/") return object([pair("page", "false"), pair("renew", renew),
@@ -77,7 +84,7 @@ export function suspended(a: Map<string, string>): string {
         pair("Cache-Control", quote("no-store")), pair("Content-Type", quote("text/html; charset=utf-8")),
         pair("Content-Language", raw(a, "lang")),
         pair("Content-Security-Policy", quote("default-src 'none'; script-src 'nonce-" + text(a, "nonce")
-            + "'; style-src 'unsafe-inline'; frame-ancestors 'none'"))]))]);
+            + "'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'"))]))]);
 }
 
 export function licenseOps(op: string, a: Map<string, string>): string {
@@ -86,8 +93,9 @@ export function licenseOps(op: string, a: Map<string, string>): string {
         "license.checkin" => checkIn(a),
         "license.manifest" => validManifest(a) ? "true" : fault(402, "billing.lock"),
         "license.grant" => grant(a),
-        "license.fresh" => flag(!yes(a, "refresh") && !yes(a, "checking") && clock(a) < whole(a, "next")),
+        "license.fresh" => quote(!yes(a, "refresh") && !yes(a, "checking") && clock(a) < whole(a, "next") ? "fresh" : "check"),
         "license.status" => quote(clock(a) < whole(a, "due") ? "active" : "grace"),
+        "license.exempt" => quote(exempt(a) ? "exempt" : "licensed"),
         "license.denied" => suspended(a),
         _ => ""
     };

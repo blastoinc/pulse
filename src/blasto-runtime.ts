@@ -102,6 +102,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 export const str = check<string>(value => typeof value === "string");
 export const num = check<number>(value => typeof value === "number" && Number.isFinite(value));
+/** The status of a refusal. A broken module must never turn an error into a success. */
+export const errorStatus = check<number>(value => Number.isInteger(value) && value as number >= 400 && value as number <= 599);
 export const bool = check<boolean>(value => typeof value === "boolean");
 export const yes = check<true>(value => value === true);
 export const no = check<false>(value => value === false);
@@ -211,7 +213,13 @@ function answer(op: string, facts: object): unknown {
 
 /** Ask one Blasto rule and check its answer. Throws Failure when the rule refuses. */
 export function ask<T>(op: string, facts: object, shape: Shape<T>): T {
-  return shape(answer(op, facts));
+  const found = answer(op, facts);
+  try {
+    return shape(found);
+  } catch {
+    // Any failure to read an answer counts, including one nested too deeply to check.
+    throw new RulesFailure();
+  }
 }
 
 const constants = new Map<string, unknown>();

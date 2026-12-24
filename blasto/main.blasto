@@ -1,5 +1,5 @@
 import { route, recovery, migration, health, features, routeOps } from "./routes.blasto";
-import { locale, slug, Access, entitled, languageOps, preferredLocale } from "./validation.blasto";
+import { locale, slug, Access, entitled, languageOps, preferredLocale, switcherApps, siblingEnv } from "./validation.blasto";
 import { authOps } from "./auth.blasto";
 import { clientOps } from "./client.blasto";
 import { helpOps } from "./help.blasto";
@@ -7,7 +7,7 @@ import { licenseOps } from "./licensing.blasto";
 import { originOps } from "./origins.blasto";
 import { researchOps } from "./research.blasto";
 import { ssoOps } from "./sso.blasto";
-import { fingerprint, switcherOps } from "./switcher.blasto";
+import { appIds, fingerprint, switcherOps } from "./switcher.blasto";
 import { crowded } from "./json.blasto";
 import { iso } from "./text.blasto";
 import { themeOps } from "./theme.blasto";
@@ -126,7 +126,7 @@ test(answer("workspace.access", "{\"need\":\"\\\"read\\\"\",\"workspace\":\"\\\"
 test(answer("workspace.order", "{\"values\":\"[2,1766000000000,99]\"}") === "[1766000000000,99,2]");
 test(answer("workspace.order", "{\"values\":\"[1.5]\"}") === "!503 rulesUnavailable");
 test(answer("auth.live", "{\"session\":\"{\\\"expires\\\":\\\"100\\\",\\\"revision\\\":\\\"2\\\"}\",\"user\":\"{\\\"revision\\\":\\\"2\\\"}\"}") === "false");
-test(answer("license.fresh", "{\"next\":\"100\"}") === "false");
+test(answer("license.fresh", "{\"next\":\"100\"}") === "\"check\"");
 test(answer("license.config", "{\"has_key\":\"true\",\"has_public_key\":\"true\"}").endsWith("\"ready\":true,\"grace\":259200000}") === true);
 test(answer("license.config", "{\"url\":\"\\\"nonsense\\\"\",\"parsed\":\"null\",\"has_key\":\"true\",\"has_public_key\":\"true\"}").includes("\"ready\":false") === true);
 test(answer("route.gate", "{\"action\":\"\\\"opps.create\\\"\",\"kind\":\"\\\"standard\\\"\",\"user\":\"{\\\"id\\\":\\\"\\\\\\\"u\\\\\\\"\\\",\\\"role\\\":\\\"\\\\\\\"guest\\\\\\\"\\\"}\"}") === "!403 readOnly");
@@ -149,6 +149,22 @@ test(preferredLocale("fr, es;q=0.8, en;q=.5") === "es");
 test(iso(951782400000) === "2000-02-29T00:00:00.000Z");
 test(fingerprint("") === 2166136261);
 test(fingerprint("a") === 3826002220);
+test(switcherApps() === "[\"command-center\",\"core\",\"vibe\",\"pulse\",\"bots\",\"admin\"]");
+test(appIds() === switcherApps());
+test(siblingEnv("pulse.dev.blasto.dev") === ".dev.blasto.dev");
+test(siblingEnv("dev.blasto.dev") === ".dev.blasto.dev");
+test(siblingEnv("pulse.blasto.dev") === ".blasto.dev");
+test(siblingEnv("blasto.dev") === ".blasto.dev");
+test(siblingEnv("localhost") === "");
+test(siblingEnv("pulse.example.org") === "");
+test(siblingEnv("evilblasto.dev") === "");
+test(siblingEnv("pulse.blasto.dev.evil.test") === "");
+test(answer("license.exempt", "{\"method\":\"\\\"GET\\\"\",\"path\":\"\\\"/repo-icons/pulse.svg\\\"\"}") === "\"exempt\"");
+test(answer("license.exempt", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/api/auth/logout\\\"\"}") === "\"exempt\"");
+test(answer("license.exempt", "{\"method\":\"\\\"GET\\\"\",\"path\":\"\\\"/api/auth/logout\\\"\"}") === "\"licensed\"");
+test(answer("license.exempt", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/repo-icons/pulse.svg\\\"\"}") === "\"licensed\"");
+test(answer("license.exempt", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/api/auth/login\\\"\"}") === "\"licensed\"");
+test(answer("license.exempt", "{}") === "\"licensed\"");
 
 // Operations with a dot take packed facts. See src/blasto-runtime.ts.
 function answer(op: string, input: string): string {
@@ -200,6 +216,8 @@ function main(op: string, input: string): void {
         const access: Access = JSON.parse(input);
         console.log(entitled(access));
     }
+    if (op === "switcher") console.log(switcherApps());
+    if (op === "sibling") console.log(siblingEnv(input));
     if (op.includes(".")) {
         // An unknown operation prints nothing, which the host treats as a failure.
         const result = answer(op, input);

@@ -1,5 +1,5 @@
 import {
-  ask, bool, dict, either, copy, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts, yes,
+  ask, bool, dict, either, errorStatus, copy, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts, yes,
 } from "./blasto-runtime.ts";
 import { RulesFailure } from "./failure.ts";
 import type { HelpRequest } from "./help.ts";
@@ -66,7 +66,7 @@ let warnedInviteOverride = false;
 export class SignupError extends Failure {
   retryAfter?: string;
 }
-const signupError = object({ error: object({ status: num, code: str, retry: maybe(str) }) });
+const signupError = object({ error: object({ status: errorStatus, code: str, retry: maybe(str) }) });
 function refuse({ error }: { error: { status: number; code: string; retry?: string } }): never {
   const failure = new SignupError(error.status, error.code);
   failure.retryAfter = error.retry;
