@@ -59,7 +59,12 @@ test("public service and authenticated boundary", async () => {
   assert.equal(c.capabilities.lenses.length, 5);
   const page = await (await app.fetch(new Request("https://pulse.blasto.dev/"))).text();
   assert.match(page, /Blasto Pulse/);
-  assert.match(page.split("</header>")[0], /<button id="logout" type="button" data-action="logout" class="btn btn-secondary" hidden>Sign out<\/button>/);
+  const header = page.split("</header>")[0];
+  assert.match(header, /<button id="logout" type="button" data-action="logout" class="btn btn-secondary" hidden>Sign out<\/button>/);
+  assert.match(header, /class="blasto-topbar-nav"/);
+  assert.match(header, /aria-haspopup="menu"/);
+  assert.match(header, /Blasto Pulse<\/span><span class="chevron" aria-hidden="true">▾<\/span>/);
+  assert.ok(header.indexOf("blasto-topbar-nav") < header.indexOf('id="logout"'));
   assert.ok((await call("auth/me", null, null, 401)).setup_required);
   await call("opportunities", null, null, 401);
 });

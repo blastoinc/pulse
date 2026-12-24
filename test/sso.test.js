@@ -448,7 +448,7 @@ test("the sign-in page offers Core and signs out everywhere in both languages an
   assert.equal(viewer.location.href, core + "/logout?post_logout_redirect_uri=" + encodeURIComponent(base + "/"));
 });
 
-test("switcher uses Core scopes and Admin permissions from the requesting session", async t => {
+test("switcher lists every app that has a resolved destination", async t => {
   const { db, call, state, login } = fixture(t, { role: "admin", env: {
     PULSE_URL: "https://pulse.test", CORE_URL: "https://core.test", ADMIN_PUBLIC_URL: "https://admin.test",
     verifiedManifest: () => ({ access: "active", state: "active", tenant_id: "one", entitlements: { products: ["*"] } }),
@@ -461,8 +461,8 @@ test("switcher uses Core scopes and Admin permissions from the requesting sessio
   const stored = db.list({ prefix: "session:" }).map(([, session]) => session);
   assert.deepEqual(stored.find(s => s.product_scopes?.includes("core"))?.permissions, [...roles.admin, "admin:read"]);
   const ids = async ({ token }) => (await call("app-switcher", { token })).switcher.entitled_apps.map(a => a.id);
-  assert.deepEqual(await ids(first), ["pulse"]);
-  assert.deepEqual(await ids(second), ["core", "admin"]);
+  assert.deepEqual(await ids(first), ["core", "pulse", "admin"]);
+  assert.deepEqual(await ids(second), ["core", "pulse", "admin"]);
 });
 
 test("theme preference uses the Core session without exposing it", async (t) => {

@@ -167,14 +167,35 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
     assert.equal(page.headers.get("Content-Language"), lang);
     assert.ok(html.indexOf(`<script nonce=`) < html.indexOf("<style>"), "theme snippet runs before any styles");
     const script = [...html.matchAll(/<script nonce="[^"]+">([\s\S]+?)<\/script>/g)].at(-1)[1];
+    assert.match(html, /class="blasto-topbar"/);
+    assert.match(html, /class="blasto-topbar-nav"/);
+    assert.match(html, /aria-haspopup="menu"/);
+    assert.match(html, /id="logout"/);
+    for (const name of ["Command Center", "Blasto Core", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"])
+      assert.match(html, new RegExp(name));
     for (const theme of ["light", "dark"]) {
       const link = {}, text = {}, root = { lang: "en", style: {} };
+      const trigger = { setAttribute() {}, getAttribute() { return "false"; } };
+      const popup = { hidden: true, querySelector() { return { setAttribute() {} }; } };
+      const logout = {};
+      const nodes = {
+        "main a": link, a: link, "main p": text, p: text,
+        "#logout": logout, "#switcher .app-pill": trigger, "#switcher .popup": popup,
+        "#switcher": { contains() { return false; } },
+      };
       runInNewContext(script, {
-        document: { documentElement: root, querySelector: key => key === "a" ? link : text },
+        document: {
+          documentElement: root,
+          querySelector: key => nodes[key] ?? text,
+          addEventListener() {},
+        },
         localStorage: { theme, locale: lang },
+        location: {},
+        fetch: async () => ({ ok: true }),
       });
       assert.equal(root.lang, lang);
       assert.equal(link.textContent, lang === "es" ? "Renovar licencia" : "Renew license");
+      assert.equal(logout.textContent, lang === "es" ? "Cerrar sesión" : "Sign out");
     }
   }
   result = issue("active", { instance_urls: { pulse: "https://pulse.test" } });

@@ -3,7 +3,8 @@ import type { Config, Env } from "./types.ts";
 import { languageFromAcceptLanguage } from "./i18n/languages.ts";
 import { translate } from "./i18n/catalog.ts";
 import { billing } from "./ui.ts";
-import { cors } from "./local.ts";
+import { cors, publicOrigin } from "./local.ts";
+import { appSwitcher } from "./switcher.ts";
 
 type Settings = Config & Partial<Env>;
 export type Manifest = {
@@ -137,11 +138,13 @@ export class License {
     const init = { status: 402, headers: { "Cache-Control": "no-store" } };
     if (req.method === "GET" && new URL(req.url).pathname === "/") {
       const nonce = crypto.randomUUID();
-      return new Response(billing(lang, renewUrl, nonce, preferred), {
+      const origin = publicOrigin(req);
+      return new Response(billing(lang, renewUrl, nonce, preferred, origin,
+        appSwitcher({ ...this.env, verifiedManifest: () => this.manifest }, undefined, false, origin).entitled_apps), {
         ...init, headers: {
           ...init.headers, "Content-Type": "text/html; charset=utf-8",
           "Content-Language": lang,
-          "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-ancestors 'none'`,
+          "Content-Security-Policy": `default-src 'none'; img-src 'self'; connect-src 'self'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-ancestors 'none'`,
         },
       });
     }

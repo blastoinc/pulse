@@ -2,7 +2,7 @@ import { invoke } from "./blasto-runtime.ts";
 import type { Config, Session } from "./types.ts";
 import icons from "./icons.json" with { type: "json" };
 
-const apps = [
+export const apps = [
   ["command-center", "Command Center", "COMMAND_CENTER_URL", "blasto-command-center://"],
   ["core", "Blasto Core", "CORE_URL", null],
   ["vibe", "Blasto Vibe", "VIBE_URL", "blasto-vibe://"],
@@ -10,6 +10,15 @@ const apps = [
   ["bots", "Blasto Bots", "BOTS_URL", "blasto-bots://"],
   ["admin", "Blasto Admin", "ADMIN_PUBLIC_URL", null],
 ] as const;
+
+const siblingHosts = {
+  "command-center": "command",
+  core: "core",
+  vibe: "vibe",
+  pulse: "pulse",
+  bots: "bots",
+  admin: "admin",
+} as const;
 
 export function appIcon(path: string) {
   const app = apps.find(([id]) => path === "/repo-icons/" + id + ".svg");
@@ -37,24 +46,33 @@ function origin(value: unknown, local: boolean) {
   } catch { return; }
 }
 
-export function appSwitcher(env: Config, session: Session, sso: boolean) {
+/** Sibling origins on the same Blasto environment when explicit URLs are unset. */
+export function siblingOrigin(id: string, requestOrigin?: string) {
+  if (!requestOrigin) return;
+  try {
+    const host = new URL(requestOrigin).hostname.toLowerCase();
+    const domain = host.endsWith(".dev.blasto.dev") || host === "dev.blasto.dev"
+      ? "dev.blasto.dev"
+      : host.endsWith(".blasto.dev") || host === "blasto.dev"
+        ? "blasto.dev"
+        : undefined;
+    const sibling = siblingHosts[id as keyof typeof siblingHosts];
+    if (!domain || !sibling) return;
+    return "https://" + sibling + "." + domain;
+  } catch { return; }
+}
+
+export function appSwitcher(env: Config, _session: Session | undefined, sso: boolean, requestOrigin?: string) {
   const manifest = env.verifiedManifest?.();
+  const local = env.BLASTO_LOCAL_MODE === "true";
   const entitled_apps = [];
-  if (manifest) {
-    const visible: string[] = JSON.parse(invoke("entitled", JSON.stringify({
-      active: manifest.access === "active" && ["active", "grace"].includes(manifest.state),
-      sameTenant: !session.tenant_id || session.tenant_id === manifest.tenant_id,
-      sharedLogin: sso && !!session.core_sid,
-      permissions: session.permissions ?? [],
-      products: manifest.entitlements.products.filter(p => typeof p === "string"),
-      scopes: session.product_scopes ?? ["*"],
-    })));
-    for (const [id, name, setting, uri_scheme] of apps) {
-      if (!visible.includes(id)) continue;
-      const configured = env[setting] || (id === "core" ? env.CORE_SSO_URL : undefined);
-      const web_url = origin(manifest.instance_urls?.[id] ?? configured, env.BLASTO_LOCAL_MODE === "true");
-      if (web_url) entitled_apps.push({ id, name, icon_key: id, web_url, uri_scheme, sso_handoff: sso });
-    }
+  for (const [id, name, setting, uri_scheme] of apps) {
+    const configured = env[setting] || (id === "core" ? env.CORE_SSO_URL : undefined);
+    const web_url = origin(manifest?.instance_urls?.[id], local) ||
+      origin(configured, local) ||
+      origin(siblingOrigin(id, requestOrigin), local) ||
+      (id === "pulse" ? origin(requestOrigin, local) : undefined);
+    if (web_url) entitled_apps.push({ id, name, icon_key: id, web_url, uri_scheme, sso_handoff: sso });
   }
   // FNV-1a over public, ordered fields only.
   const current_app = "pulse";

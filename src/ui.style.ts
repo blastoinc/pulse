@@ -1,8 +1,8 @@
 // Module styles for the page served by html(). They follow the vendored Blasto UI kit, which owns
 // the tokens, buttons, toasts, status strips and the nav sheet.
 export const style = String.raw`
-      /* The app-switcher contract keeps 48px on desktop. Phones use the shared 52px bar. */
-      @media (min-width: 768px) { :root { --blasto-topbar-h: 48px; } }
+      /* Unified Blasto top bar is 56px on every Pulse page. */
+      :root { --blasto-topbar-h: 56px; }
       body { margin: 0; }
       a { color: var(--blasto-accent-text); }
       input,
@@ -218,20 +218,24 @@ export const style = String.raw`
       .sources { gap: 6px; }
 
       /* Header, page navigation and the menu sheet */
+      .blasto-topbar { min-height: calc(56px + env(safe-area-inset-top, 0px)); }
+      .blasto-topbar > .blasto-topbar-nav {
+        display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0;
+      }
+      .blasto-topbar-nav > * { flex: none; }
+      #nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
       #language { width: auto; margin: 0 0 0 auto; min-height: 36px; padding: 0 8px; }
       #theme { margin: 0; font-size: 18px; }
       .blasto-topbar #theme { min-width: 40px; min-height: 40px; }
-      #logout { padding-inline: 10px; max-width: 46vw; }
+      #logout { margin-left: auto; padding-inline: 10px; max-width: 46vw; flex: none; }
       #logoutError {
         position: absolute; top: 100%; right: 12px; width: min(420px, 100% - 24px);
         background: var(--blasto-surface-raised); box-shadow: var(--blasto-shadow-overlay);
       }
       @media (min-width: 768px) { #logout { min-height: 36px; } }
       #menu, .topbar-title { display: none; }
-      nav.wrap { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
-      nav.wrap:not(:empty) { padding-block: 10px; }
-      nav .nav-item { width: auto; min-height: 40px; font-size: 14px; }
-      nav.wrap .nav-item[aria-current] { box-shadow: inset 0 -2px 0 var(--blasto-module-accent-text); }
+      #nav .nav-item { width: auto; min-height: 40px; font-size: 14px; }
+      #nav .nav-item[aria-current] { box-shadow: inset 0 -2px 0 var(--blasto-module-accent-text); }
       #appearance {
         position: fixed;
         inset: calc(var(--blasto-topbar-h) + 6px) 16px auto auto;
@@ -256,9 +260,9 @@ export const style = String.raw`
         .grid { display: block; }
       }
       @media (max-width: 767px) {
-        #language, #theme, nav.wrap, #appearance { display: none; }
+        #language, #theme, #nav, #appearance { display: none; }
         #menu { display: inline-grid; font-size: 20px; }
-        .topbar-title { display: block; }
+        .topbar-title { display: block; flex: 1 1 auto; }
         .wrap,
         main {
           padding-inline: max(14px, env(safe-area-inset-left, 0px)) max(14px, env(safe-area-inset-right, 0px));
@@ -274,7 +278,7 @@ export const style = String.raw`
       @media (max-width: 479px) {
         .blasto-topbar { gap: 4px; }
         /* Keep the Pulse icon and accessible name while making room for Sign out. */
-        .blasto-topbar:has(#logout:not([hidden])) #switcher .app-pill span {
+        .blasto-topbar:has(#logout:not([hidden])) #switcher .app-pill span:not(.chevron) {
           position: absolute; width: 1px; height: 1px; clip-path: inset(50%);
         }
       }

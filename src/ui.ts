@@ -32,20 +32,22 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
   </head>
   <body>
     <header class="blasto-topbar">
-      <div id="switcher"><div class="app-pill"><img src="/repo-icons/pulse.svg" width="20" height="20" alt=""><span>Blasto Pulse</span></div></div>
+      <div id="switcher"><button type="button" class="app-pill" aria-haspopup="menu" aria-expanded="false" aria-label="${t("switcher_aria_label")}"><img src="/repo-icons/pulse.svg" width="20" height="20" alt=""><span>Blasto Pulse</span><span class="chevron" aria-hidden="true">▾</span></button></div>
       <div id="switcher-status" role="status"></div>
-      <span id="pageTitle" class="topbar-title"></span>
-      <select id="language" aria-label="${t("language")}">${languages}</select>
-      <button id="theme" type="button" class="icon-btn" popovertarget="appearance" data-label="appearance" aria-label="${t("appearance")}">◐</button>
+      <div class="blasto-topbar-nav">
+        <span id="pageTitle" class="topbar-title"></span>
+        <nav id="nav" data-label="pages" aria-label="${t("pages")}"></nav>
+        <select id="language" aria-label="${t("language")}">${languages}</select>
+        <button id="theme" type="button" class="icon-btn" popovertarget="appearance" data-label="appearance" aria-label="${t("appearance")}">◐</button>
+        <button id="menu" type="button" class="icon-btn" aria-controls="navSheet" aria-expanded="false" data-label="menu" aria-label="${t("menu")}">☰</button>
+      </div>
       <button id="logout" type="button" data-action="logout" class="btn btn-secondary" hidden>${t("logout")}</button>
       <div id="logoutError" class="action-error" role="alert" hidden></div>
-      <button id="menu" type="button" class="icon-btn" aria-controls="navSheet" aria-expanded="false" data-label="menu" aria-label="${t("menu")}">☰</button>
     </header>
     <div id="appearance" popover>
       <span class="eyebrow" data-text="appearance">${t("appearance")}</span>
       ${themeControl}
     </div>
-    <nav class="wrap" data-label="pages" aria-label="${t("pages")}"></nav>
     <main></main>
     <footer>${t("footer")}</footer>
     <div class="blasto-nav-backdrop" hidden></div>
@@ -426,7 +428,7 @@ ${ui.js}
         }
         authMode = mode;
         const creating = mode === "setup" || mode === "register";
-        for (const key of ["nav", "#sheetPages", "#sheetAccount"]) $(key).innerHTML = "";
+        for (const key of ["#nav", "#sheetPages", "#sheetAccount"]) $(key).innerHTML = "";
         const names = {
           setup: t("ownerSetup"),
           login: t("login"),
@@ -666,7 +668,7 @@ ${ui.js}
       }
       function renderNav() {
         const names = tabs();
-        $("nav").innerHTML = $("#sheetPages").innerHTML = names
+        $("#nav").innerHTML = $("#sheetPages").innerHTML = names
           .map((name, i) =>
             '<button type="button" class="nav-item" data-action="tab" data-key="' + i + '"' +
             (currentTab === i ? ' aria-current="page"' : "") + ">" + esc(name) + "</button>")
@@ -1334,10 +1336,39 @@ ${ui.js}
 `;
 }
 
-export function billing(lang: Language, renewUrl: string, nonce: string, preferred?: Language) {
-  const labels = (language: Language) => ["title", "billing.lock", "billing.renew"]
+function billingApps(origin?: string, destinations: { id: string; web_url?: string }[] = []) {
+  const catalog = [
+    ["command-center", "Command Center"],
+    ["core", "Blasto Core"],
+    ["vibe", "Blasto Vibe"],
+    ["pulse", "Blasto Pulse"],
+    ["bots", "Blasto Bots"],
+    ["admin", "Blasto Admin"],
+  ] as const;
+  const resolved = Object.fromEntries(destinations.map(app => [app.id, app.web_url || ""]));
+  let host = "";
+  try { host = origin ? new URL(origin).hostname.toLowerCase() : ""; } catch { host = ""; }
+  const domain = host.endsWith(".dev.blasto.dev") || host === "dev.blasto.dev" ? "dev.blasto.dev"
+    : host.endsWith(".blasto.dev") || host === "blasto.dev" ? "blasto.dev" : "";
+  return catalog.map(([id, name]) => ({
+    id, name,
+    web_url: resolved[id] || (domain
+      ? "https://" + (id === "command-center" ? "command" : id) + "." + domain
+      : id === "pulse" ? origin || "" : ""),
+  }));
+}
+
+export function billing(lang: Language, renewUrl: string, nonce: string, preferred?: Language, origin?: string,
+  destinations?: { id: string; web_url?: string }[]) {
+  const labels = (language: Language) => ["title", "billing.lock", "billing.renew", "logout", "switcher_aria_label", "switcher_menu_label"]
     .map(key => translate(language, key));
   const copy = JSON.stringify({ en: labels("en"), es: labels("es") }).replaceAll("<", "\\u003c");
+  const apps = billingApps(origin, destinations);
+  const rows = apps.map(app => app.id === "pulse"
+    ? '<button type="button" class="app" role="menuitem" aria-current="page"><img src="/repo-icons/pulse.svg" width="20" height="20" alt="">Blasto Pulse</button>'
+    : app.web_url
+      ? '<a class="app" role="menuitem" rel="noopener noreferrer" href="' + app.web_url + '"><img src="/repo-icons/' + app.id + '.svg" width="20" height="20" alt="">' + app.name + "</a>"
+      : '<span class="app" role="menuitem"><img src="/repo-icons/' + app.id + '.svg" width="20" height="20" alt="">' + app.name + "</span>").join("");
   return `<!doctype html>
 <html lang="${lang}" dir="ltr" data-module="pulse" data-blasto-module="pulse">
 <head>
@@ -1347,13 +1378,40 @@ ${ui.head.replace("<script>", `<script nonce="${nonce}">`)}
 <title>${translate(lang, "title")}</title>
 <style>${ui.css}</style>
 <style>
+:root { --blasto-topbar-h: 56px; }
 body { margin: 0; }
+.blasto-topbar { min-height: calc(56px + env(safe-area-inset-top, 0px)); }
+.blasto-topbar > .blasto-topbar-nav { flex: 1 1 auto; min-width: 0; }
+#switcher { position: relative; }
+#switcher .app-pill, #switcher .app {
+  display: flex; align-items: center; gap: 8px; color: inherit; background: transparent;
+  font: 600 14px/20px var(--blasto-font-body); cursor: pointer; min-height: 32px;
+  padding: 0 10px 0 6px; border: 1px solid var(--blasto-module-border); border-radius: var(--blasto-radius-pill);
+}
+#switcher .popup {
+  position: absolute; left: 0; top: calc(100% + 6px); z-index: 1000; width: 240px; padding: 6px;
+  background: var(--blasto-surface-raised); border: 1px solid var(--blasto-line); border-radius: var(--blasto-radius-card);
+}
+#switcher .app { width: 100%; border: 0; border-radius: var(--blasto-radius-input); font-weight: 500; text-decoration: none; }
+#logout { margin-left: auto; }
 main { max-width: 32rem; margin: 18vh auto; padding: 0 16px; }
 h1 { margin: 0 0 14px; }
 p { margin: 0 0 20px; }
 </style>
 </head>
 <body>
+<header class="blasto-topbar">
+  <div id="switcher">
+    <button type="button" class="app-pill" aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-switcher-menu" aria-label="${translate(lang, "switcher_aria_label")}">
+      <img src="/repo-icons/pulse.svg" width="20" height="20" alt=""><span>Blasto Pulse</span><span class="chevron" aria-hidden="true">▾</span>
+    </button>
+    <div class="popup" hidden>
+      <div id="blasto-app-switcher-menu" role="menu" aria-label="${translate(lang, "switcher_menu_label")}">${rows}</div>
+    </div>
+  </div>
+  <div class="blasto-topbar-nav"></div>
+  <button id="logout" type="button" class="btn btn-secondary">${translate(lang, "logout")}</button>
+</header>
 <main><div class="card"><h1 class="page-title">Blasto Pulse</h1><p>${translate(lang, "billing.lock")}</p>
 <a class="btn btn-primary" href="${renewUrl}">${translate(lang, "billing.renew")}</a></div></main>
 <script nonce="${nonce}">
@@ -1363,8 +1421,28 @@ p { margin: 0 0 20px; }
   const labels = ${copy}[language];
   root.lang = language;
   document.title = labels[0];
-  document.querySelector("p").textContent = labels[1];
-  document.querySelector("a").textContent = labels[2];
+  document.querySelector("main p").textContent = labels[1];
+  document.querySelector("main a").textContent = labels[2];
+  document.querySelector("#logout").textContent = labels[3];
+  const trigger = document.querySelector("#switcher .app-pill");
+  const popup = document.querySelector("#switcher .popup");
+  trigger.setAttribute("aria-label", labels[4]);
+  popup.querySelector("[role=menu]").setAttribute("aria-label", labels[5]);
+  function closeMenu() {
+    popup.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+  }
+  trigger.onclick = () => {
+    const open = popup.hidden;
+    popup.hidden = !open;
+    trigger.setAttribute("aria-expanded", String(open));
+  };
+  document.addEventListener("keydown", event => { if (event.key === "Escape") closeMenu(); });
+  document.addEventListener("click", event => { if (!document.querySelector("#switcher").contains(event.target)) closeMenu(); });
+  document.querySelector("#logout").onclick = async () => {
+    await fetch("/api/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    location.assign("/");
+  };
 </script>
 </body>
 </html>`;

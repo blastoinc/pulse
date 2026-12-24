@@ -46,11 +46,13 @@ for the current-app row. A signed license manifest can supply tenant
 without paths, credentials, queries or fragments. With `BLASTO_LOCAL_MODE=true`,
 HTTP also works on localhost and 127.0.0.1.
 
-The authenticated `GET /api/app-switcher` lists only licensed apps allowed by
-the session's product scopes. Admin requires its own configured origin
-and one of the Core permissions `admin:read`, `admin:operate` or `admin:admin`.
-The header stays static with fewer than two destinations.
-Otherwise use the menu or Cmd/Ctrl + K to search.
+The authenticated `GET /api/app-switcher` resolves a destination for each of
+the six Blasto apps. Configured origins and signed `instance_urls` win. On
+`*.blasto.dev` or `*.dev.blasto.dev`, missing URLs fall back to the sibling
+origin on the same environment domain. The top-left switcher is always a
+dropdown of Command Center, Blasto Core, Blasto Vibe, Blasto Pulse, Blasto
+Bots and Blasto Admin. Use the menu or Cmd/Ctrl + K to search.
 Sign-in, foreground refresh and the browser event `entitlements-changed`
-reload the list. Switching opens the configured origin and leaves authentication
-to the destination's Core sign-in flow.
+reload the list. Switching opens the resolved origin and leaves authentication
+to the destination's Core sign-in flow. Sign out stays pinned to the far
+right of the top bar while signed in.

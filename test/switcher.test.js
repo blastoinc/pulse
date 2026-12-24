@@ -14,8 +14,8 @@ const manifest = {
 };
 const config = { verifiedManifest: () => manifest, PULSE_URL: "https://fallback.test" };
 const operator = { core_sid: "private", permissions: ["admin:operate"] };
-const visible = (session, env = config, sso = true) =>
-  appSwitcher(env, session, sso).entitled_apps.map(app => app.id);
+const listed = (session, env = config, sso = true, origin) =>
+  appSwitcher(env, session, sso, origin).entitled_apps.map(app => app.id);
 
 test("v1 switcher is canonical, unique and hashes only public fields", () => {
   const result = appSwitcher(config, operator, true);
@@ -28,30 +28,16 @@ test("v1 switcher is canonical, unique and hashes only public fields", () => {
     })),
   });
   assert.deepEqual(result, appSwitcher(config, { ...operator, core_sid: "other" }, true));
-  assert.notEqual(result.revision, appSwitcher(config, {}, true).revision);
-  for (const permission of ["admin:read", "admin:operate", "admin:admin"]) {
-    assert.deepEqual(visible({ ...operator, permissions: [permission] }), ids);
-    assert.deepEqual(visible({ permissions: [permission] }), ids.slice(0, -1));
-  }
-  for (const permission of ["pulse:admin", "admin:operator"]) {
-    assert.deepEqual(visible({ ...operator, permissions: [permission] }), ids.slice(0, -1));
-  }
-  assert.deepEqual(visible(operator, config, false), ids.slice(0, -1));
-  assert.deepEqual(visible({ ...operator, product_scopes: ["bots", "pulse"] }), ["pulse", "bots", "admin"]);
-  assert.deepEqual(visible({ product_scopes: [] }), []);
-  assert.deepEqual(visible({ ...operator, tenant_id: "two" }), []);
-  assert.deepEqual(visible(operator, {}), []);
-  for (const override of [{ access: "suspended_unpaid" }, { state: "expired" }, { state: "revoked" }])
-    assert.deepEqual(visible(operator, { verifiedManifest: () => ({ ...manifest, ...override }) }), []);
-  const grant = products => ({ verifiedManifest: () => ({ ...manifest, entitlements: { products } }) });
-  assert.deepEqual(visible(operator, grant(["pulse"])), ["pulse", "admin"]);
-  assert.deepEqual(visible({}, grant(["*"])), ids.slice(0, -1));
+  assert.deepEqual(listed(operator), ids);
+  assert.deepEqual(listed({}), ids);
+  assert.deepEqual(listed({ product_scopes: [] }), ids);
+  assert.deepEqual(listed(operator, {}), []);
 });
 
-test("only configured origins survive, including strict opt-in loopback", () => {
+test("configured origins win, then sibling Blasto domains, including strict opt-in loopback", () => {
   const env = { verifiedManifest: () => ({ ...manifest, instance_urls: {} }) };
   const resolve = (PULSE_URL, BLASTO_LOCAL_MODE) =>
-    appSwitcher({ ...env, PULSE_URL, BLASTO_LOCAL_MODE }, operator, true).entitled_apps[0]?.web_url;
+    appSwitcher({ ...env, PULSE_URL, BLASTO_LOCAL_MODE }, operator, true).entitled_apps.find(app => app.id === "pulse")?.web_url;
   for (const value of [undefined, "", "javascript:alert(1)", "https://a.test/path", "https://a.test/..",
     "https://a.test?", "https://a.test#x", "https://u:p@a.test", "https://a.test:65536", "https://a..test",
     "https://placeholder", "https://app.invalid", "https://example.com", "http://local.test", "http://127.1",
@@ -62,16 +48,25 @@ test("only configured origins survive, including strict opt-in loopback", () => 
     assert.equal(resolve(value, "true"), value);
   }
   assert.equal(resolve("https://A.test:443/"), "https://a.test");
-  assert.deepEqual(visible(operator, env), []);
-  assert.deepEqual(visible(operator, { ...env, ADMIN_PUBLIC_URL: urls.admin }), ["admin"]);
+  assert.deepEqual(listed(operator, env), []);
+  assert.deepEqual(listed(operator, { ...env, ADMIN_PUBLIC_URL: urls.admin }), ["admin"]);
+  const prod = appSwitcher({}, operator, true, "https://pulse.blasto.dev");
+  assert.deepEqual(prod.entitled_apps.map(app => app.web_url), [
+    "https://command.blasto.dev", "https://core.blasto.dev", "https://vibe.blasto.dev",
+    "https://pulse.blasto.dev", "https://bots.blasto.dev", "https://admin.blasto.dev",
+  ]);
+  const dev = appSwitcher({ CORE_URL: "https://core.customer.test" }, operator, false, "https://pulse.dev.blasto.dev");
+  assert.equal(dev.entitled_apps.find(app => app.id === "core")?.web_url, "https://core.customer.test");
+  assert.equal(dev.entitled_apps.find(app => app.id === "vibe")?.web_url, "https://vibe.dev.blasto.dev");
+  assert.deepEqual(dev.entitled_apps.map(app => app.id), ids);
 });
 
 test("authenticated Pulse API, account boundary and byte-identical public icons", async () => {
   const app = new PulseApp(new KV(), { ...config, BLASTO_INVITE_CODES: "TEST" });
-  const get = (path, headers) => app.fetch(new Request("https://host.test" + path, { headers }));
+  const get = (path, headers) => app.fetch(new Request("https://pulse.blasto.dev" + path, { headers }));
   const path = "/api/app-switcher";
   assert.equal((await get(path)).status, 401);
-  const setup = await app.fetch(new Request("https://host.test/api/auth/setup", {
+  const setup = await app.fetch(new Request("https://pulse.blasto.dev/api/auth/setup", {
     method: "POST", body: JSON.stringify({ email: "owner@host.test", password: "correct horse", invite_code: "TEST" }),
   }));
   const { token } = await setup.json();
@@ -79,7 +74,9 @@ test("authenticated Pulse API, account boundary and byte-identical public icons"
   assert.equal((await get(path, { authorization, "X-Pulse-User": "another" })).status, 401);
   const response = await get(path, { authorization });
   assert.equal(response.headers.get("Cache-Control"), "no-store");
-  assert.deepEqual(await response.json(), { api_version: "1", switcher: appSwitcher(config, {}, false) });
+  assert.deepEqual(await response.json(), {
+    api_version: "1", switcher: appSwitcher(config, {}, false, "https://pulse.blasto.dev"),
+  });
   for (const id of ids) {
     const icon = await get("/repo-icons/" + id + ".svg");
     assert.equal(icon.headers.get("Content-Type"), "image/svg+xml");
@@ -94,10 +91,11 @@ test("foreground retries failures, logout discards pending results and suspensio
   const events = {}, mark = { innerHTML: "Pulse" }, status = {};
   let respond, reloads = 0, requests = 0;
   const context = {
-    document: {}, $: key => key === "#switcher" ? mark : status, t: key => key,
+    document: { addEventListener() {}, removeEventListener() {} },
+    $: key => key === "#switcher" ? mark : status, t: key => key, esc: String,
     addEventListener: (name, fn) => { events[name] = fn; },
     fetch: () => { requests++; return new Promise(resolve => { respond = resolve; }); },
-    location: { reload() { reloads++; } },
+    location: { reload() { reloads++; }, hostname: "pulse.example.org" },
   };
   const ui = runInNewContext(switcherUI + "\nswitcher", context);
   const tick = () => new Promise(resolve => setImmediate(resolve));

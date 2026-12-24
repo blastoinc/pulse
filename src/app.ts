@@ -1,5 +1,5 @@
 import { discovery, invoke } from "./blasto-runtime.ts";
-import { cors as localCors } from "./local.ts";
+import { cors as localCors, publicOrigin } from "./local.ts";
 import { appVersion, articles, excerpts, helpRequest } from "./help.ts";
 import { Auth, address, profile } from "./auth.ts";
 import { Client, endpoint, SignupError } from "./core_client.ts";
@@ -357,7 +357,7 @@ export class PulseApp {
       const session = db.get<Session>(await Auth.key(req));
       if (!session || session.email !== u.email || session.revision !== u.revision)
         throw new Failure(401, "Sign in required");
-      return json({ switcher: appSwitcher(this.client.env, session, sso) });
+      return json({ switcher: appSwitcher(this.client.env, session, sso, publicOrigin(req)) });
     }
     // Viewers may read, ask Help and choose their own language and theme.
     const personal = theme || kind === "help" || (kind === "settings" &&

@@ -2,23 +2,20 @@ export const switcherStyle = String.raw`
 #switcher { flex:0 1 auto; position:relative; min-width:0; max-width:240px; color:var(--blasto-ink); font:500 14px/20px var(--blasto-font-body) }
 #switcher img { width:20px; height:20px; flex:none; border-radius:21.875% }
 :root[data-theme="dark"] #switcher img { box-shadow:0 0 0 1px var(--blasto-line-strong) }
-#switcher svg { color:var(--blasto-muted); flex:none }
+#switcher .chevron { color:var(--blasto-muted); flex:none; font-size:12px; line-height:1 }
 #switcher .app-pill, #switcher .app {
   display:flex; align-items:center; gap:8px; color:inherit; background:transparent; font:inherit; cursor:pointer;
   max-width:100%; min-height:32px; height:32px; padding:0 10px 0 6px; border:1px solid transparent;
   border-radius:var(--blasto-radius-pill); font-weight:600; white-space:nowrap; transition:background-color var(--blasto-dur-fast) var(--blasto-ease);
 }
 #switcher .app-pill { background:var(--blasto-module-soft); border-color:var(--blasto-module-border); color:var(--blasto-module-accent-text) }
-#switcher div.app-pill { cursor:default }
-#switcher .app-pill span { overflow:hidden; text-overflow:ellipsis }
+#switcher .app-pill span:not(.chevron) { overflow:hidden; text-overflow:ellipsis }
 #switcher .app:hover { background:var(--blasto-surface-hover) }
 #switcher .app:active { background:var(--blasto-bg-sunken) }
 #switcher button.app-pill:hover, #switcher [aria-expanded=true].app-pill { border-color:var(--blasto-module-accent) }
 #switcher button:focus-visible, #switcher dialog { outline:2px solid var(--blasto-focus); outline-offset:2px }
 #switcher [aria-current=page].app,#switcher [aria-selected=true].app { background:var(--blasto-module-soft); font-weight:600 }
-.app-pill svg { transition:transform var(--blasto-dur-fast) }
-#switcher .app-pill svg { color:inherit }
-#switcher [aria-expanded=true].app-pill svg { transform:rotate(180deg) }
+#switcher [aria-expanded=true].app-pill .chevron { transform:rotate(180deg); display:inline-block }
 #switcher .panel {
   background:var(--blasto-surface-raised); color:var(--blasto-ink); border:1px solid var(--blasto-line); box-shadow:var(--blasto-shadow-overlay);
   width:240px; max-width:calc(100vw - 32px); border-radius:var(--blasto-radius-card); padding:6px;
@@ -53,39 +50,63 @@ export const switcherStyle = String.raw`
   .popup .hint { display:none }
 }
 @media(prefers-reduced-motion:reduce) {
-  #switcher .app-pill, #switcher .app, .app-pill svg { transition:none }
+  #switcher .app-pill, #switcher .app, #switcher .chevron { transition:none }
 }
 `;
 
 export const switcherUI = String.raw`
 const switcher = (() => {
   const root = $("#switcher"), mark = root.innerHTML;
+  const catalog = [
+    ["command-center", "Command Center"],
+    ["core", "Blasto Core"],
+    ["vibe", "Blasto Vibe"],
+    ["pulse", "Blasto Pulse"],
+    ["bots", "Blasto Bots"],
+    ["admin", "Blasto Admin"],
+  ];
   let accountId, state, generation = 0, last = 0, cleanup;
   const icon = key => '<img src="/repo-icons/' + esc(key) + '.svg" width="20" height="20" alt="">';
-  // The same entitled apps, as links in the mobile menu.
+  function siblingUrl(id) {
+    const host = String(globalThis.location?.hostname || "").toLowerCase();
+    const domain = host.endsWith(".dev.blasto.dev") || host === "dev.blasto.dev" ? "dev.blasto.dev"
+      : host.endsWith(".blasto.dev") || host === "blasto.dev" ? "blasto.dev" : "";
+    if (!domain) return id === "pulse" ? globalThis.location?.origin : "";
+    return "https://" + (id === "command-center" ? "command" : id) + "." + domain;
+  }
+  function listedApps() {
+    const byId = Object.fromEntries((state?.entitled_apps ?? []).map(app => [app.id, app]));
+    return catalog.map(([id, name]) => ({
+      id, name, icon_key: id,
+      web_url: byId[id]?.web_url || siblingUrl(id) || "",
+    }));
+  }
   function renderSheet() {
-    const sheet = $("#sheetApps"), apps = state?.entitled_apps ?? [];
+    const sheet = $("#sheetApps"), apps = listedApps();
     if (!sheet) return;
-    sheet.innerHTML = apps.length <= 1 ? "" :
+    sheet.innerHTML =
       '<span class="eyebrow">' + esc(t("switcher_sheet_title")) + '</span>' + apps.map(app => {
         const label = icon(app.icon_key) + '<span>' + esc(app.name) + '</span>';
-        return app.id === state.current_app
+        return app.id === "pulse"
           ? '<button type="button" class="nav-item" aria-current="page">' + label + '</button>'
-          : '<a class="nav-item" rel="noopener noreferrer" href="' + esc(app.web_url) + '">' + label + '</a>';
+          : app.web_url
+            ? '<a class="nav-item" rel="noopener noreferrer" href="' + esc(app.web_url) + '">' + label + '</a>'
+            : '<span class="nav-item">' + label + '</span>';
       }).join("");
   }
   function render() {
     cleanup?.();
     cleanup = null;
+    if (!root) return;
     root.innerHTML = mark;
     renderSheet();
-    if (!state || state.entitled_apps.length <= 1) return;
-    const apps = state.entitled_apps;
+    if (typeof root.querySelector !== "function") return;
+    const apps = listedApps();
     const label = esc(t("switcher_menu_label"));
     const shortcut = /Mac|iPhone|iPad/.test(device?.platform) ? "⌘K" : "Ctrl+K";
     root.innerHTML =
       '<button type="button" class="app-pill" aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-switcher-menu" aria-label="' + esc(t("switcher_aria_label")) + '">' +
-      icon("pulse") + '<span>Blasto Pulse</span><svg width="14" height="14" aria-hidden="true"><path d="M3 5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>' +
+      icon("pulse") + '<span>Blasto Pulse</span><span class="chevron" aria-hidden="true">▾</span></button>' +
       '<div class="popup panel" hidden><div class="label">' + label + '</div>' +
       '<div id="blasto-app-switcher-menu" role="menu" aria-label="' + label + '"></div>' +
       '<div class="hint">' + esc(t("switcher_shortcut_hint")) + '<kbd>' + shortcut + '</kbd></div></div>' +
@@ -109,14 +130,14 @@ const switcher = (() => {
     function activate(app, event) {
       if (!app) return;
       close();
-      if (app.id === state.current_app) return;
+      if (app.id === "pulse" || !app.web_url) return;
       if (event.ctrlKey || event.metaKey || event.button === 1)
         window.open(app.web_url, "_blank", "noopener,noreferrer");
       else location.assign(app.web_url);
     }
     function rows(container, items) {
       container.innerHTML = items.map(app => {
-        const current = app.id === state.current_app;
+        const current = app.id === "pulse";
         return '<button type="button" class="app" tabindex="-1" role="' +
           (container === menu ? "menuitem" : "option") + '" id="' + container.id + '-' + esc(app.id) + '"' +
           (current ? ' aria-current="page"' : '') + '>' + icon(app.icon_key) + esc(app.name) +
@@ -240,6 +261,7 @@ const switcher = (() => {
   globalThis.addEventListener?.("focus", () => refresh());
   document.addEventListener?.("visibilitychange", () => { if (!document.hidden) refresh(); });
   globalThis.addEventListener?.("entitlements-changed", () => refresh(true));
+  render();
   return { reset, render };
 })();
 `;

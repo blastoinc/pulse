@@ -15,8 +15,9 @@ async function exercise() {
   const key = (key, options) => document.activeElement.dispatchEvent(
     new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options }));
   const tick = () => new Promise(resolve => setTimeout(resolve, 0));
-  const apps = ["command-center", "pulse", "bots"].map((id, i) => ({
-    id, name: ["Command Center", "Blasto Pulse", "Blasto Bots"][i],
+  const apps = ["command-center", "core", "vibe", "pulse", "bots", "admin"].map(id => ({
+    id, name: { "command-center": "Command Center", core: "Blasto Core", vibe: "Blasto Vibe",
+      pulse: "Blasto Pulse", bots: "Blasto Bots", admin: "Blasto Admin" }[id],
     icon_key: id, web_url: "https://" + id + ".test",
   }));
   let payload, opened, requests = 0;
@@ -28,32 +29,31 @@ async function exercise() {
   };
   for (lang of ["en", "es"]) for (const dark of [true, false]) {
     document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-    payload = { current_app: "pulse", revision: 1, entitled_apps: apps.slice(1, 2) };
+    payload = { current_app: "pulse", revision: 1, entitled_apps: apps };
     switcher.reset({ id: "user" });
     await tick();
-    check(!$("#switcher button") && key("k", { ctrlKey: true }), "single app");
-    const old = requests;
-    window.dispatchEvent(new Event("focus"));
-    check(requests === old, "throttled resume");
-    payload = { ...payload, revision: 2, entitled_apps: apps };
-    window.dispatchEvent(new Event("entitlements-changed"));
-    await tick();
     const trigger = $("#switcher button");
+    check(trigger && trigger.getAttribute("aria-haspopup") === "menu", "always present");
     check(trigger.ariaLabel === t("switcher_aria_label"), "trigger locale");
-    check($("header").offsetHeight === 48 && trigger.offsetHeight === 32, "header size");
+    check($("header").offsetHeight === 56 && trigger.offsetHeight >= 32, "header size");
+    check($(".blasto-topbar-nav") && $("#logout"), "product slot and sign out");
     const icon = $("#switcher img");
     check(icon.alt === "" && icon.width === 20 && (getComputedStyle(icon).boxShadow !== "none") === dark, "tile");
     trigger.click();
+    check(trigger.getAttribute("aria-expanded") === "true", "expanded");
     const menu = $('[role="menu"]'), rows = menu.children;
     check($(".popup").offsetWidth === 240 && trigger.ariaExpanded === "true", "menu");
-    check(rows.length === 3 && rows[0].textContent === "Command Center" && rows[1].ariaCurrent === "page", "order");
+    check(rows.length === 6 && rows[0].textContent === "Command Center" &&
+      rows[3].getAttribute("aria-current") === "page" && rows[3].textContent.startsWith("Blasto Pulse"), "order");
     key("ArrowUp");
-    check(document.activeElement === rows[2], "wrap");
+    check(document.activeElement === rows[5], "wrap");
     key("ArrowDown");
     check(document.activeElement === rows[0], "wrap back");
     key("End");
-    check(document.activeElement === rows[2], "end");
+    check(document.activeElement === rows[5], "end");
     key("Home");
+    key("ArrowDown");
+    key("ArrowDown");
     key("ArrowDown");
     key(" ");
     check(document.activeElement === trigger && $(".popup").hidden, "current returns focus");
@@ -61,7 +61,7 @@ async function exercise() {
     $("main").click();
     check($(".popup").hidden && document.activeElement === trigger, "outside");
     trigger.click();
-    rows[2].dispatchEvent(new MouseEvent("auxclick", { button: 1 }));
+    rows[4].dispatchEvent(new MouseEvent("auxclick", { button: 1 }));
     check(opened.join(" ") === "https://bots.test _blank noopener,noreferrer", "middle click");
     $("#theme").focus();
     key("k", { metaKey: true });
@@ -74,18 +74,22 @@ async function exercise() {
     input.value = "BlaSTo";
     input.oninput();
     key("ArrowDown");
-    check(input.getAttribute("aria-activedescendant") === "app-results-bots", "filtered selection");
+    check(input.getAttribute("aria-activedescendant") === "app-results-vibe", "filtered selection");
     opened = null;
     key("Enter", { ctrlKey: true });
     check(opened[0] === apps[2].web_url && document.activeElement === $("#theme"), "jump and restore");
     key("k", { ctrlKey: true });
     key("Escape");
     check(!$("dialog").open && document.activeElement === $("#theme"), "escape");
+    trigger.click();
+    key("Escape");
+    check($(".popup").hidden && trigger.getAttribute("aria-expanded") === "false", "escape closes menu");
     payload = { ...payload, revision: 0, entitled_apps: [] };
     window.dispatchEvent(new Event("entitlements-changed"));
     await tick();
-    check(!$("#switcher button") && !$("dialog") && key("k", { metaKey: true }), "revocation");
+    check($("#switcher button") && $('[role="menu"]').children.length === 6, "still listed");
     switcher.reset();
+    check($("#switcher button"), "signed out still present");
   }
 }
 
