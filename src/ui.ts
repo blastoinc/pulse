@@ -220,6 +220,43 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         max-width: 490px;
         margin: 5vh auto;
       }
+      .login-alert {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        margin: 0 0 18px;
+        padding: 16px 18px;
+        border: 3px solid #7f1d1d;
+        border-radius: 12px;
+        background: #b91c1c;
+        color: #fff;
+        font-size: 18px;
+        font-weight: 750;
+        line-height: 1.35;
+        scroll-margin: 16px;
+      }
+      .login-alert[hidden] {
+        display: none !important;
+      }
+      .login-alert svg {
+        flex: none;
+        width: 28px;
+        height: 28px;
+        background: transparent;
+        border-radius: 0;
+        color: #fff;
+      }
+      .login-alert strong {
+        display: block;
+        font-size: 18px;
+        font-weight: 750;
+        color: #fff;
+      }
+      :root.dark .login-alert {
+        background: #dc2626;
+        border-color: #fecaca;
+        color: #fff;
+      }
       progress {
         width: 100%;
         height: 10px;
@@ -364,6 +401,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
       let turnstileLoading;
       if (ssoError) history.replaceState(null, "", "/");
       let currentTab, currentKey, authMode, pendingLanguage, sharedProject, setupDatabase;
+      let loginError = ssoError ? t(ssoError) : "", loginErrorKey = ssoError || "";
       $("#language").onchange = async (event) => {
         lang = localStorage.locale = normalize(event.target.value);
         syncLanguage();
@@ -374,6 +412,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         const previous = controls();
         if (!user) {
           pendingLanguage = lang;
+          if (loginErrorKey) loginError = t(loginErrorKey);
           if (authMode) auth(authMode);
         } else {
           if (chatKey !== chatPrefix + user.id + "." + lang) loadChat();
@@ -410,6 +449,8 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         }
       }
       async function signedIn(account) {
+        loginError = "";
+        loginErrorKey = "";
         user = account;
         if (pendingLanguage) {
           await saveLanguage();
@@ -573,12 +614,54 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           ).join("") +
           "<p>" + t("databaseNotice") + "</p>";
       }
+      function loginAlertBody(message) {
+        return '<svg class="login-alert-icon" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">' +
+          '<circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="2.6"/>' +
+          '<path d="M14 8v8" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/>' +
+          '<circle cx="14" cy="20" r="1.7" fill="currentColor"/></svg><strong>' +
+          esc(message) + "</strong>";
+      }
+      function loginAlertMarkup() {
+        return '<div id="loginAlert" class="login-alert" role="alert" aria-live="assertive" aria-atomic="true" tabindex="-1"' +
+          (loginError ? "" : " hidden") + ">" +
+          (loginError ? loginAlertBody(loginError) : "") +
+          "</div>";
+      }
+      function revealLoginAlert() {
+        const banner = $("#loginAlert");
+        if (!banner || !loginError) return;
+        banner.hidden = false;
+        banner.scrollIntoView?.({ block: "center", inline: "nearest" });
+        banner.focus?.({ preventScroll: true });
+      }
+      function loginFailureMessage(error) {
+        const text = typeof error?.error === "string" ? error.error.trim() : "";
+        if (text) return text;
+        return t("loginNetwork");
+      }
+      function showLoginError(error) {
+        loginErrorKey = "";
+        loginError = loginFailureMessage(error);
+        if (!authMode) auth("login");
+        const banner = $("#loginAlert");
+        if (!banner) {
+          auth(authMode || "login");
+          return;
+        }
+        banner.hidden = false;
+        banner.innerHTML = loginAlertBody(loginError);
+        revealLoginAlert();
+      }
       function auth(mode) {
         leaveHealth();
         trustFlags = null;
         user = null;
         loadChat();
         if (ssoLogin) mode = "login";
+        if (authMode && authMode !== mode) {
+          loginError = "";
+          loginErrorKey = "";
+        }
         authMode = mode;
         const creating = mode === "setup" || mode === "register";
         $("nav").innerHTML = "";
@@ -595,11 +678,12 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           "</h1><p>" +
           t("intro") +
           "</p>" +
+          loginAlertMarkup() +
           (ssoLogin
-            ? (ssoError ? '<p role="alert">' + t(ssoError) + "</p>" : "") +
-              '<a class="button primary" href="' + ssoLogin + '">' + t("ssoLogin") + "</a></article>"
+            ? '<a class="button primary" href="' + ssoLogin + '">' + t("ssoLogin") + "</a></article>"
             : localAuth(mode, names, creating));
         mountTurnstile();
+        revealLoginAlert();
       }
       function localAuth(mode, names, creating) {
         return '<form id="auth" data-mode="' +
@@ -1184,6 +1268,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           "</form>";
       }
       function report(e) {
+        if (!user && authMode) return showLoginError(e);
         notice((e.ok === false && e.message) || e.error || t("failed"));
       }
       async function click({ action, key: k }) {
@@ -1278,7 +1363,8 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
             return notice(t("waitlistSent"));
           } catch (e) {
             resetTurnstile(form);
-            throw e;
+            showLoginError(e);
+            return;
           }
         }
         if (form.id === "auth") {
@@ -1292,7 +1378,8 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
             return signedIn(result.user);
           } catch (e) {
             resetTurnstile(form);
-            throw e;
+            showLoginError(e);
+            return;
           }
         }
         if (form.id === "run") {
@@ -1365,7 +1452,13 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         }
         await signedIn(user);
       }
-      init().catch(report);
+      init().catch((error) => {
+        if (!user) {
+          if (!authMode) auth("login");
+          return showLoginError(error);
+        }
+        report(error);
+      });
     </script>
   </body>
 </html>

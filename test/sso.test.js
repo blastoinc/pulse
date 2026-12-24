@@ -427,6 +427,13 @@ test("the sign-in page offers Core and signs out everywhere in both languages an
       const page = guest.elements.main.innerHTML;
       assert.ok(page.includes('href="/api/auth/sso/login">' + translate(lang, "ssoLogin")));
       assert.ok(page.includes(translate(lang, "ssoFailed")));
+      assert.match(page, /id="loginAlert"/);
+      assert.match(page, /class="login-alert"/);
+      assert.match(page, /role="alert"/);
+      assert.match(page, /aria-live="assertive"/);
+      assert.match(page, /login-alert-icon/);
+      assert.doesNotMatch(page, /id="loginAlert"[^>]*\shidden/);
+      assert.doesNotMatch(page, /<p role="alert">/);
       assert.doesNotMatch(page, /<form/);
     }
   }
