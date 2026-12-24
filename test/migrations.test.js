@@ -274,6 +274,11 @@ test("crash reports restore latest snapshot and pause writes until recovery", as
     false,
   );
   await call("settings", {}, token, 503, {}, "PATCH");
+  // A personal Core preference does not write to the recovering workspace.
+  const theme = await call("profile/theme", { theme_preference: "dark" }, token, 200, {}, "PUT");
+  assert.equal(theme.theme_preference, "dark");
+  assert.equal(theme.synced, false);
+  await call("profile/theme/other", { theme_preference: "dark" }, token, 503, {}, "PUT");
   await call("recovery/snapshots", {}, token, 409);
   assert.equal((await call("recovery/rollback", {}, token)).safe_mode, false);
   await call("settings", {}, token, 200, {}, "PATCH");

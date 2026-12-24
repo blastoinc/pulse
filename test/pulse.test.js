@@ -57,10 +57,9 @@ test("public service and authenticated boundary", async () => {
   const c = await call("capabilities");
   assert.equal(c.service, "blasto-pulse");
   assert.equal(c.capabilities.lenses.length, 5);
-  assert.match(
-    await (await app.fetch(new Request("https://pulse.blasto.dev/"))).text(),
-    /Blasto Pulse/,
-  );
+  const page = await (await app.fetch(new Request("https://pulse.blasto.dev/"))).text();
+  assert.match(page, /Blasto Pulse/);
+  assert.match(page.split("</header>")[0], /<button id="logout" type="button" data-action="logout" class="btn btn-secondary" hidden>Sign out<\/button>/);
   assert.ok((await call("auth/me", null, null, 401)).setup_required);
   await call("opportunities", null, null, 401);
 });
@@ -450,6 +449,8 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
       assert.equal(context.document.documentElement.dir, "ltr");
       assert.equal(context.localStorage.locale, lang);
       assert.equal(context.localStorage["blasto.theme_preference"], dark ? "dark" : "light");
+      assert.equal(elements["#logout"].hidden, false);
+      assert.equal(elements["#logout"].textContent, lang === "es" ? "Cerrar sesión" : "Sign out");
       assert.equal(
         (await call("settings", null, token)).settings.preferred_language,
         lang,
@@ -515,12 +516,14 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
   assert.equal(savedChats().length, 2);
   await context.click({ action: "logout" });
   assert.equal(savedChats().length, 0);
+  assert.equal(elements["#logout"].hidden, true);
   const guest = {
     ...context,
     navigator: { languages: ["fr", "es-419"], language: "en" },
     localStorage: { theme: "dark" },
   };
   await runPage(html, guest);
+  assert.equal(elements["#logout"].hidden, true);
   assert.match(elements.main.innerHTML, /Iniciar sesión/);
   await elements["#language"].onchange({ target: { value: "en" } });
   assert.match(elements.main.innerHTML, /Sign in/);

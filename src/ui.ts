@@ -37,6 +37,8 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
       <span id="pageTitle" class="topbar-title"></span>
       <select id="language" aria-label="${t("language")}">${languages}</select>
       <button id="theme" type="button" class="icon-btn" popovertarget="appearance" data-label="appearance" aria-label="${t("appearance")}">◐</button>
+      <button id="logout" type="button" data-action="logout" class="btn btn-secondary" hidden>${t("logout")}</button>
+      <div id="logoutError" class="action-error" role="alert" hidden></div>
       <button id="menu" type="button" class="icon-btn" aria-controls="navSheet" aria-expanded="false" data-label="menu" aria-label="${t("menu")}">☰</button>
     </header>
     <div id="appearance" popover>
@@ -95,6 +97,7 @@ ${ui.js}
         $("footer").textContent = t("footer");
         $("#language").ariaLabel = t("language");
         $("#language").value = $("#sheetLanguage").value = lang;
+        $("#logout").textContent = t("logout");
         for (const node of document.querySelectorAll("[data-text]")) node.textContent = t(node.dataset.text);
         for (const node of document.querySelectorAll("[data-label]")) node.ariaLabel = t(node.dataset.label);
         // The kit writes each control once, so empty them to pick up the new language.
@@ -162,6 +165,7 @@ ${ui.js}
         loginError = "";
         loginErrorKey = "";
         user = account;
+        $("#logout").hidden = false;
         switcher.reset(account);
         if (pendingLanguage) {
           await saveLanguage();
@@ -412,6 +416,8 @@ ${ui.js}
         trustFlags = null;
         switcher.reset();
         user = null;
+        $("#logout").hidden = true;
+        $("#logoutError").hidden = true;
         loadChat();
         if (ssoLogin) mode = "login";
         if (authMode && authMode !== mode) {

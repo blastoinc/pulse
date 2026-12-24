@@ -1,3 +1,4 @@
+import { discovery } from "./blasto-runtime.ts";
 import { DurableObject } from "cloudflare:workers";
 import { EmailMessage } from "cloudflare:email";
 import { cloudflare, r2 } from "./adapters/cloudflare.ts";
@@ -41,6 +42,6 @@ export class PulseDO extends DurableObject<Env> {
 }
 export default {
   fetch(request, env) {
-    return env.PULSE.get(env.PULSE.idFromName("blasto-pulse")).fetch(request);
+    return env.PULSE.get(env.PULSE.idFromName(discovery.service)).fetch(request);
   },
 } satisfies ExportedHandler<Env>;

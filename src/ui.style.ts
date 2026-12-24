@@ -221,6 +221,12 @@ export const style = String.raw`
       #language { width: auto; margin: 0 0 0 auto; min-height: 36px; padding: 0 8px; }
       #theme { margin: 0; font-size: 18px; }
       .blasto-topbar #theme { min-width: 40px; min-height: 40px; }
+      #logout { padding-inline: 10px; max-width: 46vw; }
+      #logoutError {
+        position: absolute; top: 100%; right: 12px; width: min(420px, 100% - 24px);
+        background: var(--blasto-surface-raised); box-shadow: var(--blasto-shadow-overlay);
+      }
+      @media (min-width: 768px) { #logout { min-height: 36px; } }
       #menu, .topbar-title { display: none; }
       nav.wrap { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
       nav.wrap:not(:empty) { padding-block: 10px; }
@@ -264,6 +270,13 @@ export const style = String.raw`
         .theme-segmented > button { padding-inline: 6px; }
         #chat article:nth-child(odd) { margin-left: 0; }
         form.row { display: block; }
+      }
+      @media (max-width: 479px) {
+        .blasto-topbar { gap: 4px; }
+        /* Keep the Pulse icon and accessible name while making room for Sign out. */
+        .blasto-topbar:has(#logout:not([hidden])) #switcher .app-pill span {
+          position: absolute; width: 1px; height: 1px; clip-path: inset(50%);
+        }
       }
       @media (min-width: 1024px) {
         h1 { font-size: var(--blasto-text-page-title-desktop); }

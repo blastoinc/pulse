@@ -11,6 +11,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - run: node scripts/build-blasto.mjs --check
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm run test:i18n

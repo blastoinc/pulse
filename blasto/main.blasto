@@ -1,0 +1,92 @@
+import { route, recovery, migration, health, features } from "./routes.blasto";
+import { locale, slug, Access, entitled } from "./validation.blasto";
+import { profiles, score, verdict, completion, rank, artifact } from "./scoring.blasto";
+
+test(score([0.0, 0.0, 0.0, 0.0, 0.0]) === 0.0);
+test(score([100.0, 100.0, 100.0, 100.0, 100.0]) === 100.0);
+test(score([100.0, 0.0, 0.0, 0.0, 0.0]) === 30.0);
+test(score([0.0, 100.0, 0.0, 0.0, 0.0]) === 20.0);
+test(score([0.0, 0.0, 100.0, 0.0, 0.0]) === 20.0);
+test(score([0.0, 0.0, 0.0, 100.0, 0.0]) === 15.0);
+test(score([0.0, 0.0, 0.0, 0.0, 100.0]) === 15.0);
+test(score([0.0, 2.5, 0.0, 0.0, 0.0]) === 1.0);
+test(score([-0.1, 0.0, 0.0, 0.0, 0.0]) === -1.0);
+test(score([0.0, 0.0, 0.0, 100.1, 0.0]) === -1.0);
+test(score([50.0]) === -1.0);
+test(rank([10, 2, 10, 100]) === "[100,10,10,2]");
+test(completion([true, false, true]) === 67);
+test(completion([false, false]) === 0);
+test(completion([true]) === 100);
+test(verdict(74.0) === "hold");
+test(verdict(75.0) === "proceed");
+test(profiles().includes("pain_mining") === true);
+test(artifact("clínica bancaria") === "referral records");
+test(artifact("factura") === "ledger entries");
+test(artifact("construction") === "change orders");
+test(artifact("comercio") === "return requests");
+test(artifact("logística") === "delivery manifests");
+test(artifact("other") === "work records");
+test(recovery(false, false) === "healthy");
+test(recovery(false, true) === "running");
+test(recovery(true, true) === "safe_mode");
+test(migration(false, true) === "checksum_mismatch");
+test(migration(true, true) === "pending");
+test(migration(true, false) === "current");
+test(health("1").includes("blasto-pulse") === true);
+test(features().includes("weighted_scoring") === true);
+test(route("/api/waitlist") === "waitlist");
+test(route("/api/v1/waitlist") === "waitlist");
+test(route("/api/waitlist/") === "standard");
+test(route("/api/trust/x") === "trust");
+test(route("/api/recovery/status") === "system");
+test(route("/api/migrations/status") === "system");
+test(route("/api/auth/login") === "session");
+test(route("/api/help/ask") === "help");
+test(route("/api/settings") === "settings");
+test(route("/api/app-switcher") === "switcher");
+test(route("/api/health") === "health");
+test(route("/api/capabilities") === "capabilities");
+test(locale(" ES-MX ") === "es");
+test(locale("en") === "en");
+test(locale("es_MX") === "");
+test(locale("fr") === "");
+test(locale("en" + "-a".repeat(1100)) === "en");
+test(locale("es" + "-a".repeat(1100)) === "es");
+test(locale("fr" + "-a".repeat(1100)) === "");
+test(slug("team-1") === true);
+test(slug("-team") === false);
+test(slug("team-") === false);
+test(slug("a/b") === false);
+test(slug("") === false);
+
+
+function main(op: string, input: string): void {
+    if (op === "profiles") console.log(profiles());
+    if (op === "score") {
+        const values: float[] = JSON.parse(input);
+        console.log(score(values));
+    }
+    if (op === "completion") {
+        const sections: boolean[] = JSON.parse(input);
+        console.log(completion(sections));
+    }
+    if (op === "verdict") console.log(verdict(float(input) ?? 0.0));
+    if (op === "rank") {
+        const scores: u32[] = JSON.parse(input);
+        console.log(rank(scores));
+    }
+    if (op === "artifact") console.log(artifact(input));
+    if (op === "route") console.log(route(input));
+    if (op === "health") console.log(health(input));
+    if (op === "features") console.log(features());
+    if (op === "locale") console.log(locale(input));
+    if (op === "hostname") console.log(input.split(".").every(slug));
+    if (op === "entitled") {
+        const access: Access = JSON.parse(input);
+        console.log(entitled(access));
+    }
+    if (op === "recovery" || op === "migration") {
+        const flags: boolean[] = JSON.parse(input);
+        console.log(op === "recovery" ? recovery(flags[0], flags[1]) : migration(flags[0], flags[1]));
+    }
+}

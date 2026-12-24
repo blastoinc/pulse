@@ -2,6 +2,7 @@ import { coreOrigin } from "./core-sso.ts";
 import type { CoreLink } from "./trust.ts";
 import { Failure, record, type Config } from "./types.ts";
 
+export const themePath = "/api/profile/theme";
 export type ThemePreference = "system" | "light" | "dark";
 const isPreference = (value: unknown): value is ThemePreference =>
   value === "system" || value === "light" || value === "dark";
@@ -32,7 +33,7 @@ export async function profileTheme(
     ...(link ? [link] : []),
   ];
   for (const { origin, token } of credentials) {
-    const url = origin + "/api/profile/theme";
+    const url = origin + themePath;
     const init: RequestInit = {
       method: save ? "PUT" : "GET",
       redirect: "manual",

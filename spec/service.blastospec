@@ -51,14 +51,33 @@
     }
   },
   "runtime": "Cloudflare Worker or Node 22 (native or Docker)",
+  "blasto": {
+    "entry": "blasto/main.blasto",
+    "modules": {
+      "blasto/routes.blasto": "route classifies requests for PulseApp in src/app.ts. health and features return Health and Features. recovery and migration supply status to src/migrations.ts.",
+      "blasto/scoring.blasto": "profiles supplies the Profile data for lenses in src/research.ts. artifact selects offline examples, score validates and weights signals, rank orders scores, verdict evaluates stress tests and completion measures worksheet progress.",
+      "blasto/validation.blasto": "locale normalizes the primary language subtag for normalizeLanguage. The hostname command checks each label with slug. entitled filters apps by tenant and session Access for src/switcher.ts."
+    },
+    "target": "wasm32-wasip1",
+    "artifact": "generated/blasto/program.wasm",
+    "checksums": "scripts/build-blasto.mjs records SHA-256 hashes of every source and the WASI module in generated/blasto/checksums.txt.",
+    "loaders": {
+      "worker": "src/blasto-program.ts imports the module typed by src/wasm.d.ts",
+      "node": "src/blasto-node.mjs reads the module from disk",
+      "pulse-bundle": "src/blasto-bundle.mjs loads the embedded module in the Dockerfile build"
+    },
+    "bridge": "In src/blasto-runtime.ts, invoke runs isolated WASI Preview 1 commands with operation and input arguments, an empty environment and a 65536 byte output limit. discovery supplies the service name to src/index.ts and API version and capabilities to PulseApp. Storage, credentials and network calls remain in the host.",
+    "verification": ["npm run test:blasto", "npm run build:blasto", "node scripts/build-blasto.mjs --check", "test/blasto.test.js", "test/blasto-worker.test.js"]
+  },
   "distribution": {
     "policy": "compiled-only",
     "artifacts": {
-      "docker": "Minified pulse.mjs bundle",
-      "worker": "Minified Wrangler bundle"
+      "docker": "Minified pulse.mjs with embedded Blasto WASM",
+      "worker": "Minified Wrangler JavaScript and compiled Blasto WASM"
     },
     "excluded": [
       "src/",
+      "Blasto source files",
       "TypeScript files",
       "source maps"
     ],
@@ -69,6 +88,7 @@
     "binding": "PULSE",
     "class": "PulseDO",
     "engine": "SQLite",
+    "memory": "src/adapters/memory.ts provides synchronous KV storage and transaction rollback for src/adapters/database.ts. src/adapters/storage.ts re-exports memory for Node.",
     "backends": ["cloudflare", "hyperdrive", "d1", "mysql", "sqlite", "postgres"],
     "setting": "STORAGE_BACKEND",
     "setup": {
@@ -97,7 +117,7 @@
     "resolution": "Signed instance_urls take precedence. Require HTTPS origins except HTTP localhost or 127.0.0.1 in BLASTO_LOCAL_MODE=true. Omit placeholders and invalid or absent destinations.",
     "authorization": "Intersect signed active or grace product grants with session product_scopes. Admin independently requires one of the Core permissions admin:read, admin:operate or admin:admin. Tenant mismatch collapses. The runtime returns 402 LICENSE_SUSPENDED before serving suspended requests.",
     "revision": "Unsigned 32-bit FNV-1a over ordered public current_app and entitled_apps. Compare for inequality.",
-    "web": "48px header on desktop and the shared 52px sticky top bar below 768px, both styled with the Blasto UI tokens. The mobile nav sheet lists the same entitled apps as links. Static Pulse branding shows for zero or one app. Otherwise provide a keyboard menu and Cmd/Ctrl+K local search dialog. Refresh at sign-in, foreground after 60 seconds and entitlements-changed. Discard on logout, error or suspension.",
+    "web": "48px header on desktop and the shared 52px sticky top bar below 768px, both styled with the Blasto UI tokens. The mobile nav sheet lists the same entitled apps as links. Static Pulse branding shows for zero or one app. Otherwise provide a keyboard menu and Cmd/Ctrl+K local search dialog. Refresh at sign-in, foreground after 60 seconds and entitlements-changed. Discard on logout, error or suspension. Signed-in sessions show a localized Sign out control in the header on every page.",
     "icons": "GET /repo-icons/{id}.svg serves the six unchanged branding files as image/svg+xml from the bundle."
   },
   "core_sso": {
@@ -141,13 +161,22 @@
     "excluded": ["OIDC/PKCE callback", "bearer-authenticated API calls", "logout"]
   },
   "ui": {
+    "implementation": {
+      "src/ui.ts": "html and billing load the theme before styles. syncLanguage updates the header, signedIn shows #logout and auth hides it. renderNav fills the page title and mobile menu.",
+      "src/ui.style.ts": "style applies the kit tokens to desktop and mobile controls, including the header and #logoutError.",
+      "src/ui.switcher.ts": "switcherStyle and switcherUI share the header. renderSheet lists entitled apps in the mobile menu.",
+      "src/ui.trust.ts": "trustUI uses trustButton for management actions. refreshHealth preserves pending actions and errors during polling.",
+      "src/theme.ts": "themePath identifies the authenticated Core profile proxy. themePreference validates ThemePreference values. profileTheme uses the signed-in account and falls back to the cached browser preference. PulseApp rejects a mismatched X-Pulse-User before forwarding a request."
+    },
+    "tests": ["test/adapter.js", "test/theme.test.js", "test/pulse.test.js", "test/sso.test.js", "test/migrations.test.js", "test/database.test.js", "test/runtime.test.js", "test/switcher-browser.test.js"],
     "long_text": "Workflow, clarifying notes, Help questions and Trust payload or usage fields use multi-line textarea inputs with vertical resize. Industry, persona, URLs, names, emails, tokens, identifiers, dates and search stay single-line inputs.",
     "kit": {
       "source": "blastoinc/branding/ui",
       "vendored": "src/blasto-ui",
+      "files": ["blasto-ui.css", "blasto-ui.js", "theme-head-snippet.html", "version.json"],
       "generated": "src/blasto-ui.json",
       "sync": "scripts/sync-ui.js",
-      "delivery": "Inlined in both HTML pages, so the content security policy and the compiled-only distribution stay unchanged. The theme snippet runs first in head, before any styles.",
+      "delivery": "Run node scripts/sync-ui.js after replacing the unmodified kit files. bundle embeds the assets for both pages. The runPage test helper executes the theme snippet, kit and application scripts in order.",
       "module": "pulse in data-module (read by the kit) and data-blasto-module on html"
     },
     "theme": {
@@ -159,10 +188,12 @@
       "cookie": "blasto_theme_preference on .blasto.dev",
       "local_storage": "blasto.theme_preference, with storage events between tabs",
       "precedence": "Core profile, cookie, localStorage, system",
-      "control": "Appearance, Theme in the desktop header, the mobile menu and Settings. System shows the current device theme."
+      "control": "themeControl offers System, Light and Dark in the desktop header, mobile menu and Settings. System shows the current device theme. loadTheme ignores responses for a previous account or an older choice.",
+      "saving": "themeSaving serializes PUT requests. themeChanges prevents an old response from overriding a newer preference."
     },
-    "feedback": "Buttons that call the service run through BlastoUI.runAction with pending, success and error states. Results use toasts, research runs and system status use status strips, and Settings and worksheets show unsaved, saving, saved and error states. Navigation asks before it discards unsaved edits. Sign-in, registration and requests with a lease token never offer Retry.",
-    "mobile": "Below 768px: sticky 52px top bar, nav sheet with scroll lock, Escape, backdrop close and focus return, 16px inputs, safe-area insets and no horizontal page scroll from 320px."
+    "feedback": "act runs service calls from buttons through BlastoUI.runAction with localized pending, success and error labels. notice displays toasts and strip shows research or system status. keepsEdits tracks Settings and worksheet forms through unsaved, saving, saved and error states. mayLeave asks before navigation discards edits. Sign-in, registration and requests with a lease token never offer Retry.",
+    "mobile": "Below 768px the sticky 52px bar opens a nav sheet with scroll lock, Escape, backdrop close and focus return. Use 16px inputs and safe-area insets. Below 480px the signed-in header keeps the Pulse icon and accessible name so Sign out fits without horizontal scroll down to 320px.",
+    "sign_out": "Signed-in users see a localized Sign out control in the desktop and mobile headers on every page. It calls POST /api/auth/logout and follows logout_url when Core SSO is enabled. The control stays hidden while signed out. The mobile menu and Settings / Setup keep the same action."
   },
   "capabilities": [
     "invite_codes",
@@ -667,7 +698,8 @@
         "body",
         "keywords"
       ],
-      "app_version": "2026-12-24.3"
+      "snapshot": "src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json.",
+      "app_version": "2026-12-24.4"
     },
     {
       "method": "POST",

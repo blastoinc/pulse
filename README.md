@@ -19,6 +19,25 @@ Blasto ships as compiled packages, so you never clone a repository or build anyt
 
 When Pulse is ready, open its address and create the owner account with your email, a password and your invite code.
 
+## Develop the Blasto program
+
+Pulse runs the same Blasto program on Workers and Node 22.18+. The repository includes `generated/blasto/program.wasm` so a checkout can run tests, Wrangler and Docker without a compiler. Wrangler imports the compiled module. The Docker build embeds its bytes in `pulse.mjs`.
+
+To change the rules in `blasto/`, use Blasto 0.7.0 and Rust with the WASI Preview 1 target. Set `BLASTO_BIN` to the compiler executable if it is outside your PATH.
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+rustup target add wasm32-wasip1
+npm run test:blasto
+npm run build:blasto
+npm run test:i18n
+npm test
+node scripts/verify-compiled.mjs
+python3 scripts/blastospec_coverage.py
+```
+
+The Blasto tests run on native and WASI targets. Commit the regenerated module and checksums with their sources. CI checks them with `node scripts/build-blasto.mjs --check`. The TypeScript host handles storage, network requests, signed authorization and localized text. Each synchronous call uses fresh WASI memory and returns a small decision or JSON value.
+
 ## Run locally
 
 This section is for Blasto developers working in this repository.
