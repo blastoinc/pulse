@@ -9,6 +9,9 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PulseDO"] }]
   // ,"send_email": [{ "name": "EMAIL" }]
   // ,"r2_buckets": [{ "binding": "R2_BUCKET", "bucket_name": "blasto-pulse" }]
+  // Optional Cloudflare Turnstile. Add TURNSTILE_SITE_KEY to vars and set the
+  // TURNSTILE_SECRET_KEY secret. Leave both unset to disable bot checks. TURNSTILE_REQUIRED=true
+  // fails closed if either key is missing.
   // Shared sign-in with Blasto Core. Add CORE_SSO_URL and CORE_SSO_CLIENT_ID to vars and set the
   // CORE_SSO_CLIENT_SECRET secret. The service binding is optional. Use the name of your Core Worker:
   // ,"services": [{ "binding": "CORE", "service": "<core-worker>" }]

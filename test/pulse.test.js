@@ -1017,3 +1017,113 @@ test("public waitlist validates, permits CORS and forwards only public fields", 
     { name: "Ada", email: owner.email, company: "", use_case: "", language: "es", source: "pulse" },
   ]));
 });
+
+const turnstileKeys = {
+  TURNSTILE_SITE_KEY: "site-key",
+  TURNSTILE_SECRET_KEY: "secret-key",
+};
+const siteverify = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+
+function mockTurnstile(t, result) {
+  const state = {
+    success: true,
+    hostname: "pulse.blasto.dev",
+    ...result,
+  };
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const href = String(url);
+    if (href === siteverify) {
+      const body = Object.fromEntries(new URLSearchParams(init.body));
+      assert.equal(body.secret, "secret-key");
+      return Response.json(state);
+    }
+    if (href === "https://admin.blasto.dev/api/v1/waitlist")
+      return Response.json({ ok: true, data: { request: { id: "entry", status: "pending" } } });
+    throw new Error("unexpected fetch " + href);
+  });
+  return state;
+}
+
+test("Turnstile stays off when keys are unset", async () => {
+  const { app, call } = fixture();
+  const page = await app.fetch(new Request("https://pulse.blasto.dev/"));
+  const html = await page.text();
+  assert.equal(
+    page.headers.get("Content-Security-Policy"),
+    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  );
+  assert.match(html, /const turnstileSiteKey = ""/);
+  assert.doesNotMatch(html, /site-key|secret-key/);
+  await call("auth/setup", { ...owner, invite_code: "TEST" });
+  await call("auth/login", owner);
+  await call("auth/forgot-password", owner);
+});
+
+test("Turnstile widget and CSP appear when a site key is configured", async () => {
+  const { app } = fixture(turnstileKeys);
+  const page = await app.fetch(new Request("https://pulse.blasto.dev/"));
+  const html = await page.text();
+  const csp = page.headers.get("Content-Security-Policy");
+  assert.match(html, /const turnstileSiteKey = "site-key"/);
+  assert.match(html, /https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js/);
+  assert.match(html, /cf-turnstile/);
+  assert.match(html, /data-action/);
+  assert.match(csp, /script-src 'unsafe-inline' https:\/\/challenges\.cloudflare\.com/);
+  assert.match(csp, /frame-src https:\/\/challenges\.cloudflare\.com/);
+  assert.match(csp, /connect-src 'self' https:\/\/challenges\.cloudflare\.com/);
+  assert.doesNotMatch(html, /secret-key/);
+});
+
+test("Turnstile accepts a valid token and rejects missing or invalid tokens", async (t) => {
+  const result = mockTurnstile(t, { action: "setup" });
+  const { app, call } = fixture(turnstileKeys);
+  await call("auth/setup", { ...owner, invite_code: "TEST" }, null, 400);
+  result.success = false;
+  await call("auth/setup", {
+    ...owner, invite_code: "TEST", "cf-turnstile-response": "bad",
+  }, null, 403);
+  result.success = true;
+  const { token } = await call("auth/setup", {
+    ...owner, invite_code: "TEST", "cf-turnstile-response": "ok",
+  });
+  result.action = "register";
+  await call("auth/register", { ...other, invite_code: "TEST" }, null, 400);
+  await call("auth/register", {
+    ...other, invite_code: "TEST", "cf-turnstile-response": "ok",
+  });
+  result.action = "login";
+  await call("auth/login", owner, null, 400);
+  await call("auth/login", { ...owner, "cf-turnstile-response": "ok" });
+  await call("auth/me", null, token);
+  await call("auth/logout", {}, token);
+  result.action = "forgot-password";
+  await call("auth/forgot-password", { email: owner.email }, null, 400);
+  assert.equal(app.client.outbox.length, 0);
+  await call("auth/forgot-password", {
+    email: owner.email, "cf-turnstile-response": "ok",
+  });
+  result.action = "login";
+  result.hostname = "evil.example";
+  await call("auth/login", { ...owner, "cf-turnstile-response": "ok" }, null, 403);
+  result.hostname = "pulse.blasto.dev";
+  result.action = "register";
+  await call("auth/login", { ...owner, "cf-turnstile-response": "ok" }, null, 403);
+});
+
+test("Turnstile protects waitlist posts and fails closed when partially configured", async (t) => {
+  mockTurnstile(t, { action: "waitlist" });
+  const enabled = fixture({ ...turnstileKeys, BLASTO_INVITE_SERVICE_SECRET: "fixture-secret" });
+  await enabled.call("v1/waitlist", { name: "Ada", email: owner.email }, null, 400);
+  await enabled.call("v1/waitlist", {
+    name: "Ada", email: owner.email, "cf-turnstile-response": "ok",
+  });
+  for (const env of [
+    { TURNSTILE_SITE_KEY: "site-key" },
+    { TURNSTILE_SECRET_KEY: "secret-key" },
+    { TURNSTILE_REQUIRED: "true" },
+  ]) {
+    const { call } = fixture(env);
+    await call("auth/setup", { ...owner, invite_code: "TEST" }, null, 403);
+    await call("waitlist", { name: "Ada", email: owner.email }, null, 403);
+  }
+});

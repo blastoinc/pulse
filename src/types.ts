@@ -19,6 +19,12 @@ export interface Config {
   VIBE_URL?: string;
   VIBE_API_TOKEN?: string;
   BLASTO_LOCAL_MODE?: string;
+  /** Public Turnstile site key. Leave unset with TURNSTILE_SECRET_KEY to disable bot checks. */
+  TURNSTILE_SITE_KEY?: string;
+  /** Turnstile secret. Store as a Worker secret or server environment value. */
+  TURNSTILE_SECRET_KEY?: string;
+  /** Set to "true" to fail closed even when the Turnstile keys are missing. */
+  TURNSTILE_REQUIRED?: string;
   STORAGE_BACKEND?: string;
   licenseStatus?: () => LicenseStatus;
   beforeResearchCommit?: (request: Request) => Promise<Response | undefined>;

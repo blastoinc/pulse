@@ -102,6 +102,19 @@
     "accounts": "Linked by Core sub, then by email. Local setup, registration and password reset return 403.",
     "standalone": "Without CORE_SSO_URL, local accounts work as before"
   },
+  "turnstile": {
+    "optional": true,
+    "site_key": "TURNSTILE_SITE_KEY",
+    "secret": "TURNSTILE_SECRET_KEY",
+    "required": "TURNSTILE_REQUIRED",
+    "disabled": "When neither key is set and TURNSTILE_REQUIRED is not true, forms work without a token and no widget is rendered",
+    "enforced": "When both keys are set, or TURNSTILE_REQUIRED is true, browser auth and waitlist posts require a valid cf-turnstile-response. Partial configuration fails closed",
+    "siteverify": "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+    "checks": ["success === true", "hostname", "action"],
+    "actions": ["setup", "register", "login", "forgot-password", "reset-password", "waitlist"],
+    "errors": { "400": "Complete the bot check", "403": "Bot check failed" },
+    "excluded": ["OIDC/PKCE callback", "bearer-authenticated API calls", "logout"]
+  },
   "capabilities": [
     "invite_codes",
     "invite_only_signup",
@@ -235,7 +248,8 @@
       "authenticated": false,
       "cors": {"origin": "*", "preflight": "OPTIONS", "headers": ["Content-Type"]},
       "required": ["name", "email"],
-      "optional": ["company", "use_case", "language", "source"],
+      "optional": ["company", "use_case", "language", "source", "cf-turnstile-response"],
+      "turnstile_action": "waitlist",
       "produces": "application/json",
       "response_example": {"ok": true, "api_version": "1", "data": {"request": {"id": "example", "status": "pending"}}}
     },
@@ -245,7 +259,8 @@
       "authenticated": false,
       "cors": {"origin": "*", "preflight": "OPTIONS", "headers": ["Content-Type"]},
       "required": ["name", "email"],
-      "optional": ["company", "use_case", "language", "source"],
+      "optional": ["company", "use_case", "language", "source", "cf-turnstile-response"],
+      "turnstile_action": "waitlist",
       "produces": "application/json",
       "response_example": {"ok": true, "api_version": "1", "data": {"request": {"id": "example", "status": "pending"}}}
     },
@@ -253,6 +268,8 @@
       "method": "POST",
       "path": "/api/auth/setup",
       "required": ["email", "password", "invite_code"],
+      "optional": ["cf-turnstile-response"],
+      "turnstile_action": "setup",
       "invite_code_alias": "inviteCode",
       "invite_errors": {"400": "INVITE_REQUIRED", "404": "INVITE_INVALID", "410": ["INVITE_REVOKED", "INVITE_EXPIRED", "INVITE_EXHAUSTED"], "429": "RATE_LIMITED", "503": "INVITE_SERVICE_UNAVAILABLE"},
       "authenticated": false,
@@ -262,6 +279,8 @@
       "method": "POST",
       "path": "/api/auth/register",
       "required": ["email", "password", "invite_code"],
+      "optional": ["cf-turnstile-response"],
+      "turnstile_action": "register",
       "invite_code_alias": "inviteCode",
       "invite_errors": {"400": "INVITE_REQUIRED", "404": "INVITE_INVALID", "410": ["INVITE_REVOKED", "INVITE_EXPIRED", "INVITE_EXHAUSTED"], "429": "RATE_LIMITED", "503": "INVITE_SERVICE_UNAVAILABLE"},
       "authenticated": false,
@@ -271,6 +290,8 @@
       "method": "POST",
       "path": "/api/auth/login",
       "authenticated": false,
+      "optional": ["cf-turnstile-response"],
+      "turnstile_action": "login",
       "produces": "application/json",
       "core_sso": "Core checks the email or username and password, with an optional mfa_code"
     },
@@ -278,12 +299,16 @@
       "method": "POST",
       "path": "/api/auth/forgot-password",
       "authenticated": false,
+      "optional": ["cf-turnstile-response"],
+      "turnstile_action": "forgot-password",
       "produces": "application/json"
     },
     {
       "method": "POST",
       "path": "/api/auth/reset-password",
       "authenticated": false,
+      "optional": ["cf-turnstile-response"],
+      "turnstile_action": "reset-password",
       "produces": "application/json"
     },
     {
@@ -557,7 +582,7 @@
         "body",
         "keywords"
       ],
-      "app_version": "2026-12-23.2"
+      "app_version": "2026-12-24.1"
     },
     {
       "method": "POST",

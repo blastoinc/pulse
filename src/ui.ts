@@ -4,7 +4,7 @@ import { normalizeLanguage, type Language } from "./i18n/languages.ts";
 import { INTL_LOCALES } from "./i18n/locale-format.ts";
 import { formatLocalized } from "./i18n/datetime.ts";
 
-export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoError = "") {
+export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoError = "", turnstileSiteKey = "") {
   const t = (key: string) => translate(lang, key);
   // Fetch article text through the authenticated endpoint only.
   const uiCatalogs = JSON.stringify(catalogs, (key, value) =>
@@ -248,6 +248,9 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
       details {
         margin: 14px 0;
       }
+      .cf-turnstile {
+        margin: 12px 0;
+      }
       summary {
         padding: 8px 0;
       }
@@ -357,6 +360,8 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
       }
       syncLanguage();
       const ssoLogin = ${JSON.stringify(ssoLogin)}, ssoError = ${JSON.stringify(ssoError)};
+      const turnstileSiteKey = ${JSON.stringify(turnstileSiteKey)};
+      let turnstileLoading;
       if (ssoError) history.replaceState(null, "", "/");
       let currentTab, currentKey, authMode, pendingLanguage, sharedProject, setupDatabase;
       $("#language").onchange = async (event) => {
@@ -470,6 +475,43 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         "</label>";
       const canEdit = () => user?.role !== "viewer";
       const submit = (t) => '<button class="primary">' + t + "</button>";
+      const turnstileWidget = (action) =>
+        turnstileSiteKey
+          ? '<div class="cf-turnstile" data-sitekey="' +
+            esc(turnstileSiteKey) +
+            '" data-action="' +
+            action +
+            '"></div>'
+          : "";
+      function mountTurnstile() {
+        if (!turnstileSiteKey) return;
+        const render = () => {
+          for (const el of main.querySelectorAll?.(".cf-turnstile") ?? []) {
+            if (el.dataset.ready) continue;
+            el.dataset.ready = "1";
+            el.dataset.widgetId = globalThis.turnstile.render(el, {
+              sitekey: turnstileSiteKey,
+              action: el.dataset.action,
+            });
+          }
+        };
+        if (globalThis.turnstile) return render();
+        turnstileLoading ??= new Promise((resolve, reject) => {
+          const script = document.createElement("script");
+          script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+          script.async = true;
+          script.defer = true;
+          script.onload = resolve;
+          script.onerror = reject;
+          document.head.appendChild(script);
+        });
+        turnstileLoading.then(render).catch(() => {});
+      }
+      function resetTurnstile(form) {
+        const widget = form.querySelector?.(".cf-turnstile");
+        if (widget?.dataset.widgetId && globalThis.turnstile)
+          globalThis.turnstile.reset(widget.dataset.widgetId);
+      }
       const tabs = () => [
         t("discover"),
         t("opportunities"),
@@ -557,6 +599,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
             ? (ssoError ? '<p role="alert">' + t(ssoError) + "</p>" : "") +
               '<a class="button primary" href="' + ssoLogin + '">' + t("ssoLogin") + "</a></article>"
             : localAuth(mode, names, creating));
+        mountTurnstile();
       }
       function localAuth(mode, names, creating) {
         return '<form id="auth" data-mode="' +
@@ -569,6 +612,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
             ? ""
             : field(t("password"), "password", t("passwordHint"), "password")) +
           (creating ? field(t("inviteCode"), "invite_code") : "") +
+          turnstileWidget(mode) +
           submit(names[mode]) +
           "</form>" +
           (mode === "setup" && setupDatabase
@@ -578,6 +622,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
               '</summary><form id="waitlist">' +
               field(t("waitlistName"), "name") +
               field(t("email"), "email", t("exampleEmail"), "email") +
+              turnstileWidget("waitlist") +
               submit(t("joinWaitlist")) +
               '</form><a href="https://blasto.dev/#waitlist" target="_blank" rel="noopener noreferrer">' +
               t("waitlistSite") + "</a></details>"
@@ -1226,18 +1271,29 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         if (form.id.startsWith("trust-")) return trustSubmit(form, b);
         if (form.id === "ask") return ask(b.question);
         if (form.id === "waitlist") {
-          await api("v1/waitlist", { ...b, language: lang });
-          form.reset();
-          return notice(t("waitlistSent"));
+          try {
+            await api("v1/waitlist", { ...b, language: lang });
+            form.reset();
+            resetTurnstile(form);
+            return notice(t("waitlistSent"));
+          } catch (e) {
+            resetTurnstile(form);
+            throw e;
+          }
         }
         if (form.id === "auth") {
-          const mode = form.dataset.mode,
-            result = await api("auth/" + mode, { ...b, token: reset });
-          if (!result.user) {
-            notice(mode === "forgot-password" ? t("checkMail") : t("changed"));
-            return auth("login");
+          const mode = form.dataset.mode;
+          try {
+            const result = await api("auth/" + mode, { ...b, token: reset });
+            if (!result.user) {
+              notice(mode === "forgot-password" ? t("checkMail") : t("changed"));
+              return auth("login");
+            }
+            return signedIn(result.user);
+          } catch (e) {
+            resetTurnstile(form);
+            throw e;
           }
-          return signedIn(result.user);
         }
         if (form.id === "run") {
           notice(t("running"));

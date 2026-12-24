@@ -387,6 +387,17 @@ test("standalone mode keeps local accounts and hides shared sign-in", async (t) 
   assert.equal(globalThis.fetch.mock.callCount(), 0);
 });
 
+test("Turnstile does not gate Core PKCE callback or bearer calls", async (t) => {
+  const { request, signIn, call } = fixture(t, {
+    env: { TURNSTILE_SITE_KEY: "site-key", TURNSTILE_SECRET_KEY: "secret-key" },
+  });
+  const cookie = await signIn();
+  assert.equal((await call("auth/me", { cookie })).user.email, "ana@example.org");
+  await call("auth/login", { data: { email: "ana@example.org", password } }, 400);
+  const callback = await request("/api/auth/sso/callback?code=code&state=x");
+  assert.equal(callback.status, 400);
+});
+
 test("the sign-in page offers Core and signs out everywhere in both languages and themes", async (t) => {
   const { app, request, login } = fixture(t, { role: "viewer" });
   const { token } = await login();

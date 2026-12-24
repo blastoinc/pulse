@@ -53,6 +53,13 @@ import { translate } from "./i18n/catalog.ts";
 import { reportIncident, trustRoute, TrustFailure, type CoreLink } from "./trust.ts";
 import { html } from "./ui.ts";
 import { databaseSetup } from "./storage_options.ts";
+import {
+  clientIp,
+  pageCsp,
+  turnstileAction,
+  turnstileSiteKey,
+  verifyTurnstile,
+} from "./turnstile.ts";
 
 function json(body: object, status = 200, cookie?: string) {
   return Response.json(
@@ -189,15 +196,15 @@ export class PulseApp {
     const u = await Auth.lookup(this.db, req, true);
     lang = u?.preferred_language ?? lang;
     const login = coreOrigin(this.client.env) && LOGIN_PATH;
-    return new Response(html(lang, u?.preferred_language, login, error?.message), {
+    const siteKey = turnstileSiteKey(this.client.env);
+    return new Response(html(lang, u?.preferred_language, login, error?.message, siteKey), {
       status: error?.status ?? 200,
       headers: {
         "Cache-Control": "private, no-store",
         "Content-Language": lang,
         Vary: "Accept-Language, Cookie, Authorization",
         "Content-Type": "text/html; charset=utf-8",
-        "Content-Security-Policy":
-          "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        "Content-Security-Policy": pageCsp(siteKey),
       },
     });
   }
@@ -284,6 +291,13 @@ export class PulseApp {
       }
     }
     if (post && isWaitlist(p)) {
+      await verifyTurnstile(
+        b["cf-turnstile-response"],
+        this.client.env,
+        clientIp(req),
+        "waitlist",
+        url.hostname,
+      );
       const data = await this.client.waitlist({
         name: required(b.name),
         email: address(b.email),
@@ -300,6 +314,15 @@ export class PulseApp {
       /^\/api\/auth\/(setup|register|login|logout|forgot-password|reset-password)$/,
     );
     if (action && post) {
+      const expected = turnstileAction(action[1]);
+      if (expected)
+        await verifyTurnstile(
+          b["cf-turnstile-response"],
+          this.client.env,
+          clientIp(req),
+          expected,
+          url.hostname,
+        );
       const { cookie, ...result } = await this.auth.action(
         action[1],
         b,

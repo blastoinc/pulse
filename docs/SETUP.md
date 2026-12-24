@@ -64,6 +64,12 @@ Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Adm
 3. Run `npm run deploy` to apply migration v1 and deploy. Assign your domain as the Worker custom domain. Protect all entry points during owner setup, including any workers.dev URL.
 4. Check `GET /api/health`, finish setup, and review Settings / Setup. Connection checks indicate configuration. Run a sample research request and import to verify connectivity.
 
+## Optional Cloudflare Turnstile
+
+Leave `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` unset to keep browser forms working without a bot check. Set both to protect `#auth` login, register, setup and password reset, plus `#waitlist`. Store the secret with `npx wrangler secret put TURNSTILE_SECRET_KEY` on Workers, or in `.env` on a self-hosted server. Never commit the secret.
+
+When both keys are set, Pulse loads the Turnstile widget, sends `cf-turnstile-response` with the form and verifies the token with Cloudflare before login, invite redemption, password email or waitlist submission. Partial configuration fails closed. Set `TURNSTILE_REQUIRED=true` to require Turnstile even if a key is missing. Native apps that use system-browser Core PKCE sign-in, the OIDC callback and bearer-authenticated API calls stay unchanged.
+
 ## Shared sign-in with Blasto Core
 
 Set `CORE_SSO_URL` to let Blasto Core manage accounts, sign-in and permissions. Leave it unset to keep local accounts.

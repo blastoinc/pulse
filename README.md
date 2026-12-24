@@ -48,6 +48,8 @@ Pulse sends the code, email and product name to Blasto Admin at `ADMIN_API_URL`,
 
 Both `POST /api/auth/setup` and `POST /api/auth/register` accept `invite_code` or `inviteCode`. Public clients can submit JSON with `name` and `email` to `POST /api/v1/waitlist` or `POST /api/waitlist`. Both support credential-free CORS and return a pending request under `data.request`.
 
+Optional Cloudflare Turnstile is off unless `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are set. When enabled, browser auth and waitlist posts must include a valid `cf-turnstile-response`. See [setup](docs/SETUP.md#optional-cloudflare-turnstile).
+
 1. In **Discover**, describe a task, such as a clinic manager coordinating referrals. Choose lenses and identify the budget holder and available evidence.
 2. In **Opportunities**, filter by run or score. Try **Devil’s Advocate** to plan a seven-day test of the riskiest assumptions.
 3. Open a **Worksheet**, refine the suggested decisions, save and export Markdown. Each section counts once when it has a saved choice or a note.
