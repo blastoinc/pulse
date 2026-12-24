@@ -122,6 +122,9 @@
     "errors": { "400": "Complete the bot check", "403": "Bot check failed" },
     "excluded": ["OIDC/PKCE callback", "bearer-authenticated API calls", "logout"]
   },
+  "ui": {
+    "long_text": "Workflow, clarifying notes, Help questions and Trust payload or usage fields use multi-line textarea inputs with vertical resize. Industry, persona, URLs, names, emails, tokens, identifiers, dates and search stay single-line inputs."
+  },
   "capabilities": [
     "invite_codes",
     "invite_only_signup",
