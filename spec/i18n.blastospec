@@ -11,7 +11,8 @@
     "Prefer explicit account or device preferences, then negotiate device languages or Accept-Language by primary BCP-47 subtag, descending nonzero q and original order. Fall back to en.",
     "Synchronize html lang and ltr direction with the active language.",
     "Use Intl.DateTimeFormat for locale-aware English and Spanish dates and times. No hardcoded English-only dates or times or raw ISO display. Preserve calendar dates and wall times in UTC.",
-    "API v1 fields are backward-compatible and additive. Preserve timestamps, selection values and provenance."
+    "API v1 fields are backward-compatible and additive. Preserve timestamps, selection values and provenance.",
+    "Failed login, SSO, MFA, bot check and network errors appear as a localized high-contrast alert banner on every sign-in card."
   ],
   "api": {
     "GET /api/auth/me": "locale is the effective language. user.preferred_language is optional.",

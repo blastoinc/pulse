@@ -1127,3 +1127,101 @@ test("Turnstile protects waitlist posts and fails closed when partially configur
     await call("waitlist", { name: "Ada", email: owner.email }, null, 403);
   }
 });
+
+test("failed login shows a prominent red alert banner on every auth screen", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const { translate } = await import("../src/i18n/catalog.ts");
+  const { app, setup } = fixture();
+  await setup();
+  const base = "https://pulse.blasto.dev";
+  const html = await (await app.fetch(new Request(base))).text();
+  assert.match(html, /\.login-alert \{/);
+  assert.match(html, /background: #b91c1c/);
+  assert.match(html, /border: 3px solid #7f1d1d/);
+  assert.match(html, /\.login-alert strong \{[\s\S]*font-size: 18px/);
+
+  async function open(fetchImpl) {
+    const elements = {};
+    const banner = {
+      hidden: true,
+      innerHTML: "",
+      scrolled: false,
+      focused: false,
+      scrollIntoView() { this.scrolled = true; },
+      focus() { this.focused = true; },
+    };
+    const context = {
+      window: { addEventListener() {} },
+      history: { replaceState() {} },
+      location: { hash: "", search: "" },
+      scrollTo() {},
+      navigator: { languages: ["en"], language: "en" },
+      localStorage: { theme: "light" },
+      sessionStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      document: {
+        getElementById() { return null; },
+        querySelector: (key) => key === "#loginAlert" ? banner : (elements[key] ??= { value: "", innerHTML: "" }),
+        documentElement: { classList: { toggle() {} } },
+      },
+      FormData: class {
+        constructor(form) { this.form = form; }
+        *[Symbol.iterator]() { yield* Object.entries(this.form.fields ?? {}); }
+      },
+      fetch: fetchImpl ?? ((path, options) => app.fetch(new Request(base + path, options))),
+    };
+    await runInNewContext(html.split("<script>")[1].split("</script>")[0], context);
+    return { context, elements, banner };
+  }
+
+  const slot = (page) => {
+    assert.match(page, /id="loginAlert"/);
+    assert.match(page, /class="login-alert"/);
+    assert.match(page, /role="alert"/);
+    assert.match(page, /aria-live="assertive"/);
+  };
+  const submit = (context, mode, fields) => context.save({
+    id: "auth",
+    dataset: { mode },
+    fields,
+    querySelector() { return { dataset: {} }; },
+  });
+
+  const { context, elements, banner } = await open();
+  for (const dark of [true, false]) {
+    context.theme(dark);
+    for (const lang of ["en", "es"]) {
+      await elements["#language"].onchange({ target: { value: lang } });
+      for (const mode of ["login", "setup", "register", "forgot-password", "reset-password"]) {
+        context.auth(mode);
+        slot(elements.main.innerHTML);
+      }
+      context.auth("login");
+      await submit(context, "login", { email: owner.email, password: "incorrect" });
+      assert.equal(banner.hidden, false);
+      assert.equal(banner.scrolled, true);
+      assert.equal(banner.focused, true);
+      assert.match(banner.innerHTML, /login-alert-icon/);
+      assert.match(banner.innerHTML, /<strong>/);
+      assert.ok(banner.innerHTML.includes(translate(lang, "Invalid credentials")));
+      assert.doesNotMatch(banner.innerHTML, /#message|Failed to fetch|SQLITE|stack/i);
+    }
+  }
+
+  const network = await open(async () => { throw new TypeError("Failed to fetch"); });
+  await submit(network.context, "login", { email: owner.email, password: owner.password });
+  assert.equal(network.banner.hidden, false);
+  assert.ok(network.banner.innerHTML.includes(translate("en", "loginNetwork")));
+  assert.doesNotMatch(network.banner.innerHTML, /Failed to fetch/);
+
+  const bot = await open(async () => Response.json({
+    api_version: "1", error: translate("en", "Bot check failed"),
+  }, { status: 403 }));
+  await submit(bot.context, "login", { email: owner.email, password: owner.password });
+  assert.ok(bot.banner.innerHTML.includes(translate("en", "Bot check failed")));
+
+  const mfa = await open(async () => Response.json({
+    api_version: "1", error: translate("en", "ssoMfa"),
+  }, { status: 403 }));
+  await submit(mfa.context, "login", { email: owner.email, password: owner.password });
+  assert.ok(mfa.banner.innerHTML.includes(translate("en", "ssoMfa")));
+});

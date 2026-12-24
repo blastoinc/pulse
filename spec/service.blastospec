@@ -35,7 +35,8 @@
       "Prefer explicit account or device preferences, then negotiate device languages or Accept-Language by primary BCP-47 subtag, descending nonzero q and original order. Fall back to en.",
       "Synchronize html lang and ltr direction with the active language.",
       "Use Intl.DateTimeFormat for locale-aware English and Spanish dates and times. No hardcoded English-only dates or times or raw ISO display. Preserve calendar dates and wall times in UTC.",
-      "API v1 fields are backward-compatible and additive. Preserve timestamps, selection values and provenance."
+      "API v1 fields are backward-compatible and additive. Preserve timestamps, selection values and provenance.",
+      "Failed login, SSO, MFA, bot check and network errors appear as a localized high-contrast alert banner on every sign-in card."
     ],
     "api": {
       "GET /api/auth/me": "locale is the effective language. user.preferred_language is optional.",
@@ -101,6 +102,12 @@
     "bearer": "Pulse session tokens and Core access tokens issued to a client whose app is pulse",
     "accounts": "Linked by Core sub, then by email. Local setup, registration and password reset return 403.",
     "standalone": "Without CORE_SSO_URL, local accounts work as before"
+  },
+  "login_errors": {
+    "screens": ["setup", "login", "register", "forgot-password", "reset-password", "sso"],
+    "display": "Failed sign-in, SSO, MFA, bot check, and network or server errors render a high-contrast red alert banner on the login card",
+    "banner": { "role": "alert", "aria_live": "assertive", "scroll_into_view": true },
+    "messages": "Localized, helpful, and free of internal details"
   },
   "turnstile": {
     "optional": true,
@@ -337,7 +344,7 @@
       "path": "/api/auth/sso/callback",
       "authenticated": false,
       "requires": "CORE_SSO_URL",
-      "produces": "302 to / or the sign-in page with status 400, 403, 409 or 503"
+      "produces": "302 to / or the sign-in page with status 400, 403, 409 or 503 and a prominent login error banner"
     },
     {
       "method": "POST",
@@ -582,7 +589,7 @@
         "body",
         "keywords"
       ],
-      "app_version": "2026-12-24.1"
+      "app_version": "2026-12-24.2"
     },
     {
       "method": "POST",
