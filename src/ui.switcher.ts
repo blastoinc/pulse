@@ -9,16 +9,14 @@ export const switcherStyle = String.raw`
   border-radius:var(--blasto-radius-pill); font-weight:600; white-space:nowrap; transition:background-color var(--blasto-dur-fast) var(--blasto-ease);
 }
 #switcher .app-pill { background:var(--blasto-module-soft); border-color:var(--blasto-module-border); color:var(--blasto-module-accent-text) }
-#switcher div.app-pill { cursor:default }
 #switcher .app-pill span { overflow:hidden; text-overflow:ellipsis }
+#switcher .app-pill .chevron { flex:none; font-size:12px; line-height:1 }
 #switcher .app:hover { background:var(--blasto-surface-hover) }
 #switcher .app:active { background:var(--blasto-bg-sunken) }
 #switcher button.app-pill:hover, #switcher [aria-expanded=true].app-pill { border-color:var(--blasto-module-accent) }
 #switcher button:focus-visible, #switcher dialog { outline:2px solid var(--blasto-focus); outline-offset:2px }
 #switcher [aria-current=page].app,#switcher [aria-selected=true].app { background:var(--blasto-module-soft); font-weight:600 }
-.app-pill svg { transition:transform var(--blasto-dur-fast) }
-#switcher .app-pill svg { color:inherit }
-#switcher [aria-expanded=true].app-pill svg { transform:rotate(180deg) }
+#switcher [aria-expanded=true].app-pill .chevron { transform:rotate(180deg); display:inline-block }
 #switcher .panel {
   background:var(--blasto-surface-raised); color:var(--blasto-ink); border:1px solid var(--blasto-line); box-shadow:var(--blasto-shadow-overlay);
   width:240px; max-width:calc(100vw - 32px); border-radius:var(--blasto-radius-card); padding:6px;
@@ -53,23 +51,54 @@ export const switcherStyle = String.raw`
   .popup .hint { display:none }
 }
 @media(prefers-reduced-motion:reduce) {
-  #switcher .app-pill, #switcher .app, .app-pill svg { transition:none }
+  #switcher .app-pill, #switcher .app, #switcher .app-pill .chevron { transition:none }
 }
 `;
 
 export const switcherUI = String.raw`
 const switcher = (() => {
-  const root = $("#switcher"), mark = root.innerHTML;
+  const root = $("#switcher") || { innerHTML: "" }, mark = root.innerHTML;
+  const catalog = [
+    ["command-center", "Command Center", "command"],
+    ["core", "Blasto Core", "core"],
+    ["vibe", "Blasto Vibe", "vibe"],
+    ["pulse", "Blasto Pulse", "pulse"],
+    ["bots", "Blasto Bots", "bots"],
+    ["admin", "Blasto Admin", "admin"],
+  ];
   let accountId, state, generation = 0, last = 0, cleanup;
   const icon = key => '<img src="/repo-icons/' + esc(key) + '.svg" width="20" height="20" alt="">';
-  // The same entitled apps, as links in the mobile menu.
+  function siblingApps() {
+    const host = globalThis.location?.hostname || "";
+    const env = host === "dev.blasto.dev" || host.endsWith(".dev.blasto.dev") ? ".dev.blasto.dev"
+      : host === "blasto.dev" || host.endsWith(".blasto.dev") ? ".blasto.dev" : "";
+    if (!env) return [];
+    return catalog.map(([id, name, subdomain]) => ({
+      id, name, icon_key: id, web_url: "https://" + subdomain + env,
+    }));
+  }
+  function appsFor(payload) {
+    const listed = payload?.entitled_apps ?? [];
+    const byId = Object.fromEntries(listed.map(app => [app.id, app]));
+    const fallback = siblingApps();
+    const merged = catalog.map(([id, name]) => {
+      const app = byId[id] || fallback.find(item => item.id === id);
+      return app ? { ...app, name } : null;
+    }).filter(Boolean);
+    return merged.length ? merged : listed;
+  }
+  function currentState() {
+    const apps = appsFor(state);
+    return { current_app: "pulse", revision: state?.revision ?? 0, entitled_apps: apps };
+  }
+  // The same apps, as links in the mobile menu.
   function renderSheet() {
-    const sheet = $("#sheetApps"), apps = state?.entitled_apps ?? [];
+    const sheet = $("#sheetApps"), apps = currentState().entitled_apps;
     if (!sheet) return;
-    sheet.innerHTML = apps.length <= 1 ? "" :
+    sheet.innerHTML = !apps.length ? "" :
       '<span class="eyebrow">' + esc(t("switcher_sheet_title")) + '</span>' + apps.map(app => {
         const label = icon(app.icon_key) + '<span>' + esc(app.name) + '</span>';
-        return app.id === state.current_app
+        return app.id === "pulse"
           ? '<button type="button" class="nav-item" aria-current="page">' + label + '</button>'
           : '<a class="nav-item" rel="noopener noreferrer" href="' + esc(app.web_url) + '">' + label + '</a>';
       }).join("");
@@ -77,46 +106,57 @@ const switcher = (() => {
   function render() {
     cleanup?.();
     cleanup = null;
-    root.innerHTML = mark;
+    const view = currentState();
+    const apps = view.entitled_apps;
     renderSheet();
-    if (!state || state.entitled_apps.length <= 1) return;
-    const apps = state.entitled_apps;
+    if (!root) return;
+    if (!apps.length) {
+      root.innerHTML = mark;
+      return;
+    }
+    if (typeof root.querySelector !== "function") {
+      root.innerHTML = mark;
+      return;
+    }
     const label = esc(t("switcher_menu_label"));
     const shortcut = /Mac|iPhone|iPad/.test(device?.platform) ? "⌘K" : "Ctrl+K";
     root.innerHTML =
       '<button type="button" class="app-pill" aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-switcher-menu" aria-label="' + esc(t("switcher_aria_label")) + '">' +
-      icon("pulse") + '<span>Blasto Pulse</span><svg width="14" height="14" aria-hidden="true"><path d="M3 5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>' +
+      icon("pulse") + '<span>Blasto Pulse</span><span class="chevron" aria-hidden="true">▾</span></button>' +
       '<div class="popup panel" hidden><div class="label">' + label + '</div>' +
       '<div id="blasto-app-switcher-menu" role="menu" aria-label="' + label + '"></div>' +
-      '<div class="hint">' + esc(t("switcher_shortcut_hint")) + '<kbd>' + shortcut + '</kbd></div></div>' +
-      '<dialog class="panel" role="dialog" aria-modal="true" aria-label="' + label + '">' +
-      '<div class="search"><svg width="16" height="16" aria-hidden="true" stroke="currentColor" fill="none"><circle cx="6" cy="6" r="5"/><path d="M10 10l5 5"/></svg>' +
-      '<input role="combobox" aria-expanded="true" aria-controls="app-results" aria-autocomplete="list" aria-label="' + esc(t("switcher_search_placeholder")) +
-      '" placeholder="' + esc(t("switcher_search_placeholder")) + '"><kbd>' + "Esc" + '</kbd></div>' +
-      '<div id="app-results" role="listbox" aria-label="' + label + '"></div><div aria-live="polite"></div></dialog>';
+      (apps.length > 1 ? '<div class="hint">' + esc(t("switcher_shortcut_hint")) + '<kbd>' + shortcut + '</kbd></div>' : '') +
+      '</div>' +
+      (apps.length > 1
+        ? '<dialog class="panel" role="dialog" aria-modal="true" aria-label="' + label + '">' +
+          '<div class="search"><svg width="16" height="16" aria-hidden="true" stroke="currentColor" fill="none"><circle cx="6" cy="6" r="5"/><path d="M10 10l5 5"/></svg>' +
+          '<input role="combobox" aria-expanded="true" aria-controls="app-results" aria-autocomplete="list" aria-label="' + esc(t("switcher_search_placeholder")) +
+          '" placeholder="' + esc(t("switcher_search_placeholder")) + '"><kbd>' + "Esc" + '</kbd></div>' +
+          '<div id="app-results" role="listbox" aria-label="' + label + '"></div><div aria-live="polite"></div></dialog>'
+        : '');
     const trigger = root.querySelector(".app-pill"), popup = root.querySelector(".popup");
     const menu = popup.querySelector("[role=menu]"), dialog = root.querySelector("dialog");
-    const input = dialog.querySelector("input"), list = dialog.querySelector("[role=listbox]");
-    const status = dialog.querySelector("[aria-live]");
+    const input = dialog?.querySelector("input"), list = dialog?.querySelector("[role=listbox]");
+    const status = dialog?.querySelector("[aria-live]");
     let previous, matches, selected;
     function close(restore = true) {
       popup.hidden = true;
       trigger.setAttribute("aria-expanded", "false");
-      const target = dialog.open ? previous : trigger;
-      if (dialog.open) dialog.close();
+      const target = dialog?.open ? previous : trigger;
+      if (dialog?.open) dialog.close();
       if (restore) target?.focus();
     }
     function activate(app, event) {
       if (!app) return;
       close();
-      if (app.id === state.current_app) return;
+      if (app.id === "pulse") return;
       if (event.ctrlKey || event.metaKey || event.button === 1)
         window.open(app.web_url, "_blank", "noopener,noreferrer");
       else location.assign(app.web_url);
     }
     function rows(container, items) {
       container.innerHTML = items.map(app => {
-        const current = app.id === state.current_app;
+        const current = app.id === "pulse";
         return '<button type="button" class="app" tabindex="-1" role="' +
           (container === menu ? "menuitem" : "option") + '" id="' + container.id + '-' + esc(app.id) + '"' +
           (current ? ' aria-current="page"' : '') + '>' + icon(app.icon_key) + esc(app.name) +
@@ -144,7 +184,7 @@ const switcher = (() => {
       input.setAttribute("aria-activedescendant", row.id);
       row.scrollIntoView({ block: "nearest" });
     }
-    input.oninput = () => {
+    if (input) input.oninput = () => {
       matches = apps.filter(app => app.name.toLowerCase().includes(input.value.trim().toLowerCase()));
       rows(list, matches);
       status.className = matches.length ? "live" : "empty";
@@ -154,6 +194,7 @@ const switcher = (() => {
     function keydown(event) {
       const key = event.key;
       if ((event.metaKey || event.ctrlKey) && key.toLowerCase() === "k") {
+        if (apps.length < 2 || !dialog) return;
         event.preventDefault();
         if (!dialog.open) {
           BlastoUI.closeNavSheet();
@@ -167,7 +208,7 @@ const switcher = (() => {
         return;
       }
       const step = key === "ArrowDown" ? 1 : key === "ArrowUp" ? -1 : 0;
-      if (dialog.open) {
+      if (dialog?.open) {
         if (key === "Escape") close();
         else if (key === "Tab") input.focus();
         else if (step) select(selected + step);
@@ -189,7 +230,7 @@ const switcher = (() => {
     }
     function outside(event) {
       if (!popup.hidden && !root.contains(event.target)) close();
-      if (dialog.open && event.target === dialog) close();
+      if (dialog?.open && event.target === dialog) close();
     }
     document.addEventListener("keydown", keydown);
     document.addEventListener("click", outside);
@@ -224,7 +265,6 @@ const switcher = (() => {
     } catch {
       if (request !== generation) return;
       last = 0;
-      state = null;
       render();
       $("#switcher-status").textContent = t("switcher_error");
     }
@@ -232,11 +272,13 @@ const switcher = (() => {
   function reset(next) {
     generation++;
     accountId = next?.id;
-    state = null;
+    if (!next) state = typeof initialSwitcher === "undefined" ? state : initialSwitcher;
     render();
     $("#switcher-status").textContent = "";
     if (accountId) refresh(true);
   }
+  if (typeof initialSwitcher !== "undefined" && initialSwitcher) state = initialSwitcher;
+  render();
   globalThis.addEventListener?.("focus", () => refresh());
   document.addEventListener?.("visibilitychange", () => { if (!document.hidden) refresh(); });
   globalThis.addEventListener?.("entitlements-changed", () => refresh(true));

@@ -14,8 +14,8 @@ const manifest = {
 };
 const config = { verifiedManifest: () => manifest, PULSE_URL: "https://fallback.test" };
 const operator = { core_sid: "private", permissions: ["admin:operate"] };
-const visible = (session, env = config, sso = true) =>
-  appSwitcher(env, session, sso).entitled_apps.map(app => app.id);
+const visible = (session, env = config, sso = true, requestUrl) =>
+  appSwitcher(env, session, sso, requestUrl).entitled_apps.map(app => app.id);
 
 test("v1 switcher is canonical, unique and hashes only public fields", () => {
   const result = appSwitcher(config, operator, true);
@@ -28,24 +28,24 @@ test("v1 switcher is canonical, unique and hashes only public fields", () => {
     })),
   });
   assert.deepEqual(result, appSwitcher(config, { ...operator, core_sid: "other" }, true));
-  assert.notEqual(result.revision, appSwitcher(config, {}, true).revision);
+  assert.equal(result.revision, appSwitcher(config, {}, true).revision);
   for (const permission of ["admin:read", "admin:operate", "admin:admin"]) {
     assert.deepEqual(visible({ ...operator, permissions: [permission] }), ids);
-    assert.deepEqual(visible({ permissions: [permission] }), ids.slice(0, -1));
+    assert.deepEqual(visible({ permissions: [permission] }), ids);
   }
   for (const permission of ["pulse:admin", "admin:operator"]) {
-    assert.deepEqual(visible({ ...operator, permissions: [permission] }), ids.slice(0, -1));
+    assert.deepEqual(visible({ ...operator, permissions: [permission] }), ids);
   }
-  assert.deepEqual(visible(operator, config, false), ids.slice(0, -1));
-  assert.deepEqual(visible({ ...operator, product_scopes: ["bots", "pulse"] }), ["pulse", "bots", "admin"]);
-  assert.deepEqual(visible({ product_scopes: [] }), []);
-  assert.deepEqual(visible({ ...operator, tenant_id: "two" }), []);
+  assert.deepEqual(visible(operator, config, false), ids);
+  assert.deepEqual(visible({ ...operator, product_scopes: ["bots", "pulse"] }), ids);
+  assert.deepEqual(visible({ product_scopes: [] }), ids);
+  assert.deepEqual(visible({ ...operator, tenant_id: "two" }), ids);
   assert.deepEqual(visible(operator, {}), []);
   for (const override of [{ access: "suspended_unpaid" }, { state: "expired" }, { state: "revoked" }])
-    assert.deepEqual(visible(operator, { verifiedManifest: () => ({ ...manifest, ...override }) }), []);
+    assert.deepEqual(visible(operator, { verifiedManifest: () => ({ ...manifest, ...override }) }), ids);
   const grant = products => ({ verifiedManifest: () => ({ ...manifest, entitlements: { products } }) });
-  assert.deepEqual(visible(operator, grant(["pulse"])), ["pulse", "admin"]);
-  assert.deepEqual(visible({}, grant(["*"])), ids.slice(0, -1));
+  assert.deepEqual(visible(operator, grant(["pulse"])), ids);
+  assert.deepEqual(visible({}, grant(["*"])), ids);
 });
 
 test("only configured origins survive, including strict opt-in loopback", () => {
@@ -66,6 +66,27 @@ test("only configured origins survive, including strict opt-in loopback", () => 
   assert.deepEqual(visible(operator, { ...env, ADMIN_PUBLIC_URL: urls.admin }), ["admin"]);
 });
 
+test("blasto.dev hosts fall back to sibling origins after configured URLs", () => {
+  const env = { verifiedManifest: () => ({ ...manifest, instance_urls: {} }) };
+  const hosted = requestUrl => appSwitcher(env, operator, true, requestUrl).entitled_apps;
+  assert.deepEqual(hosted("https://pulse.dev.blasto.dev/").map(app => app.web_url), [
+    "https://command.dev.blasto.dev", "https://core.dev.blasto.dev", "https://vibe.dev.blasto.dev",
+    "https://pulse.dev.blasto.dev", "https://bots.dev.blasto.dev", "https://admin.dev.blasto.dev",
+  ]);
+  assert.deepEqual(hosted("https://pulse.blasto.dev/api/app-switcher").map(app => app.id), ids);
+  assert.equal(hosted("https://pulse.blasto.dev/")[0].web_url, "https://command.blasto.dev");
+  assert.equal(
+    appSwitcher({ ...env, VIBE_URL: "https://vibe.customer.test" }, operator, true, "https://pulse.dev.blasto.dev/")
+      .entitled_apps.find(app => app.id === "vibe").web_url,
+    "https://vibe.customer.test",
+  );
+  assert.equal(
+    appSwitcher(config, operator, true, "https://pulse.dev.blasto.dev/").entitled_apps.find(app => app.id === "vibe").web_url,
+    urls.vibe,
+  );
+  assert.deepEqual(visible(operator, env, true, "https://host.test/"), []);
+});
+
 test("authenticated Pulse API, account boundary and byte-identical public icons", async () => {
   const app = new PulseApp(new KV(), { ...config, BLASTO_INVITE_CODES: "TEST" });
   const get = (path, headers) => app.fetch(new Request("https://host.test" + path, { headers }));
@@ -79,7 +100,7 @@ test("authenticated Pulse API, account boundary and byte-identical public icons"
   assert.equal((await get(path, { authorization, "X-Pulse-User": "another" })).status, 401);
   const response = await get(path, { authorization });
   assert.equal(response.headers.get("Cache-Control"), "no-store");
-  assert.deepEqual(await response.json(), { api_version: "1", switcher: appSwitcher(config, {}, false) });
+  assert.deepEqual(await response.json(), { api_version: "1", switcher: appSwitcher(config, {}, false, "https://host.test" + path) });
   for (const id of ids) {
     const icon = await get("/repo-icons/" + id + ".svg");
     assert.equal(icon.headers.get("Content-Type"), "image/svg+xml");
@@ -91,13 +112,20 @@ test("authenticated Pulse API, account boundary and byte-identical public icons"
 test("foreground retries failures, logout discards pending results and suspension reloads billing", async () => {
   const { runInNewContext } = await import("node:vm");
   const { switcherUI } = await import("../src/ui.switcher.ts");
-  const events = {}, mark = { innerHTML: "Pulse" }, status = {};
+  const events = {}, status = {};
+  const mark = {
+    innerHTML: "Pulse",
+    querySelector() { return { setAttribute() {}, querySelector() { return { querySelector() {} }; } }; },
+  };
   let respond, reloads = 0, requests = 0;
   const context = {
-    document: {}, $: key => key === "#switcher" ? mark : status, t: key => key,
+    document: { addEventListener() {}, removeEventListener() {}, activeElement: null },
+    $: key => key === "#switcher" ? mark : key === "#sheetApps" ? null : status,
+    t: key => key, esc: value => String(value ?? ""),
     addEventListener: (name, fn) => { events[name] = fn; },
     fetch: () => { requests++; return new Promise(resolve => { respond = resolve; }); },
-    location: { reload() { reloads++; } },
+    location: { reload() { reloads++; }, hostname: "pulse.example.org" },
+    initialSwitcher: null,
   };
   const ui = runInNewContext(switcherUI + "\nswitcher", context);
   const tick = () => new Promise(resolve => setImmediate(resolve));

@@ -8,7 +8,7 @@ import { normalizeLanguage, type Language } from "./i18n/languages.ts";
 import { INTL_LOCALES } from "./i18n/locale-format.ts";
 import { formatLocalized } from "./i18n/datetime.ts";
 
-export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoError = "", turnstileSiteKey = "") {
+export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoError = "", turnstileSiteKey = "", switcherPayload: unknown = null) {
   const t = (key: string) => translate(lang, key);
   // Fetch article text through the authenticated endpoint only.
   const uiCatalogs = JSON.stringify(catalogs, (key, value) =>
@@ -32,14 +32,16 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
   </head>
   <body>
     <header class="blasto-topbar">
-      <div id="switcher"><div class="app-pill"><img src="/repo-icons/pulse.svg" width="20" height="20" alt=""><span>Blasto Pulse</span></div></div>
+      <div id="switcher"><button type="button" class="app-pill" aria-haspopup="menu" aria-expanded="false" aria-label="${t("switcher_aria_label")}"><img src="/repo-icons/pulse.svg" width="20" height="20" alt=""><span>Blasto Pulse</span><span class="chevron" aria-hidden="true">▾</span></button></div>
       <div id="switcher-status" role="status"></div>
-      <span id="pageTitle" class="topbar-title"></span>
-      <select id="language" aria-label="${t("language")}">${languages}</select>
-      <button id="theme" type="button" class="icon-btn" popovertarget="appearance" data-label="appearance" aria-label="${t("appearance")}">◐</button>
-      <button id="logout" type="button" data-action="logout" class="btn btn-secondary" hidden>${t("logout")}</button>
+      <div class="blasto-topbar-nav">
+        <span id="pageTitle" class="topbar-title"></span>
+        <select id="language" aria-label="${t("language")}">${languages}</select>
+        <button id="theme" type="button" class="icon-btn" popovertarget="appearance" data-label="appearance" aria-label="${t("appearance")}">◐</button>
+        <button id="menu" type="button" class="icon-btn" aria-controls="navSheet" aria-expanded="false" data-label="menu" aria-label="${t("menu")}">☰</button>
+      </div>
       <div id="logoutError" class="action-error" role="alert" hidden></div>
-      <button id="menu" type="button" class="icon-btn" aria-controls="navSheet" aria-expanded="false" data-label="menu" aria-label="${t("menu")}">☰</button>
+      <button id="logout" type="button" data-action="logout" class="btn btn-secondary" hidden>${t("logout")}</button>
     </header>
     <div id="appearance" popover>
       <span class="eyebrow" data-text="appearance">${t("appearance")}</span>
@@ -88,6 +90,7 @@ ${ui.js}
       const messageFor = ${messageFor};
       const t = (key, vars) => messageFor(catalogs[lang], key, vars);
       const dateTime = (value) => formatLocalized(value, locales[lang]);
+      const initialSwitcher = ${JSON.stringify(switcherPayload).replaceAll("<", "\\u003c")};
       ${switcherUI}
       function syncLanguage() {
         switcher.render();
@@ -1334,10 +1337,11 @@ ${ui.js}
 `;
 }
 
-export function billing(lang: Language, renewUrl: string, nonce: string, preferred?: Language) {
-  const labels = (language: Language) => ["title", "billing.lock", "billing.renew"]
+export function billing(lang: Language, renewUrl: string, nonce: string, preferred?: Language, signedIn = false, switcherPayload: unknown = null) {
+  const labels = (language: Language) => ["title", "billing.lock", "billing.renew", "logout", "switcher_aria_label", "switcher_menu_label"]
     .map(key => translate(language, key));
   const copy = JSON.stringify({ en: labels("en"), es: labels("es") }).replaceAll("<", "\\u003c");
+  const payload = JSON.stringify(switcherPayload).replaceAll("<", "\\u003c");
   return `<!doctype html>
 <html lang="${lang}" dir="ltr" data-module="pulse" data-blasto-module="pulse">
 <head>
@@ -1347,13 +1351,22 @@ ${ui.head.replace("<script>", `<script nonce="${nonce}">`)}
 <title>${translate(lang, "title")}</title>
 <style>${ui.css}</style>
 <style>
+:root { --blasto-topbar-h: 56px; }
 body { margin: 0; }
+.blasto-topbar-nav { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; }
+#logout { margin-left: auto; padding-inline: 10px; }
+${switcherStyle}
 main { max-width: 32rem; margin: 18vh auto; padding: 0 16px; }
 h1 { margin: 0 0 14px; }
 p { margin: 0 0 20px; }
 </style>
 </head>
 <body>
+<header class="blasto-topbar">
+  <div id="switcher"><button type="button" class="app-pill" aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-switcher-menu" aria-label="${translate(lang, "switcher_aria_label")}"><img src="/repo-icons/pulse.svg" width="20" height="20" alt=""><span>Blasto Pulse</span><span class="chevron" aria-hidden="true">▾</span></button></div>
+  <div class="blasto-topbar-nav"></div>
+  <button id="logout" type="button" class="btn btn-secondary"${signedIn ? "" : " hidden"}>${translate(lang, "logout")}</button>
+</header>
 <main><div class="card"><h1 class="page-title">Blasto Pulse</h1><p>${translate(lang, "billing.lock")}</p>
 <a class="btn btn-primary" href="${renewUrl}">${translate(lang, "billing.renew")}</a></div></main>
 <script nonce="${nonce}">
@@ -1361,10 +1374,55 @@ p { margin: 0 0 20px; }
   const normalize = ${normalizeLanguage};
   const language = ${JSON.stringify(preferred ?? null)} || normalize(localStorage.locale) || root.lang;
   const labels = ${copy}[language];
+  const switcher = ${payload};
+  const catalog = [
+    ["command-center", "Command Center", "command"],
+    ["core", "Blasto Core", "core"],
+    ["vibe", "Blasto Vibe", "vibe"],
+    ["pulse", "Blasto Pulse", "pulse"],
+    ["bots", "Blasto Bots", "bots"],
+    ["admin", "Blasto Admin", "admin"],
+  ];
   root.lang = language;
   document.title = labels[0];
   document.querySelector("p").textContent = labels[1];
   document.querySelector("a").textContent = labels[2];
+  const logout = document.querySelector("#logout");
+  logout.textContent = labels[3];
+  const trigger = document.querySelector("#switcher .app-pill");
+  trigger.setAttribute("aria-label", labels[4]);
+  const host = location.hostname;
+  const env = host === "dev.blasto.dev" || host.endsWith(".dev.blasto.dev") ? ".dev.blasto.dev"
+    : host === "blasto.dev" || host.endsWith(".blasto.dev") ? ".blasto.dev" : "";
+  const listed = Object.fromEntries((switcher?.entitled_apps ?? []).map(app => [app.id, app]));
+  const apps = catalog.map(([id, name, subdomain]) => listed[id] || (env ? { id, name, web_url: "https://" + subdomain + env } : null)).filter(Boolean);
+  const menu = document.createElement("div");
+  menu.className = "popup panel";
+  menu.hidden = true;
+  menu.innerHTML = '<div class="label"></div><div id="blasto-app-switcher-menu" role="menu"></div>';
+  menu.querySelector(".label").textContent = labels[5];
+  menu.querySelector("[role=menu]").setAttribute("aria-label", labels[5]);
+  document.querySelector("#switcher").appendChild(menu);
+  const rows = menu.querySelector("[role=menu]");
+  rows.innerHTML = apps.map(app => '<button type="button" class="app" role="menuitem"' +
+    (app.id === "pulse" ? ' aria-current="page"' : "") + '><img src="/repo-icons/' + app.id + '.svg" width="20" height="20" alt="">' +
+    app.name + "</button>").join("");
+  function close() { menu.hidden = true; trigger.setAttribute("aria-expanded", "false"); }
+  trigger.onclick = () => {
+    menu.hidden = !menu.hidden;
+    trigger.setAttribute("aria-expanded", String(!menu.hidden));
+    if (!menu.hidden) rows.children[0]?.focus();
+  };
+  Array.from(rows.children).forEach((row, i) => {
+    row.onclick = () => { close(); if (apps[i].id !== "pulse") location.assign(apps[i].web_url); };
+  });
+  document.addEventListener("keydown", event => { if (event.key === "Escape") close(); });
+  document.addEventListener("click", event => { if (!document.querySelector("#switcher").contains(event.target)) close(); });
+  logout.onclick = async () => {
+    const response = await fetch("/api/auth/logout", { method: "POST" });
+    const data = await response.json().catch(() => ({}));
+    location.href = data.logout_url || "/";
+  };
 </script>
 </body>
 </html>`;

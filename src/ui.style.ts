@@ -1,8 +1,8 @@
 // Module styles for the page served by html(). They follow the vendored Blasto UI kit, which owns
 // the tokens, buttons, toasts, status strips and the nav sheet.
 export const style = String.raw`
-      /* The app-switcher contract keeps 48px on desktop. Phones use the shared 52px bar. */
-      @media (min-width: 768px) { :root { --blasto-topbar-h: 48px; } }
+      /* Unified Blasto top bar is 56px on every Pulse page. */
+      :root { --blasto-topbar-h: 56px; }
       body { margin: 0; }
       a { color: var(--blasto-accent-text); }
       input,
@@ -218,10 +218,13 @@ export const style = String.raw`
       .sources { gap: 6px; }
 
       /* Header, page navigation and the menu sheet */
+      .blasto-topbar-nav {
+        display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0;
+      }
       #language { width: auto; margin: 0 0 0 auto; min-height: 36px; padding: 0 8px; }
       #theme { margin: 0; font-size: 18px; }
       .blasto-topbar #theme { min-width: 40px; min-height: 40px; }
-      #logout { padding-inline: 10px; max-width: 46vw; }
+      #logout { padding-inline: 10px; max-width: 46vw; margin-left: auto; }
       #logoutError {
         position: absolute; top: 100%; right: 12px; width: min(420px, 100% - 24px);
         background: var(--blasto-surface-raised); box-shadow: var(--blasto-shadow-overlay);
@@ -274,7 +277,7 @@ export const style = String.raw`
       @media (max-width: 479px) {
         .blasto-topbar { gap: 4px; }
         /* Keep the Pulse icon and accessible name while making room for Sign out. */
-        .blasto-topbar:has(#logout:not([hidden])) #switcher .app-pill span {
+        .blasto-topbar:has(#logout:not([hidden])) #switcher .app-pill span:not(.chevron) {
           position: absolute; width: 1px; height: 1px; clip-path: inset(50%);
         }
       }

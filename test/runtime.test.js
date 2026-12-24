@@ -170,8 +170,19 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
     for (const theme of ["light", "dark"]) {
       const link = {}, text = {}, root = { lang: "en", style: {} };
       runInNewContext(script, {
-        document: { documentElement: root, querySelector: key => key === "a" ? link : text },
+        document: {
+          documentElement: root,
+          createElement() {
+            return { className: "", hidden: false, innerHTML: "", textContent: "",
+              querySelector() { return { textContent: "", setAttribute() {}, innerHTML: "", children: [] }; } };
+          },
+          querySelector: key => key === "a" ? link : key === "#logout" || String(key).includes("switcher")
+            ? { textContent: "", setAttribute() {}, appendChild() {}, contains() { return false; }, querySelector() { return { textContent: "", setAttribute() {}, innerHTML: "", children: [] }; } }
+            : text,
+          addEventListener() {},
+        },
         localStorage: { theme, locale: lang },
+        location: { hostname: "localhost", assign() {}, href: "" },
       });
       assert.equal(root.lang, lang);
       assert.equal(link.textContent, lang === "es" ? "Renovar licencia" : "Renew license");

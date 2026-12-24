@@ -208,7 +208,9 @@ export class PulseApp {
     lang = u?.preferred_language ?? lang;
     const login = coreOrigin(this.client.env) && LOGIN_PATH;
     const siteKey = turnstileSiteKey(this.client.env);
-    return new Response(html(lang, u?.preferred_language, login, error?.message, siteKey), {
+    const sso = !!coreOrigin(this.client.env);
+    return new Response(html(lang, u?.preferred_language, login, error?.message, siteKey,
+      appSwitcher(this.client.env, undefined, sso, req.url)), {
       status: error?.status ?? 200,
       headers: {
         "Cache-Control": "private, no-store",
@@ -357,7 +359,7 @@ export class PulseApp {
       const session = db.get<Session>(await Auth.key(req));
       if (!session || session.email !== u.email || session.revision !== u.revision)
         throw new Failure(401, "Sign in required");
-      return json({ switcher: appSwitcher(this.client.env, session, sso) });
+      return json({ switcher: appSwitcher(this.client.env, session, sso, req.url) });
     }
     // Viewers may read, ask Help and choose their own language and theme.
     const personal = theme || kind === "help" || (kind === "settings" &&

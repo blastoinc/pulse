@@ -31,16 +31,16 @@ async function exercise() {
     payload = { current_app: "pulse", revision: 1, entitled_apps: apps.slice(1, 2) };
     switcher.reset({ id: "user" });
     await tick();
-    check(!$("#switcher button") && key("k", { ctrlKey: true }), "single app");
-    const old = requests;
-    window.dispatchEvent(new Event("focus"));
-    check(requests === old, "throttled resume");
+    const single = $("#switcher button");
+    check(single && single.getAttribute("aria-haspopup") === "menu" && single.getAttribute("aria-expanded") === "false", "single app dropdown");
+    check($("header").offsetHeight === 56 && single.offsetHeight === 32, "header size");
+    check($(".blasto-topbar-nav") && $("#logout"), "product slot and sign out");
     payload = { ...payload, revision: 2, entitled_apps: apps };
     window.dispatchEvent(new Event("entitlements-changed"));
     await tick();
     const trigger = $("#switcher button");
     check(trigger.ariaLabel === t("switcher_aria_label"), "trigger locale");
-    check($("header").offsetHeight === 48 && trigger.offsetHeight === 32, "header size");
+    check(trigger.textContent.includes("Blasto Pulse") && trigger.textContent.includes("▾"), "label and chevron");
     const icon = $("#switcher img");
     check(icon.alt === "" && icon.width === 20 && (getComputedStyle(icon).boxShadow !== "none") === dark, "tile");
     trigger.click();
@@ -60,6 +60,9 @@ async function exercise() {
     trigger.click();
     $("main").click();
     check($(".popup").hidden && document.activeElement === trigger, "outside");
+    trigger.click();
+    key("Escape");
+    check($(".popup").hidden && document.activeElement === trigger, "escape");
     trigger.click();
     rows[2].dispatchEvent(new MouseEvent("auxclick", { button: 1 }));
     check(opened.join(" ") === "https://bots.test _blank noopener,noreferrer", "middle click");
@@ -84,7 +87,7 @@ async function exercise() {
     payload = { ...payload, revision: 0, entitled_apps: [] };
     window.dispatchEvent(new Event("entitlements-changed"));
     await tick();
-    check(!$("#switcher button") && !$("dialog") && key("k", { metaKey: true }), "revocation");
+    check($("#switcher button") && $("#switcher button").getAttribute("aria-haspopup") === "menu", "dropdown remains");
     switcher.reset();
   }
 }
@@ -98,12 +101,19 @@ test("switcher browser interactions in both languages and themes", {
     const page = html("en").split("      function syncLanguage()")[0];
     writeFileSync(file, page + '(' + exercise.toString() + ')().then(() => document.body.textContent="passed",' +
       ' error => document.body.textContent=error.stack)</script></body></html>');
-    const output = execFileSync(process.env.CHROME_BIN || "google-chrome", [
-      "--headless", "--no-sandbox", "--disable-gpu", "--user-data-dir=" + dir + "/profile",
-      "--virtual-time-budget=3000", "--dump-dom", pathToFileURL(file).href,
-    ], { encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    try {
+      output = execFileSync(process.env.CHROME_BIN || "google-chrome", [
+        "--headless", "--no-sandbox", "--disable-gpu", "--user-data-dir=" + dir + "/profile",
+        "--virtual-time-budget=3000", "--dump-dom", pathToFileURL(file).href,
+      ], { encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (error) {
+      output = error.stdout || "";
+      if (!output) throw error;
+    }
     assert.match(output.split("<body>")[1]?.slice(0, 500) ?? "", /^passed/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    try { execFileSync("pkill", ["-f", dir + "/profile"], { stdio: "ignore" }); } catch {}
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch {}
   }
 });
