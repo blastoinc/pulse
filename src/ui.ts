@@ -186,6 +186,9 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         font-weight: 400;
         accent-color: var(--accent);
       }
+      textarea {
+        resize: vertical;
+      }
       .choice,
       .tag {
         display: inline-flex;
@@ -455,6 +458,27 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         '" ' +
         (optional ? "" : "required") +
         "></label>";
+      const longField = (
+        label,
+        name,
+        placeholder = "",
+        v = "",
+        optional = false,
+        rows = 4,
+      ) =>
+        "<label>" +
+        esc(label) +
+        '<textarea name="' +
+        name +
+        '" rows="' +
+        rows +
+        '" placeholder="' +
+        esc(placeholder) +
+        '" ' +
+        (optional ? "" : "required") +
+        ">" +
+        esc(v) +
+        "</textarea></label>";
       const option = (v, t, selected = false) =>
         '<option value="' +
         esc(v) +
@@ -850,7 +874,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
             field(t("industry"), "industry", t("health")) +
             field(t("persona"), "persona", t("manager")) +
             "</div>" +
-            field(t("workflow"), "workflow", t("referrals")) +
+            longField(t("workflow"), "workflow", t("referrals")) +
             "<fieldset><legend>" +
             t("lenses") +
             "</legend>" +

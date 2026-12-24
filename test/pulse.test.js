@@ -162,6 +162,48 @@ test("deterministic domain research, history and counter-evidence", async () => 
   );
   await call("research/runs", { ...research, lenses: ["bad"] }, t, 400);
 });
+test("long workflow and notes persist from multi-line research fields", async () => {
+  const { call, setup } = fixture(),
+    token = await setup();
+  const workflow =
+    "Coordinating referrals across clinics\nwith after-hours handoff notes";
+  const notes = {
+    buyer: "Small practices need a written after-hours path\nbefore they will approve a purchase",
+  };
+  const { run } = await call(
+    "research/runs",
+    { ...research, workflow, notes },
+    token,
+    201,
+  );
+  assert.equal(run.workflow, workflow);
+  assert.equal(run.notes.buyer, notes.buyer);
+  const saved = await call("research/runs/" + run.id, null, token);
+  assert.equal(saved.run.workflow, workflow);
+  assert.equal(saved.run.notes.buyer, notes.buyer);
+  const listed = (await call("research/runs", null, token)).runs[0];
+  assert.equal(listed.workflow, workflow);
+  const { worksheet } = await call(
+    "worksheets",
+    { opportunity_id: saved.opportunities[0].id },
+    token,
+    201,
+  );
+  const planNotes = {
+    scope: "Keep the first release to referral intake\nand status updates",
+  };
+  await call(
+    "worksheets/" + worksheet.id,
+    { notes: planNotes },
+    token,
+    200,
+    "PATCH",
+  );
+  assert.equal(
+    (await call("worksheets/" + worksheet.id, null, token)).worksheet.notes.scope,
+    planNotes.scope,
+  );
+});
 test("Core routing, notifications and network fallback", async (t) => {
   const { call, setup, app } = fixture({
       CORE_URL: "https://core.blasto.dev",
@@ -373,6 +415,15 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
   );
   assert.equal(sessionStorage["pulse.help.other.en"], undefined);
   assert.match(elements.main.innerHTML, /Run research/);
+  assert.match(html, /textarea \{[^}]*resize: vertical/);
+  assert.match(
+    elements.main.innerHTML,
+    /<textarea name="workflow" rows="4" placeholder="Coordinating referrals" required>/,
+  );
+  assert.doesNotMatch(elements.main.innerHTML, /<input[^>]*name="workflow"/);
+  assert.match(elements.main.innerHTML, /<input type="text" name="industry"/);
+  assert.match(elements.main.innerHTML, /<input type="text" name="persona"/);
+  assert.match(elements.main.innerHTML, /<textarea rows="2" name="note-buyer"/);
   context.location.search = "?help=docs";
   assert.equal(context.helpTarget(), "docs");
   context.location.hash = "#help/assistant";
@@ -425,6 +476,13 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
         elements.main.innerHTML,
         lang === "es" ? /¿Quién aprueba una compra/ : /Who approves a purchase/,
       );
+      assert.match(
+        elements.main.innerHTML,
+        lang === "es"
+          ? /<textarea name="workflow" rows="4" placeholder="Coordinación de derivaciones" required>/
+          : /<textarea name="workflow" rows="4" placeholder="Coordinating referrals" required>/,
+      );
+      assert.match(elements.main.innerHTML, /<textarea rows="2" name="note-buyer"/);
       await context.page(1);
       assert.match(
         elements["#cards"].innerHTML,
@@ -444,6 +502,10 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
       assert.doesNotMatch(elements["#helpResults"].innerHTML, /doc-apps/);
       search.value = "";
       await context.page(4, "assistant");
+      assert.match(
+        elements["#helpPanel"].innerHTML,
+        /<textarea rows="3" name="question" maxlength="4000" required>/,
+      );
       querySelector("#ask textarea").focus = () => {};
       await context.ask(lang === "es" ? "puntuación" : "scoring");
       assert.match(elements["#helpPanel"].innerHTML, /data-action="citation" data-key="signals"/);
