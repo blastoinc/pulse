@@ -1,0 +1,40 @@
+export function locale(tag: string): string {
+    // Read the primary subtag without splitting, so long tags cannot exceed the list limit.
+    const value = tag.trim().toLowerCase();
+    let primary = "";
+    let i = 0;
+    while (i < value.length && value.charAt(i) !== "-" && primary.length <= 2) {
+        primary = primary + (value.charAt(i) ?? "");
+        i++;
+    }
+    return primary === "en" || primary === "es" ? primary : "";
+}
+
+// A switcher hostname consists of DNS labels with internal hyphens allowed.
+export function slug(label: string): boolean {
+    if (label.length === 0 || label.length > 63 || label.startsWith("-") || label.endsWith("-")) return false;
+    for (let i = 0; i < label.length; i++) {
+        const c = label.charAt(i) ?? "";
+        if (!"abcdefghijklmnopqrstuvwxyz0123456789-".includes(c)) return false;
+    }
+    return true;
+}
+
+export interface Access {
+    active: boolean;
+    sameTenant: boolean;
+    sharedLogin: boolean;
+    permissions: string[];
+    products: string[];
+    scopes: string[];
+}
+
+export function entitled(access: Access): string {
+    if (!access.active || !access.sameTenant) return "[]";
+    const apps = ["command-center", "core", "vibe", "pulse", "bots", "admin"];
+    const admin = access.sharedLogin && access.permissions.some(p =>
+        p === "admin:read" || p === "admin:operate" || p === "admin:admin");
+    return JSON.stringify(apps.filter(id => id === "admin" ? admin :
+        (access.products.includes("*") || access.products.includes(id)) &&
+        (access.scopes.includes("*") || access.scopes.includes(id))));
+}

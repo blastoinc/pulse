@@ -49,14 +49,27 @@
     }
   },
   "runtime": "Cloudflare Worker or Node 22 (native or Docker)",
+  "blasto": {
+    "entry": "blasto/main.blasto",
+    "modules": {
+      "blasto/routes.blasto": "Request classes, health, capability flags and recovery status",
+      "blasto/scoring.blasto": "Research lenses, offline artifact selection, signal validation, weighted scores, ranking, stress verdict and worksheet completion",
+      "blasto/validation.blasto": "Locale, DNS labels and tenant-scoped switcher entitlement decisions"
+    },
+    "target": "wasm32-wasip1",
+    "artifact": "generated/blasto/program.wasm",
+    "bridge": "src/blasto-runtime.ts instantiates isolated WASI Preview 1 commands with operation and input arguments, empty environment and 65536 bytes of result data. Storage, credentials and network calls remain in the host.",
+    "verification": ["npm run test:blasto", "npm run build:blasto", "test/blasto.test.js", "test/blasto-worker.test.js"]
+  },
   "distribution": {
     "policy": "compiled-only",
     "artifacts": {
-      "docker": "Minified pulse.mjs bundle",
-      "worker": "Minified Wrangler bundle"
+      "docker": "Minified pulse.mjs with embedded Blasto WASM",
+      "worker": "Minified Wrangler JavaScript and compiled Blasto WASM"
     },
     "excluded": [
       "src/",
+      "Blasto source files",
       "TypeScript files",
       "source maps"
     ],

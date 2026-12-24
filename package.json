@@ -2,13 +2,23 @@
   "name": "blasto-pulse",
   "private": true,
   "type": "module",
+  "imports": {
+    "#blasto-program": {
+      "pulse-bundle": "./src/blasto-bundle.mjs",
+      "workerd": "./src/blasto-program.ts",
+      "node": "./src/blasto-node.mjs",
+      "default": "./src/blasto-program.ts"
+    }
+  },
   "scripts": {
+    "build:blasto": "node scripts/build-blasto.mjs",
+    "test:blasto": "node scripts/build-blasto.mjs --test-only",
     "setup": "node scripts/setup.js",
     "dev": "npx wrangler dev",
     "deploy": "npx wrangler deploy --minify",
     "typecheck": "tsc --noEmit",
     "test:i18n": "node --test test/i18n.test.js",
-    "test": "node --test test/pulse.test.js test/switcher.test.js test/switcher-browser.test.js test/sso.test.js test/migrations.test.js test/runtime.test.js test/database.test.js"
+    "test": "node --test test/blasto.test.js test/pulse.test.js test/switcher.test.js test/switcher-browser.test.js test/sso.test.js test/migrations.test.js test/runtime.test.js test/database.test.js test/blasto-worker.test.js"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",

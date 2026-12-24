@@ -1,6 +1,6 @@
 # Blasto Pulse
 
-Read AGENTS.md for repository conventions and docs/SETUP.md for integration assumptions. The entry point is src/index.ts. Keep routing in src/app.ts, service calls in src/core_client.ts, account operations in src/auth.ts and deterministic planning logic in src/research.ts. The self-contained UI in src/ui.ts is served directly by PulseApp.
+Read AGENTS.md for repository conventions and docs/SETUP.md for integration assumptions. The entry point is src/index.ts. Worker application logic (including the routing, account, planning and validation rules already ported to blasto/*.blasto) belongs in the Blasto language, as described under Language Requirement below; src/app.ts, src/core_client.ts, src/auth.ts and src/research.ts remain the host modules that call it and handle I/O. The self-contained UI in src/ui.ts is served directly by PulseApp.
 
 Use test/pulse.test.js for offline regression coverage. Mock external calls and keep production credentials out of fixtures.
 
@@ -41,3 +41,6 @@ Keep the Core OpenID Connect client in src/core-sso.ts and match cloudflare/src/
 ## Core safety
 
 Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. It screens research prompts, including those from scheduled runs.
+
+## Language Requirement (Blasto Only)
+All Cloudflare Worker application logic in this repository must stay written in the **Blasto programming language** (`.blasto` source files compiled to `program.wasm`). Do not rewrite or regress Worker business logic back into TypeScript or JavaScript; keep TypeScript/JavaScript strictly limited to the minimal Cloudflare Worker / WASI runtime bridge and build/test tooling.

@@ -23,7 +23,7 @@ function verifyDockerfile() {
   assert.ok(copies.length === 1 && builds.has(source), "Runtime stage must copy only the bundled pulse.mjs");
 
   const bundle = builds.get(source).find(line => /^RUN\s.*\besbuild\b/i.test(line))?.split(/\s+/) ?? [];
-  for (const flag of ["--bundle", "--minify", "--outfile=pulse.mjs"])
+  for (const flag of ["--bundle", "--minify", "--loader:.wasm=binary", "--conditions=pulse-bundle", "--outfile=pulse.mjs"])
     assert.ok(bundle.includes(flag), `Dockerfile esbuild command must use ${flag}`);
   assert.ok(!bundle.some(flag => flag.startsWith("--sourcemap")), "Dockerfile must not generate source maps");
 }
@@ -46,8 +46,11 @@ function verifyWorkerBundle() {
       .filter(entry => entry.isFile())
       .map(entry => join(entry.parentPath, entry.name));
     assert.ok(files.some(file => /\.m?js$/.test(file)), "Worker output is missing the bundled JavaScript");
+    const wasm = files.filter(file => file.endsWith(".wasm"));
+    assert.equal(wasm.length, 1, "Worker must include the Blasto module");
+    assert.deepEqual(readFileSync(wasm[0]), readFileSync("generated/blasto/program.wasm"));
     for (const file of files) {
-      assert.doesNotMatch(file, /\.([cm]?ts|tsx|map)$/i, `Worker output contains ${file}`);
+      assert.doesNotMatch(file, /\.([cm]?ts|tsx|blasto|map)$/i, `Worker output contains ${file}`);
       assert.ok(!readFileSync(file, "utf8").includes("sourceMappingURL"), `${file} references a source map`);
     }
   } finally {

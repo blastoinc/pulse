@@ -1,0 +1,42 @@
+export interface Profile { lens: string; signals: u32[]; }
+
+export function profiles(): string {
+    const items: Profile[] = [
+        { lens: "pain_mining", signals: [90, 85, 68, 64, 89] },
+        { lens: "willingness_to_pay", signals: [73, 79, 94, 62, 88] },
+        { lens: "incumbent_weakness", signals: [81, 74, 82, 90, 71] },
+        { lens: "workflow_bottlenecks", signals: [84, 92, 75, 72, 82] },
+        { lens: "regulatory_shifts", signals: [92, 52, 86, 84, 61] }
+    ];
+    return JSON.stringify(items);
+}
+
+export function score(values: float[]): float {
+    if (values.length !== 5 || values.some(n => n < 0.0 || n > 100.0)) return -1.0;
+    const total = 30.0 * values[0] + 20.0 * values[1] + 20.0 * values[2]
+        + 15.0 * values[3] + 15.0 * values[4];
+    return Math.round(total / 100.0);
+}
+
+export function verdict(points: float): string {
+    return points >= 75.0 ? "proceed" : "hold";
+}
+
+export function completion(sections: boolean[]): u32 {
+    if (sections.length === 0) return 0;
+    const complete = sections.filter(done => done).length;
+    return (100 * complete + sections.length / 2) / sections.length;
+}
+
+export function rank(scores: u32[]): string {
+    return JSON.stringify(scores.sort().reverse());
+}
+
+export function artifact(domain: string): string {
+    if (["salud","sanidad","clínica","health","clinic","medical","hospital"].some(word => domain.includes(word))) return "referral records";
+    if (["banco","factura","finanzas","finance","bank","account","invoice"].some(word => domain.includes(word))) return "ledger entries";
+    if (["construcción","construction","building"].some(word => domain.includes(word))) return "change orders";
+    if (["comercio","retail","commerce"].some(word => domain.includes(word))) return "return requests";
+    if (["logística","logistics","freight"].some(word => domain.includes(word))) return "delivery manifests";
+    return "work records";
+}

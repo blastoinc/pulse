@@ -1,3 +1,4 @@
+import { invoke } from "./blasto-runtime.ts";
 import { translate, type catalogs } from "./i18n/catalog.ts";
 import type { Language } from "./i18n/languages.ts";
 import {
@@ -18,13 +19,9 @@ import {
   type Decisions,
 } from "./types.ts";
 
-export const lenses = [
-  "pain_mining",
-  "willingness_to_pay",
-  "incumbent_weakness",
-  "workflow_bottlenecks",
-  "regulatory_shifts",
-];
+const profiles: { lens: string; signals: number[] }[] = JSON.parse(invoke("profiles"));
+export const lenses = profiles.map(profile => profile.lens);
+
 function prompt(
   id: string,
   label: string,
@@ -94,7 +91,7 @@ export function input(b: Body): ResearchInput {
 export function score(b: Body): ScoreBreakdown {
   function signal(key: string) {
     const n = b[key] === undefined ? 50 : b[key];
-    if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || n > 100)
+    if (typeof n !== "number" || !Number.isFinite(n))
       throw new Failure(400, "Signals must be between 0 and 100");
     return n;
   }
@@ -103,21 +100,11 @@ export function score(b: Body): ScoreBreakdown {
     willingness_to_pay = signal("willingness_to_pay"),
     market_gap = signal("market_gap"),
     build_feasibility = signal("build_feasibility");
-  return {
-    pain_severity,
-    frequency,
-    willingness_to_pay,
-    market_gap,
-    build_feasibility,
-    pulse_score: Math.round(
-      (30 * pain_severity +
-        20 * frequency +
-        20 * willingness_to_pay +
-        15 * market_gap +
-        15 * build_feasibility) /
-        100,
-    ),
-  };
+  const pulse_score = Number(invoke("score", JSON.stringify([
+    pain_severity, frequency, willingness_to_pay, market_gap, build_feasibility,
+  ])));
+  if (pulse_score < 0) throw new Failure(400, "Signals must be between 0 and 100");
+  return { pain_severity, frequency, willingness_to_pay, market_gap, build_feasibility, pulse_score };
 }
 export function opportunity(
   b: Body,
@@ -165,62 +152,36 @@ const patterns = [
     "missing details trigger repeated follow-ups",
     "count reopened cases",
     "Check required fields",
-    90,
-    85,
-    68,
-    64,
-    89,
   ],
   [
     "Cost tracker",
     "manual corrections hide the cost of delays",
     "compare payroll hours with delay costs",
     "Estimate cost per delay",
-    73,
-    79,
-    94,
-    62,
-    88,
   ],
   [
     "Exception inbox",
     "rigid suite templates push exceptions into spreadsheets",
     "compare shadow sheets with system records",
     "Import exceptions from CSV",
-    81,
-    74,
-    82,
-    90,
-    71,
   ],
   [
     "Handoff monitor",
     "unclear ownership leaves work waiting between teams",
     "measure idle time between approvals",
     "Assign the next reviewer",
-    84,
-    92,
-    75,
-    72,
-    82,
   ],
   [
     "Policy change log",
     "new requirements invalidate old checklists",
     "review recent changes with a compliance lead",
     "Version checklists and capture sign-off",
-    92,
-    52,
-    86,
-    84,
-    61,
   ],
 ] as const satisfies readonly (readonly [
   MessageKey,
   MessageKey,
   MessageKey,
   MessageKey,
-  ...number[],
 ])[];
 export function generate(
   r: ResearchInput,
@@ -229,22 +190,12 @@ export function generate(
 ) {
   const label = (key: string) => translate(lang, key);
   const domain = r.industry + " " + r.workflow;
-  const artifact: MessageKey =
-    /salud|sanidad|clínica|health|clinic|medical|hospital/i.test(domain)
-      ? "referral records"
-      : /banco|factura|finanzas|finance|bank|account|invoice/i.test(domain)
-        ? "ledger entries"
-        : /construcción|construction|building/i.test(domain)
-          ? "change orders"
-          : /comercio|retail|commerce/i.test(domain)
-            ? "return requests"
-            : /logística|logistics|freight/i.test(domain)
-              ? "delivery manifests"
-              : "work records";
+  const artifact = invoke("artifact", domain.toLowerCase().replaceAll("\0", " "));
   const buyer = r.selections.buyer?.[0] ?? "Team lead";
   return r.lenses.map((l) => {
-    const [title, pain, metric, feature, a, b, c, d, e] =
-      patterns[lenses.indexOf(l)];
+    const index = lenses.indexOf(l);
+    const [title, pain, metric, feature] = patterns[index];
+    const [a, b, c, d, e] = profiles[index].signals;
     const vars = {
       workflow: r.workflow,
       persona: r.persona,
@@ -295,7 +246,7 @@ export function stress(o: Opportunity, lang: Language = "en"): StressTest {
     distribution_hurdles: [t("reach"), t("approval")],
     why_unsolved: t("unsolved"),
     validation_experiments: [t("days12"), t("days35"), t("days67")],
-    verdict: o.score.pulse_score >= 75 ? t("proceed") : t("hold"),
+    verdict: t(invoke("verdict", String(o.score.pulse_score))),
   };
 }
 export function worksheet(
@@ -319,13 +270,9 @@ export function worksheet(
     opportunity_id: o.id,
     sections,
     ...data,
-    completion_pct: Math.round(
-      (100 *
-        sections.filter(
-          (s) => data.selections[s.id]?.length || data.notes[s.id],
-        ).length) /
-        sections.length,
-    ),
+    completion_pct: Number(invoke("completion", JSON.stringify(
+      sections.map(s => !!(data.selections[s.id]?.length || data.notes[s.id])),
+    ))),
   };
 }
 export function markdown(w: PlanningWorksheet, lang: Language = "en") {

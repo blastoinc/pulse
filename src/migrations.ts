@@ -1,7 +1,8 @@
+import { discovery, invoke } from "./blasto-runtime.ts";
 import { Failure, id } from "./types.ts";
 
 export const version = "2026-12-22";
-export const capabilities = ["versioned_migrations", "crash_recovery_rollback"];
+export const capabilities = discovery.capabilities;
 const lockKey = "migration_locks:system",
   history = "schema_migrations:",
   snapshots = "system_snapshots:";
@@ -115,11 +116,7 @@ export class MigrationEngine {
       schema_version: this.applied().at(-1)?.version ?? 0,
       safe_mode,
       last_known_good_snapshot: this.db.get<string>("last_good") ?? null,
-      recovery_status: safe_mode
-        ? "safe_mode"
-        : this.locked
-          ? "running"
-          : "healthy",
+      recovery_status: invoke("recovery", JSON.stringify([safe_mode, this.locked])),
       watchdog: { crashes: this.crashes().length, threshold, window_ms },
     };
   }
@@ -133,11 +130,7 @@ export class MigrationEngine {
       pending: migrations
         .slice(applied.length)
         .map(({ version, name }) => ({ version, name })),
-      migration_status: !valid
-        ? "checksum_mismatch"
-        : applied.length < migrations.length
-          ? "pending"
-          : "current",
+      migration_status: invoke("migration", JSON.stringify([valid, applied.length < migrations.length])),
     };
   }
   private expected() {
