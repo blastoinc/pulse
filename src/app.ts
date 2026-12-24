@@ -65,7 +65,11 @@ import {
 
 function normalizeLanguage(tag: unknown): Language | null {
   if (typeof tag !== "string") return null;
-  const lang = invoke("locale", tag.trim().replaceAll("\0", "�"));
+  // Only the primary subtag matters; bound it before it reaches the WASI module.
+  const value = tag.trim().replaceAll("\0", "�").toLowerCase();
+  const dash = value.indexOf("-");
+  const primary = (dash < 0 ? value : value.slice(0, dash)).slice(0, 64);
+  const lang = invoke("locale", primary);
   return lang === "en" || lang === "es" ? lang : null;
 }
 

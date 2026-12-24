@@ -1,12 +1,10 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
-const local = "/tmp/blasto-worker-port-compiler/target/release/blasto";
-const compiler =
-  process.env.BLASTO_BIN || (existsSync(local) ? local : "blasto");
+const compiler = process.env.BLASTO_BIN || "blasto";
 const entry = "blasto/main.blasto";
 const target = ["--target", "wasm32-wasip1"];
 const output = "generated/blasto/program.wasm";

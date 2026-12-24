@@ -14,6 +14,10 @@ test("compiled Pulse commands isolate argv, stdout and failures", () => {
   assert.equal(invoke("completion", "[false,true,true]"), "67");
   assert.equal(invoke("artifact", "logística"), "delivery manifests");
   assert.equal(invoke("locale", "ES-MX"), "es");
+  // Long language tags must not exceed the compiled list limit.
+  assert.equal(invoke("locale", "en" + "-a".repeat(1100)), "en");
+  assert.equal(invoke("locale", "es" + "-a".repeat(1100)), "es");
+  assert.equal(invoke("locale", "fr" + "-a".repeat(1100)), "");
   assert.equal(invoke("hostname", "bad-.test"), "false");
   assert.throws(() => invoke("route", "/api/waitlist\0more"));
   assert.throws(() => invoke("score", "invalid"));
