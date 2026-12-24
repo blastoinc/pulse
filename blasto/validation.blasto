@@ -1,6 +1,9 @@
+import { isText, quote, raw, textOf } from "./json.blasto";
+import { clean, number } from "./text.blasto";
+
 export function locale(tag: string): string {
     // Read the primary subtag without splitting, so long tags cannot exceed the list limit.
-    const value = tag.trim().toLowerCase();
+    const value = clean(tag).toLowerCase();
     let primary = "";
     let i = 0;
     while (i < value.length && value.charAt(i) !== "-" && primary.length <= 2) {
@@ -8,6 +11,51 @@ export function locale(tag: string): string {
         i++;
     }
     return primary === "en" || primary === "es" ? primary : "";
+}
+
+// The supported language with the highest weight in an Accept-Language header.
+export function preferredLocale(header: string): string {
+    let best = "";
+    let weight = 0.0;
+    if (const all: string[] = header.split(",")) {
+        for (const item of all) {
+            let tag = "";
+            let score = 1.0;
+            let first = true;
+            let weighed = false;
+            if (const fields: string[] = item.split(";")) {
+                for (const field of fields) {
+                    const entry = clean(field);
+                    const at = entry.indexOf("=") ?? 0;
+                    if (first) {
+                        tag = field;
+                    } else if (!weighed && at > 0 && clean(entry.slice(0, i64(at))).toLowerCase() === "q") {
+                        score = number(quote(entry.slice(i64(at) + 1, i64(entry.length))), -1.0);
+                        weighed = true;
+                    }
+                    first = false;
+                }
+            } else {
+                score = -1.0;
+            }
+            const found = locale(tag);
+            if (found !== "" && score > weight && score <= 1.0) {
+                best = found;
+                weight = score;
+            }
+        }
+        return best;
+    } else {
+        return "";
+    }
+}
+
+export function languageOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "language.normalize" => quote(isText(raw(a, "tag")) ? locale(textOf(raw(a, "tag"))) : ""),
+        "language.accept" => quote(preferredLocale(textOf(raw(a, "header")))),
+        _ => ""
+    };
 }
 
 // A switcher hostname consists of DNS labels with internal hyphens allowed.

@@ -1,12 +1,16 @@
 // Blasto Core as the OpenID Connect provider. Matches cloudflare/src/idp.ts in blastoinc/core.
-import { endpoint } from "./core_client.ts";
-import { local, publicOrigin } from "./local.ts";
+// The rules are in blasto/sso.blasto. This module does the requests, cryptography and storage.
 import {
+  ask, bool, flags, list, mapOf, maybe, nullable, num, object, oneOf, pack, str, yes, type Answer,
+} from "./blasto-runtime.ts";
+import { passwordSize } from "./auth.ts";
+import { endpoint } from "./core_client.ts";
+import { publicOrigin, sessionCookie } from "./local.ts";
+import {
+  account,
   digest,
   Failure,
   id,
-  record,
-  required,
   type Body,
   type Config,
   type Session,
@@ -14,40 +18,24 @@ import {
   type Workspace,
 } from "./types.ts";
 
-export const LOGIN_PATH = "/api/auth/sso/login";
 export const STATE_COOKIE = "blasto_sso_state";
-const CALLBACK_PATH = "/api/auth/sso/callback";
-const LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout";
-const SCOPE = "openid profile email";
-const APP = "pulse";
-const DAY = 86400000;
-const CHECK_MS = 15000;
+const DAY_SECONDS = 86400;
 
-interface Access {
-  sub: string;
-  sid: string;
-  email: string;
-  permissions: string[];
-  product_scopes?: string[];
-  tenant_id?: string;
-  app_role: string;
-  exp: number;
-}
+const access = object({
+  sub: str, sid: str, email: str, permissions: list(str), product_scopes: maybe(list(str)),
+  tenant_id: maybe(str), app_role: str, exp: num,
+});
+type Access = Answer<typeof access>;
+const session = object({
+  email: str, expires: num, revision: num, core_sid: str, checked_at: num, permissions: list(str),
+  product_scopes: maybe(list(str)), tenant_id: maybe(str), app_role: str,
+});
 
-const failed = () => new Failure(400, "ssoFailed");
-const refused = () => new Failure(403, "ssoDenied");
-const unavailable = () => new Failure(503, "ssoUnavailable");
 const revokedKey = (sid: string) => "revoked_sid:" + sid;
+const failed = () => new Failure(400, "ssoFailed");
 
 /** The configured Core origin, or an empty string in standalone mode. */
 export const coreOrigin = (env: Config) => endpoint(env.CORE_SSO_URL?.trim());
-const clientId = (env: Config) => env.CORE_SSO_CLIENT_ID?.trim() || "pulse";
-
-// Lax lets the browser send these cookies after the redirect back from Core.
-export function setCookie(req: Request, env: Config, name: string, value: string, age: number) {
-  return name + "=" + value + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + age +
-    (local(req, env) && req.url.startsWith("http:") ? "" : "; Secure");
-}
 
 // Encoding
 
@@ -55,12 +43,15 @@ const base64url = (data: Uint8Array) =>
   btoa(String.fromCharCode(...data)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const decode = (text: string) =>
   Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-const parse = (part: string) => record(JSON.parse(new TextDecoder().decode(decode(part))));
+const parse = (part: string) => JSON.parse(new TextDecoder().decode(decode(part)));
 const random = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
 
 // Core requests
 
-async function call(env: Config, path: string, fields?: Record<string, string>) {
+interface Step { token?: string; code?: string; verifier?: string; origin?: string; username?: string; mfa_code?: string }
+async function call(env: Config, step: string, facts: Step = {}, password?: string) {
+  const { path, fields } = ask("sso.fields", { step, client: env.CORE_SSO_CLIENT_ID, ...facts },
+    object({ path: str, fields: maybe(mapOf(str)) }));
   const url = coreOrigin(env) + path;
   const secret = env.CORE_SSO_CLIENT_SECRET;
   const init: RequestInit = {
@@ -68,53 +59,43 @@ async function call(env: Config, path: string, fields?: Record<string, string>) 
     redirect: "manual",
     signal: AbortSignal.timeout(5000),
     body: fields && new URLSearchParams({
-      ...fields, client_id: clientId(env), ...(secret ? { client_secret: secret } : {}),
+      ...fields, ...(password ? { password } : {}), ...(secret ? { client_secret: secret } : {}),
     }),
   };
   try {
     const response = env.CORE ? await env.CORE.fetch(new Request(url, init)) : await fetch(url, init);
-    return { status: response.status, body: record(await response.json()) };
-  } catch {
-    throw unavailable();
-  }
+    const body: unknown = await response.json();
+    if (pack(body)) return { status: response.status, body: body as Body };
+  } catch { /* unreachable */ }
+  throw new Failure(503, "ssoUnavailable");
 }
 
-/** What a Core session or access token may do in Pulse now, or undefined without access. */
-async function introspect(env: Config, token: string): Promise<Access | undefined> {
-  const { status, body } = await call(env, "/introspect", { token, app: APP });
-  if (status !== 200) throw unavailable();
-  if (body.active !== true) return;
-  const { sub, sid } = body;
-  if (typeof sub !== "string" || !sub || typeof sid !== "string" || !sid) throw unavailable();
-  const permissions = Array.isArray(body.permissions)
-    ? body.permissions.filter((p): p is string => typeof p === "string") : [];
-  const app_role = typeof body.app_role === "string" ? body.app_role : "none";
-  if (body.core_role !== "owner" && app_role === "none" &&
-      !permissions.some((p) => p.startsWith("pulse:"))) return;
-  return {
-    sub, sid, permissions, app_role,
-    tenant_id: typeof body.tenant_id === "string" ? body.tenant_id : undefined,
-    product_scopes: body.product_scopes == null ? undefined :
-      Array.isArray(body.product_scopes) ? body.product_scopes.filter((p): p is string => typeof p === "string") : [],
-    // Core accounts can have a username only. Pulse needs an address as the account key.
-    email: (typeof body.email === "string" && body.email.trim() || sub + "@core.invalid").toLowerCase(),
-    exp: Number(body.exp) || 0,
-  };
+/** What a Core session or access token may do in Pulse now, or null without access. */
+async function introspect(env: Config, token: string) {
+  const { status, body } = await call(env, "introspect", { token });
+  // Lowercase here because Blasto changes only ASCII letters.
+  if (typeof body.email === "string") body.email = body.email.toLowerCase();
+  return ask("sso.access", { status, body: pack(body) }, nullable(access));
 }
 
-let jwks: { origin: string; expires: number; keys: Body[] } | undefined;
+let jwks: { origin: string; expires: number; keys: unknown[] } | undefined;
 async function signingKey(env: Config, kid: unknown) {
   const origin = coreOrigin(env);
-  const find = () => jwks?.origin === origin && jwks.expires > Date.now()
-    ? jwks.keys.find((key) => key.kid === kid && key.kty === "RSA") : undefined;
+  const find = () => {
+    if (jwks?.origin !== origin || jwks.expires <= Date.now()) return;
+    const index = ask("sso.key", {
+      kid, keys: jwks.keys.map(key => { const { kid, kty } = Object(key); return pack({ kid, kty }); }),
+    }, num);
+    return jwks.keys[index];
+  };
   if (!find()) {
-    const { status, body } = await call(env, "/.well-known/jwks.json");
-    if (status !== 200 || !Array.isArray(body.keys)) throw unavailable();
-    jwks = { origin, expires: Date.now() + 300000, keys: body.keys };
+    const { status, body } = await call(env, "keys");
+    ask("sso.exchange", { status: status === 200 && Array.isArray(body.keys) ? 200 : 503 }, yes);
+    jwks = { origin, expires: Date.now() + 300000, keys: body.keys as unknown[] };
   }
   const key = find();
   if (!key) throw failed();
-  return key as unknown as JsonWebKey;
+  return key as JsonWebKey;
 }
 
 /** The claims of a current token that Core signed for this client. */
@@ -122,16 +103,16 @@ async function verify(env: Config, token: string, typ: string) {
   try {
     const parts = token.split(".");
     const header = parse(parts[0]), claims = parse(parts[1]);
-    const now = Date.now() / 1000;
-    if (parts.length !== 3 || header.alg !== "RS256" || header.typ !== typ || "crit" in header ||
-        claims.iss !== coreOrigin(env) || claims.aud !== clientId(env) ||
-        !(Number(claims.exp) > now) || !(Number(claims.iat) <= now + 60)) throw failed();
+    ask("sso.claims", {
+      header: pack(header), claims: pack(claims), parts: parts.length, typ,
+      issuer: coreOrigin(env), client: env.CORE_SSO_CLIENT_ID, now: Date.now(),
+    }, yes);
     const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
     const key = await crypto.subtle.importKey(
       "jwk", await signingKey(env, header.kid), algorithm, false, ["verify"]);
     if (!await crypto.subtle.verify(algorithm, key, decode(parts[2]),
       new TextEncoder().encode(parts[0] + "." + parts[1]))) throw failed();
-    return claims;
+    return claims as Body;
   } catch (error) {
     throw error instanceof Failure && error.status === 503 ? error : failed();
   }
@@ -139,59 +120,51 @@ async function verify(env: Config, token: string, typ: string) {
 
 // Accounts and sessions. Every storage update below is synchronous after the last await.
 
-/** admin maps to owner, analyst to member and viewer to viewer, including custom grants and denials. */
-function roleFor(permissions: string[]): User["role"] {
-  if (permissions.includes("pulse:admin")) return "owner";
-  return permissions.includes("pulse:research") || permissions.includes("pulse:manage")
-    ? "member" : "viewer";
-}
-
+const change = object({
+  user: account, changed: bool, owner: bool, moved_from: maybe(str),
+  workspace: maybe(object({ id: str, owner_id: str, created_at: num })),
+});
 /** Create or update the Pulse account of a Core user. */
 function syncUser(db: SyncKvStorage, access: Access): User {
-  const { sub, email } = access;
-  const holder = db.get<User>("user:" + email);
-  const linked = holder?.core_sub === sub ? holder
-    : [...db.list<User>({ prefix: "user:" })].find(([, u]) => u.core_sub === sub)?.[1];
-  // An address linked to one Core account never moves to another.
-  if (!linked && holder?.core_sub) throw new Failure(409, "ssoConflict");
-  const role = roleFor(access.permissions);
-  const current = linked ?? holder;
-  let user: User;
-  if (current) {
-    user = { ...current, core_sub: sub, role, email: holder ? current.email : email };
-    if (user.email !== current.email) {
-      db.delete("user:" + current.email);
-      for (const [key, share] of [...db.list<{ email: string }>({ prefix: "share:" })]) {
-        if (share.email !== current.email) continue;
-        db.delete(key);
-        db.put(key.slice(0, -current.email.length) + email, { ...share, email });
-      }
+  const holder = db.get<User>("user:" + access.email);
+  const linked = holder?.core_sub === access.sub ? holder
+    : [...db.list<User>({ prefix: "user:" })].find(([, u]) => u.core_sub === access.sub)?.[1];
+  const plan = ask("sso.account", {
+    access: pack(access), holder: pack(holder), linked: pack(linked), owner: db.get("owner"),
+    id: id(), salt: id(), workspace_id: id(), now: Date.now(),
+  }, change);
+  const user: User = plan.user, old = plan.moved_from;
+  if (old) {
+    db.delete("user:" + old);
+    for (const [key, share] of [...db.list<{ email: string }>({ prefix: "share:" })]) {
+      if (share.email !== old) continue;
+      db.delete(key);
+      db.put(key.slice(0, -old.length) + user.email, { ...share, email: user.email });
     }
-  } else {
-    // The empty hash never matches a password.
-    user = { id: id(), email, salt: id(), hash: "", revision: 0, workspace_id: id(), role, core_sub: sub };
-    db.put<Workspace>("workspace:" + user.workspace_id, {
-      id: user.workspace_id, owner_id: user.id, created_at: Date.now(),
-    });
   }
-  if (JSON.stringify(user) !== JSON.stringify(current)) db.put("user:" + user.email, user);
-  if (role === "owner" && !db.get("owner")) db.put("owner", user.id);
+  if (plan.workspace) db.put<Workspace>("workspace:" + user.workspace_id, plan.workspace);
+  if (plan.changed) db.put("user:" + user.email, user);
+  if (plan.owner) db.put("owner", user.id);
   return user;
 }
 
-const grant = ({ sid, permissions, app_role, product_scopes, tenant_id }: Access) =>
-  ({ core_sid: sid, checked_at: Date.now(), permissions, app_role, product_scopes, tenant_id });
-
-function saveSession(db: SyncKvStorage, key: string, access: Access, expires: number) {
+function saveSession(db: SyncKvStorage, key: string, access: Access | null, expires: number) {
   // Core may have ended the session while it was being checked.
-  if (db.get(revokedKey(access.sid))) throw refused();
+  ask("sso.open", { access: !!access, revoked: !!access && !!db.get(revokedKey(access.sid)) }, yes);
   const now = Date.now();
-  for (const [old, session] of [...db.list<Session>({ prefix: "session:" })])
-    if (session.expires <= now) db.delete(old);
-  for (const [old, until] of [...db.list<number>({ prefix: "revoked_sid:" })])
-    if (until <= now) db.delete(old);
-  const user = syncUser(db, access);
-  db.put<Session>(key, { email: user.email, revision: user.revision, expires, ...grant(access) });
+  const ends = [
+    ...[...db.list<Session>({ prefix: "session:" })].map(([key, session]) => [key, session.expires] as const),
+    ...db.list<number>({ prefix: "revoked_sid:" }),
+  ];
+  for (let i = 0; i < ends.length; i += 1000) {
+    const batch = ends.slice(i, i + 1000);
+    const expired = ask("sso.expired", { now, times: batch.map(([, end]) => end) }, flags(batch.length));
+    batch.forEach(([key], n) => { if (expired[n]) db.delete(key); });
+  }
+  const user = syncUser(db, access!);
+  db.put<Session>(key, ask("sso.session", {
+    access: pack(access), email: user.email, revision: user.revision, expires, now,
+  }, session));
   return user;
 }
 
@@ -199,42 +172,49 @@ function saveSession(db: SyncKvStorage, key: string, access: Access, expires: nu
 async function openSession(db: SyncKvStorage, env: Config, sid: string) {
   const token = id() + id(), key = "session:" + (await digest(token));
   const access = await introspect(env, sid);
-  if (!access) throw refused();
-  return { token, user: saveSession(db, key, access, Date.now() + DAY) };
+  return { token, user: saveSession(db, key, access, Date.now() + DAY_SECONDS * 1000) };
 }
 
 /** Check a stored session with Core at most every 15 seconds. An outage throws and keeps it. */
 export async function validateSession(db: SyncKvStorage, key: string, env: Config) {
-  const session = db.get<Session>(key);
-  const sid = session?.core_sid;
-  if (!session || !sid || session.expires <= Date.now() || db.get(revokedKey(sid))) {
-    db.delete(key);
-    return false;
+  const state = (facts: object = {}) => {
+    const stored = db.get<Session>(key);
+    return ask("sso.state", {
+      session: pack(stored), now: Date.now(), ...facts,
+      revoked: !!stored?.core_sid && !!db.get(revokedKey(stored.core_sid)),
+    }, oneOf("drop", "keep", "check", "renew"));
+  };
+  let next = state();
+  let access: Access | null = null;
+  if (next === "check") {
+    access = await introspect(env, db.get<Session>(key)!.core_sid!);
+    next = state({ answered: true, sid: access?.sid });
   }
-  if (Date.now() - (session.checked_at ?? 0) < CHECK_MS) return true;
-  const access = await introspect(env, sid);
-  // The user may have signed out while Core answered.
-  if (!access || !db.get(key) || db.get(revokedKey(sid))) {
+  if (next === "keep") return true;
+  if (next !== "renew" || !access) {
     db.delete(key);
     return false;
   }
   const user = syncUser(db, access);
-  db.put<Session>(key, { ...session, ...grant(access), email: user.email });
+  db.put<Session>(key, ask("sso.session", {
+    access: pack(access), email: user.email, now: Date.now(), session: pack(db.get<Session>(key)),
+  }, session));
   return true;
 }
 
 /** Accept a Core access token issued to a Pulse client and keep its result as a session. */
 export async function acceptBearer(db: SyncKvStorage, key: string, token: string, env: Config) {
-  let app: unknown;
-  try {
-    const parts = token.split(".");
-    if (parts.length === 3) app = parse(parts[1]).app;
-  } catch { /* not a token from Core */ }
+  const parts = token.split(".");
+  let claims: unknown;
+  try { claims = parse(parts[1]); } catch { /* not a token from Core */ }
   // Tokens for other apps must not work here. Core verifies the signature.
-  if (app !== APP) return false;
+  if (!ask("sso.audience", { parts: parts.length, claims: pack(claims) }, bool)) return false;
   const access = await introspect(env, token);
-  if (!access || access.exp * 1000 <= Date.now() || db.get(revokedKey(access.sid))) return false;
-  saveSession(db, key, access, access.exp * 1000);
+  const until = ask("sso.bearer", {
+    access: pack(access), now: Date.now(), revoked: !!access && !!db.get(revokedKey(access.sid)),
+  }, nullable(num));
+  if (until === null) return false;
+  saveSession(db, key, access, until);
   return true;
 }
 
@@ -243,75 +223,62 @@ export async function acceptBearer(db: SyncKvStorage, key: string, token: string
 export async function startLogin(req: Request, env: Config) {
   const state = random(), nonce = random(), verifier = random();
   const challenge = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-  const query = new URLSearchParams({
-    response_type: "code", client_id: clientId(env), redirect_uri: publicOrigin(req) + CALLBACK_PATH,
-    scope: SCOPE, state, nonce,
-    code_challenge: base64url(new Uint8Array(challenge)), code_challenge_method: "S256",
-  });
+  const { path, fields } = ask("sso.authorize", {
+    client: env.CORE_SSO_CLIENT_ID, origin: publicOrigin(req), state, nonce,
+    challenge: base64url(new Uint8Array(challenge)),
+  }, object({ path: str, fields: mapOf(str) }));
   return new Response(null, { status: 302, headers: {
-    Location: coreOrigin(env) + "/authorize?" + query,
+    Location: coreOrigin(env) + path + "?" + new URLSearchParams(fields),
     "Cache-Control": "no-store",
-    "Set-Cookie": setCookie(req, env, STATE_COOKIE, [state, nonce, verifier].join("."), 300),
+    "Set-Cookie": sessionCookie(req, env, STATE_COOKIE, [state, nonce, verifier].join("."), 300, true),
   } });
 }
 
 export async function handleCallback(req: Request, db: SyncKvStorage, env: Config) {
   const query = new URL(req.url).searchParams, code = query.get("code");
-  const saved = req.headers.get("cookie")?.match(/(?:^|;\s*)blasto_sso_state=([^;]+)/)?.[1];
-  const [state, nonce, code_verifier] = saved?.split(".") ?? [];
-  if (!code || !state || !nonce || !code_verifier || query.get("state") !== state) throw failed();
-  const { status, body } = await call(env, "/token", {
-    grant_type: "authorization_code", code, code_verifier, redirect_uri: publicOrigin(req) + CALLBACK_PATH,
-  });
-  if (status === 400) throw failed();
-  if (status !== 200) throw unavailable();
+  const { nonce, verifier } = ask("sso.callback", {
+    code, state: query.get("state"), cookie: req.headers.get("cookie"),
+  }, object({ nonce: str, verifier: str }));
+  const { status, body } = await call(env, "code", { code: code!, verifier, origin: publicOrigin(req) });
+  ask("sso.exchange", { status }, yes);
   const claims = await verify(env, String(body.id_token), "JWT");
-  if (claims.token_use !== "id" || claims.nonce !== nonce || typeof claims.sid !== "string") throw failed();
-  const { token } = await openSession(db, env, claims.sid);
+  const { token } = await openSession(db, env, ask("sso.identity", { claims: pack(claims), nonce }, str));
   const headers = new Headers({ Location: "/", "Cache-Control": "no-store" });
-  headers.append("Set-Cookie", setCookie(req, env, "pulse", token, DAY / 1000));
-  headers.append("Set-Cookie", setCookie(req, env, STATE_COOKIE, "", 0));
+  headers.append("Set-Cookie", sessionCookie(req, env, "pulse", token, DAY_SECONDS, true));
+  headers.append("Set-Cookie", sessionCookie(req, env, STATE_COOKIE, "", 0, true));
   return new Response(null, { status: 302, headers });
 }
 
 /** Email and password sign-in for older mobile and desktop clients. Core checks the password. */
 export async function passwordLogin(db: SyncKvStorage, env: Config, b: Body) {
-  const username = required(b.email ?? b.username), { password } = b;
-  if (typeof password !== "string" || !password || password.length > 1024)
-    throw new Failure(401, "Invalid credentials");
-  const { status, body } = await call(env, "/token", {
-    grant_type: "password", username, password, scope: SCOPE,
-    ...(b.mfa_code === undefined ? {} : { mfa_code: required(b.mfa_code) }),
-  });
-  if (body.error === "invalid_grant") throw new Failure(401, "Invalid credentials");
-  if (body.error === "access_denied") throw refused();
-  if (body.error === "mfa_required") throw new Failure(403, "ssoMfa");
-  if (status !== 200 || typeof body.sid !== "string") throw unavailable();
-  return openSession(db, env, body.sid);
+  const { email, username, mfa_code } = b;
+  const plan = ask("sso.password", { password_size: passwordSize(b), b: pack({ email, username, mfa_code }) },
+    object({ username: str, mfa_code: maybe(str) }));
+  const { status, body } = await call(env, "password", plan, b.password as string);
+  const { error, sid } = body;
+  return openSession(db, env, ask("sso.signin", { status, body: pack({ error, sid }) }, str));
 }
 
 export async function handleBackchannelLogout(req: Request, db: SyncKvStorage, env: Config) {
   const raw = await req.text();
-  if (raw.length > 64000) throw new Failure(413, "Request too large");
+  ask("route.body", { length: raw.length, valid: true }, yes);
   const claims = await verify(env, new URLSearchParams(raw).get("logout_token") ?? "", "logout+jwt");
-  const events = claims.events as Body | undefined;
-  if (!events?.[LOGOUT_EVENT] || "nonce" in claims || typeof claims.sid !== "string" || !claims.sid)
-    throw failed();
+  const sid = ask("sso.event", { claims: pack(claims) }, str);
   // Pulse sessions last a day at most, so the marker outlives them.
-  db.put(revokedKey(claims.sid), Date.now() + DAY);
+  db.put(revokedKey(sid), ask("sso.marker", { now: Date.now() }, num));
   return { ok: true };
 }
 
 /** End the Pulse session and its Core session. The browser then opens logout_url to end the Core cookie. */
-export async function revokeAndLogout(db: SyncKvStorage, key: string, env: Config, origin: string) {
+export async function revokeAndLogout(db: SyncKvStorage, key: string, env: Config, req: Request) {
   const sid = key ? db.get<Session>(key)?.core_sid : undefined;
   if (key) db.delete(key);
   if (sid) {
-    db.put(revokedKey(sid), Date.now() + DAY);
-    await call(env, "/revoke", { token: sid }).catch(() => console.error("Core session revocation failed"));
+    db.put(revokedKey(sid), ask("sso.marker", { now: Date.now() }, num));
+    await call(env, "revoke", { token: sid }).catch(() => console.error("Core session revocation failed"));
   }
   return {
     ok: true,
-    logout_url: coreOrigin(env) + "/logout?post_logout_redirect_uri=" + encodeURIComponent(origin + "/"),
+    logout_url: ask("sso.logout", { core: coreOrigin(env), origin: publicOrigin(req) }, str),
   };
 }

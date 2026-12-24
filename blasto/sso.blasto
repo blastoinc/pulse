@@ -1,0 +1,250 @@
+import {
+    Items, clock, either, failed, fault, flag, isText, list, merge, members, nullish, object, packed, pair, parts, quote, raw, text, textOf, texts,
+    whole, yes
+} from "./json.blasto";
+import { clean, cookie, number, required, uriText } from "./text.blasto";
+import { day } from "./auth.blasto";
+
+export function ssoFailed(): string {
+    return fault(400, "ssoFailed");
+}
+
+export function ssoRefused(): string {
+    return fault(403, "ssoDenied");
+}
+
+export function ssoUnavailable(): string {
+    return fault(503, "ssoUnavailable");
+}
+
+export function clientId(a: Map<string, string>): string {
+    const id = clean(text(a, "client"));
+    return id === "" ? "pulse" : id;
+}
+
+// The form fields for each Core request. The host adds a password or client secret last.
+export function ssoFields(a: Map<string, string>): string {
+    const step = text(a, "step");
+    const client = pair("client_id", quote(clientId(a)));
+    if (step === "keys") return `{"path":"/.well-known/jwks.json"}`;
+    if (step === "revoke") return object([pair("path", quote("/revoke")),
+        pair("fields", object([pair("token", raw(a, "token")), client]))]);
+    if (step === "introspect") return object([pair("path", quote("/introspect")),
+        pair("fields", object([pair("token", raw(a, "token")), pair("app", quote("pulse")), client]))]);
+    const code = step === "code" ? [pair("grant_type", quote("authorization_code")), pair("code", raw(a, "code")),
+        pair("code_verifier", raw(a, "verifier")), pair("redirect_uri", quote(text(a, "origin") + "/api/auth/sso/callback")), client]
+        : [pair("grant_type", quote("password")), pair("username", raw(a, "username")),
+            pair("scope", quote("openid profile email")), pair("mfa_code", raw(a, "mfa_code")), client];
+    return object([pair("path", quote("/token")), pair("fields", object(code))]);
+}
+
+export function textItems(raw: string): Items {
+    const all = parts(raw.startsWith("[") ? raw : "[]");
+    return { all: all.all.filter(isText).map(textOf) };
+}
+
+// What a Core session or access token may do in Pulse now, or null without access.
+export function accessView(a: Map<string, string>): string {
+    const body = packed(raw(a, "body"));
+    if (whole(a, "status") !== 200) return ssoUnavailable();
+    if (raw(body, "active") !== "true") return "null";
+    if (text(body, "sub") === "" || text(body, "sid") === "") return ssoUnavailable();
+    const permissions = textItems(raw(body, "permissions"));
+    const role = isText(raw(body, "app_role")) ? text(body, "app_role") : "none";
+    if (text(body, "core_role") !== "owner" && role === "none" && !permissions.all.some(p => p.startsWith("pulse:")))
+        return "null";
+    const scopes = textItems(raw(body, "product_scopes"));
+    const email = clean(text(body, "email"));
+    return object([pair("sub", raw(body, "sub")), pair("sid", raw(body, "sid")), pair("permissions", texts(permissions.all)),
+        pair("app_role", quote(role)), pair("tenant_id", isText(raw(body, "tenant_id")) ? raw(body, "tenant_id") : ""),
+        pair("product_scopes", nullish(raw(body, "product_scopes")) ? "" : texts(scopes.all)),
+        // Core accounts can have a username only. Pulse needs an address as the account key.
+        pair("email", quote((email === "" ? text(body, "sub") + "@core.invalid" : email).toLowerCase())),
+        pair("exp", `${number(raw(body, "exp"), 0.0)}`)]);
+}
+
+// The claims of a token that Core issued to this client. The host then checks the signature.
+export function tokenClaims(a: Map<string, string>): string {
+    const header = packed(raw(a, "header"));
+    const claims = packed(raw(a, "claims"));
+    const now = float(clock(a)) / 1000.0;
+    const valid = whole(a, "parts") === 3 && text(header, "alg") === "RS256" && raw(header, "typ") === raw(a, "typ")
+        && !header.has("crit") && text(claims, "iss") !== "" && raw(claims, "iss") === raw(a, "issuer")
+        && text(claims, "aud") === clientId(a) && number(raw(claims, "exp"), 0.0) > now
+        && number(raw(claims, "iat"), now + 61.0) <= now + 60.0;
+    return valid ? "true" : ssoFailed();
+}
+
+export function signingKey(a: Map<string, string>): string {
+    const keys = parts(raw(a, "keys"));
+    let i = 0;
+    for (const entry of keys.all) {
+        const key = packed(entry);
+        if (raw(key, "kid") === raw(a, "kid") && text(key, "kty") === "RSA") return `${i}`;
+        i++;
+    }
+    return "-1";
+}
+
+// admin maps to owner, analyst to member and viewer to viewer, including custom grants and denials.
+export function roleFor(permissions: string[]): string {
+    if (permissions.includes("pulse:admin")) return "owner";
+    return permissions.includes("pulse:research") || permissions.includes("pulse:manage") ? "member" : "viewer";
+}
+
+// Create or update the Pulse account of a Core user.
+export function syncAccount(a: Map<string, string>): string {
+    const access = packed(raw(a, "access"));
+    const holder = packed(raw(a, "holder"));
+    const held = !nullish(raw(a, "holder"));
+    const linked = held && raw(holder, "core_sub") === raw(access, "sub") ? raw(a, "holder") : raw(a, "linked");
+    // An address linked to one Core account never moves to another.
+    if (nullish(linked) && text(holder, "core_sub") !== "") return fault(409, "ssoConflict");
+    const permissions = list(raw(access, "permissions"));
+    const role = quote(roleFor(permissions.all));
+    const changes = new Map<string, string>();
+    changes.set("core_sub", raw(access, "sub"));
+    changes.set("role", role);
+    const owner = pair("owner", flag(role === "\"owner\"" && nullish(raw(a, "owner"))));
+    const current = packed(nullish(linked) ? raw(a, "holder") : linked);
+    if (raw(current, "id") !== "") {
+        const email = held ? raw(current, "email") : raw(access, "email");
+        changes.set("email", email);
+        let changed = false;
+        for (const [name, value] of changes) {
+            if (raw(current, name) !== value) changed = true;
+        }
+        return object([pair("user", merge(current, changes)), pair("changed", flag(changed)), owner,
+            pair("moved_from", email === raw(current, "email") ? "" : raw(current, "email"))]);
+    }
+    // The empty hash never matches a password.
+    return object([pair("changed", "true"), owner,
+        pair("user", object([pair("id", raw(a, "id")), pair("email", raw(access, "email")), pair("salt", raw(a, "salt")),
+            pair("hash", quote("")), pair("revision", "0"), pair("workspace_id", raw(a, "workspace_id")), pair("role", role),
+            pair("core_sub", raw(access, "sub"))])),
+        pair("workspace", object([pair("id", raw(a, "workspace_id")), pair("owner_id", raw(a, "id")),
+            pair("created_at", raw(a, "now"))]))]);
+}
+
+export function sharedSession(a: Map<string, string>): string {
+    const access = packed(raw(a, "access"));
+    const changes = new Map<string, string>();
+    for (const name of ["permissions", "app_role", "product_scopes", "tenant_id"]) changes.set(name, raw(access, name));
+    changes.set("core_sid", raw(access, "sid"));
+    changes.set("checked_at", raw(a, "now"));
+    changes.set("email", raw(a, "email"));
+    if (raw(a, "session") !== "") return merge(packed(raw(a, "session")), changes);
+    changes.set("revision", raw(a, "revision"));
+    changes.set("expires", raw(a, "expires"));
+    return merge(new Map<string, string>(), changes);
+}
+
+// Check a stored session with Core at most every 15 seconds.
+export function sharedState(a: Map<string, string>): string {
+    const session = packed(raw(a, "session"));
+    const now = clock(a);
+    if (text(session, "core_sid") === "" || whole(session, "expires") <= now || yes(a, "revoked")) return quote("drop");
+    // The user may have signed out while Core answered. The answer must be about the same session.
+    if (yes(a, "answered")) return quote(raw(a, "sid") === raw(session, "core_sid") ? "renew" : "drop");
+    const age = now - whole(session, "checked_at");
+    return quote(age >= 0 && age < 15000 ? "keep" : "check");
+}
+
+export function bearerState(a: Map<string, string>): string {
+    const access = packed(raw(a, "access"));
+    const until = number(raw(access, "exp"), 0.0) * 1000.0;
+    if (raw(access, "sid") === "" || yes(a, "revoked") || until <= float(clock(a))) return "null";
+    return `${Math.floor(until)}`;
+}
+
+export function authorizeUrl(a: Map<string, string>): string {
+    return object([pair("path", quote("/authorize")), pair("fields", object([
+        pair("response_type", quote("code")), pair("client_id", quote(clientId(a))),
+        pair("redirect_uri", quote(text(a, "origin") + "/api/auth/sso/callback")),
+        pair("scope", quote("openid profile email")), pair("state", raw(a, "state")), pair("nonce", raw(a, "nonce")),
+        pair("code_challenge", raw(a, "challenge")), pair("code_challenge_method", quote("S256"))]))]);
+}
+
+export function callbackState(a: Map<string, string>): string {
+    const saved = cookie(text(a, "cookie"), "blasto_sso_state");
+    if (const all: string[] = saved.split(".")) {
+        if (all.length < 3 || all.slice(0, 3).some(part => part === "") || text(a, "code") === "" || text(a, "state") !== all[0])
+            return ssoFailed();
+        return object([pair("nonce", quote(all[1])), pair("verifier", quote(all[2]))]);
+    } else {
+        return ssoFailed();
+    }
+}
+
+export function exchangeReply(status: i64): string {
+    return status === 400 ? ssoFailed() : status === 200 ? "true" : ssoUnavailable();
+}
+
+export function identity(a: Map<string, string>): string {
+    const claims = packed(raw(a, "claims"));
+    const valid = text(claims, "token_use") === "id" && text(claims, "nonce") !== ""
+        && raw(claims, "nonce") === raw(a, "nonce") && text(claims, "sid") !== "";
+    return valid ? raw(claims, "sid") : ssoFailed();
+}
+
+export function passwordPlan(a: Map<string, string>): string {
+    const b = packed(raw(a, "b"));
+    const username = required(either(raw(b, "email"), raw(b, "username")));
+    if (failed(username)) return username;
+    const size = whole(a, "password_size");
+    if (size < 1 || size > 1024) return fault(401, "Invalid credentials");
+    const code = raw(b, "mfa_code") === "" ? "" : required(raw(b, "mfa_code"));
+    return failed(code) ? code : object([pair("username", username), pair("mfa_code", code)]);
+}
+
+export function passwordReply(a: Map<string, string>): string {
+    const body = packed(raw(a, "body"));
+    const error = text(body, "error");
+    if (error === "invalid_grant") return fault(401, "Invalid credentials");
+    if (error === "access_denied") return ssoRefused();
+    if (error === "mfa_required") return fault(403, "ssoMfa");
+    return whole(a, "status") === 200 && isText(raw(body, "sid")) ? raw(body, "sid") : ssoUnavailable();
+}
+
+export function logoutEvent(claims: Map<string, string>): string {
+    const events = members(raw(claims, "events"));
+    const event = raw(events, "http://schemas.openid.net/event/backchannel-logout");
+    if (["", "null", "false", "0", "\"\""].includes(event) || claims.has("nonce") || text(claims, "sid") === "") return ssoFailed();
+    return raw(claims, "sid");
+}
+
+// Which of a batch of session and logout records have ended.
+export function expired(a: Map<string, string>): string {
+    const now = float(whole(a, "now"));
+    if (const times: float[] = JSON.parse(raw(a, "times"))) {
+        return "[" + times.map(end => flag(end <= now)).join(",") + "]";
+    } else {
+        return ssoUnavailable();
+    }
+}
+
+export function ssoOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "sso.fields" => ssoFields(a),
+        "sso.access" => accessView(a),
+        "sso.claims" => tokenClaims(a),
+        "sso.key" => signingKey(a),
+        "sso.account" => syncAccount(a),
+        "sso.session" => sharedSession(a),
+        "sso.state" => sharedState(a),
+        "sso.bearer" => bearerState(a),
+        "sso.open" => yes(a, "revoked") || !yes(a, "access") ? ssoRefused() : "true",
+        "sso.audience" => flag(whole(a, "parts") === 3 && text(packed(raw(a, "claims")), "app") === "pulse"),
+        "sso.authorize" => authorizeUrl(a),
+        "sso.callback" => callbackState(a),
+        "sso.exchange" => exchangeReply(whole(a, "status")),
+        "sso.identity" => identity(a),
+        "sso.password" => passwordPlan(a),
+        "sso.signin" => passwordReply(a),
+        "sso.event" => logoutEvent(packed(raw(a, "claims"))),
+        "sso.expired" => expired(a),
+        "sso.marker" => `${clock(a) + day()}`,
+        "sso.logout" => quote(text(a, "core") + "/logout?post_logout_redirect_uri=" + uriText(text(a, "origin") + "/")),
+        _ => ""
+    };
+}

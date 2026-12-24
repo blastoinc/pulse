@@ -1,65 +1,35 @@
-import { invoke } from "./blasto-runtime.ts";
+import {
+  ask, bool, list, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts,
+} from "./blasto-runtime.ts";
 import type { Config, Session } from "./types.ts";
 import icons from "./icons.json" with { type: "json" };
 
-const apps = [
-  ["command-center", "Command Center", "COMMAND_CENTER_URL", "blasto-command-center://"],
-  ["core", "Blasto Core", "CORE_URL", null],
-  ["vibe", "Blasto Vibe", "VIBE_URL", "blasto-vibe://"],
-  ["pulse", "Blasto Pulse", "PULSE_URL", "blasto-pulse://"],
-  ["bots", "Blasto Bots", "BOTS_URL", "blasto-bots://"],
-  ["admin", "Blasto Admin", "ADMIN_PUBLIC_URL", null],
-] as const;
+const appId = oneOf("command-center", "core", "vibe", "pulse", "bots", "admin");
+const addresses = object({
+  "command-center": maybe(str), core: maybe(str), vibe: maybe(str), pulse: maybe(str), bots: maybe(str), admin: maybe(str),
+});
 
 export function appIcon(path: string) {
-  const app = apps.find(([id]) => path === "/repo-icons/" + id + ".svg");
-  if (!app) return new Response(null, { status: 404 });
-  return new Response(icons[app[0]], { headers: {
-    "Content-Type": "image/svg+xml", "X-Content-Type-Options": "nosniff",
-    "Cache-Control": "public, max-age=86400",
-  } });
-}
-
-function origin(value: unknown, local: boolean) {
-  if (typeof value !== "string" ||
-      !/^https?:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::\d+)?\/?$/i.test(value)) return;
-  try {
-    const url = new URL(value);
-    if (url.protocol === "http:" &&
-        !(local && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/i.test(value))) return;
-    const host = url.hostname;
-    if (host.length > 253 || url.port === "0" ||
-        (!host.startsWith("[") && invoke("hostname", host) !== "true") ||
-        /(?:^|\.)(?:invalid|example\.(?:com|org|net))$/.test(host) ||
-        /(?:^|\.)(?:placeholder|change-?me|replace-?me|your-?domain|your-?host)(?:\.|$)/.test(host) ||
-        /^(?:example|0\.0\.0\.0|\[::\])$/.test(host)) return;
-    return url.origin;
-  } catch { return; }
+  const { id, headers } = ask("switcher.icon", { path },
+    object({ id: oneOf("", "command-center", "core", "vibe", "pulse", "bots", "admin"), headers: mapOf(str) }));
+  return id ? new Response(icons[id], { headers }) : new Response(null, { status: 404 });
 }
 
 export function appSwitcher(env: Config, session: Session, sso: boolean) {
   const manifest = env.verifiedManifest?.();
-  const entitled_apps = [];
-  if (manifest) {
-    const visible: string[] = JSON.parse(invoke("entitled", JSON.stringify({
-      active: manifest.access === "active" && ["active", "grace"].includes(manifest.state),
-      sameTenant: !session.tenant_id || session.tenant_id === manifest.tenant_id,
-      sharedLogin: sso && !!session.core_sid,
-      permissions: session.permissions ?? [],
-      products: manifest.entitlements.products.filter(p => typeof p === "string"),
-      scopes: session.product_scopes ?? ["*"],
-    })));
-    for (const [id, name, setting, uri_scheme] of apps) {
-      if (!visible.includes(id)) continue;
-      const configured = env[setting] || (id === "core" ? env.CORE_SSO_URL : undefined);
-      const web_url = origin(manifest.instance_urls?.[id] ?? configured, env.BLASTO_LOCAL_MODE === "true");
-      if (web_url) entitled_apps.push({ id, name, icon_key: id, web_url, uri_scheme, sso_handoff: sso });
-    }
-  }
-  // FNV-1a over public, ordered fields only.
-  const current_app = "pulse";
-  let revision = 2166136261;
-  for (const c of JSON.stringify({ current_app, entitled_apps }))
-    revision = Math.imul(revision ^ c.charCodeAt(0), 16777619) >>> 0;
-  return { current_app, revision, entitled_apps };
+  const { COMMAND_CENTER_URL, CORE_URL, CORE_SSO_URL, VIBE_URL, PULSE_URL, BOTS_URL, ADMIN_PUBLIC_URL } = env;
+  const written = ask("switcher.addresses", {
+    signed: pack(manifest?.instance_urls),
+    env: pack({ COMMAND_CENTER_URL, CORE_URL, CORE_SSO_URL, VIBE_URL, PULSE_URL, BOTS_URL, ADMIN_PUBLIC_URL }),
+  }, addresses);
+  const urls = Object.fromEntries(Object.entries(written).map(([id, url]) =>
+    [id, { ...urlFacts(url), ...pack({ written: url }) }]));
+  return ask("switcher.view", {
+    sso, licensed: !!manifest, manifest: pack(manifest), session: pack(session), urls: pack(urls), local: env.BLASTO_LOCAL_MODE,
+  }, object({
+    current_app: oneOf("pulse"), revision: num,
+    entitled_apps: list(object({
+      id: appId, name: str, icon_key: appId, web_url: str, uri_scheme: nullable(str), sso_handoff: bool,
+    })),
+  }));
 }

@@ -1,0 +1,349 @@
+import {
+    Items, cut, failed, flag, list, nullish, object, packed, pair, parts, quote, raw, text, textOf, texts, whole, yes
+} from "./json.blasto";
+import { clean, longer, only, required, strings, uriDecoded, uriText, value } from "./text.blasto";
+
+export function guardrails(): Items {
+    return { all: ["risk_tiers", "approvals", "hard_caps", "audit", "undo", "scoped_leases",
+        "secret_redaction", "kill_switch", "dry_run", "circuit_breakers"] };
+}
+
+export function trustError(status: i64, code: string): string {
+    return object([pair("error", object([pair("status", `${status}`), pair("code", quote(code))]))]);
+}
+
+export function trustDown(): string {
+    return trustError(502, "unavailable");
+}
+
+export function trustOff(): string {
+    return trustError(503, "unavailable");
+}
+
+export function trustInvalid(): string {
+    return trustError(400, "invalid_request");
+}
+
+// The guardrails that Core supports, or null when it has no compatible contract.
+export function discovered(a: Map<string, string>): string {
+    const block = packed(raw(a, "block"));
+    if (!yes(a, "ok") || text(a, "api_version") !== "2026-12-22" || text(block, "api_version") !== "v1"
+        || text(block, "base") !== "/api/trust") return "null";
+    const features = guardrails();
+    const all: string[] = [pair("api_version", quote("v1")), pair("base", quote("/api/trust"))];
+    for (const name of features.all) all.push(pair(name, flag(yes(block, name))));
+    return object(all);
+}
+
+export interface Ask { path: string; fields: string; query: string; body: string; rule: string; csv: boolean; }
+
+export function send(ask: Ask): string {
+    return object([pair("path", quote(ask.path)), pair("fields", texts(ask.fields.split(" "))),
+        pair("query", ask.query === "" ? "{}" : ask.query), pair("body", ask.body), pair("rule", quote(ask.rule)),
+        pair("csv", flag(ask.csv))]);
+}
+
+export function read(path: string, fields: string, query: string): string {
+    return object([pair("call", send({ path: path, fields: fields, query: query, body: "", rule: "", csv: false }))]);
+}
+
+export function write(path: string, fields: string, body: string): string {
+    return object([pair("call", send({ path: path, fields: fields, query: "", body: body, rule: "", csv: false }))]);
+}
+
+export function chosen(query: Map<string, string>, names: string): string {
+    const all: string[] = [];
+    const wanted: string[] = names.split(" ");
+    for (const name of wanted) {
+        if (text(query, name) !== "") all.push(pair(name, raw(query, name)));
+    }
+    return object(all);
+}
+
+export function has(flags: Map<string, string>, names: string): boolean {
+    const wanted: string[] = names.split(" ");
+    return wanted.every(name => yes(flags, name));
+}
+
+// An optional explanation, required for a reset or a resume.
+export function because(b: Map<string, string>, mandatory: boolean): string {
+    const given = value(raw(b, "reason"), "");
+    if (failed(given)) return given;
+    const reason = textOf(given);
+    if (longer(reason, 1000) || (mandatory && reason === "")) return trustInvalid();
+    return reason === "" ? "" : given;
+}
+
+export function refused(answer: string): boolean {
+    return failed(answer) || answer.startsWith("{");
+}
+
+export function trustReads(path: string, query: Map<string, string>, flags: Map<string, string>): string {
+    if (path === "breakers") return !has(flags, "circuit_breakers") ? trustOff() : object([pair("call",
+        send({ path: path, fields: "rules alerts", query: "", body: "", rule: "alerts", csv: false }))]);
+    if (path === "kill-switch") return has(flags, "kill_switch") ? read(path, "paused stops", "") : trustOff();
+    if (path === "caps") return has(flags, "hard_caps") ? read(path, "policies", "") : trustOff();
+    if (path === "usage") return has(flags, "hard_caps")
+        ? read(path, "headroom alerts frozen", chosen(query, "bot_id")) : trustOff();
+    if (path === "approvals") return has(flags, "approvals secret_redaction")
+        ? read(path, "approvals", `{"status":"pending","risk_tier":"high_risk"}`) : trustOff();
+    if (path === "audit" || path === "audit/export") {
+        if (!has(flags, "audit secret_redaction")) return trustOff();
+        const exporting = path === "audit/export";
+        const format = text(query, "format");
+        if (exporting && !["", "json", "csv"].includes(format)) return trustInvalid();
+        const names = "actor bot tenant action risk_tier surface from to q limit" + (exporting ? " format" : "");
+        return object([pair("call", send({ path: path, fields: "entries", query: chosen(query, names), body: "",
+            rule: "", csv: exporting && format === "csv" }))]);
+    }
+    return trustError(404, "not_found");
+}
+
+export function lowerWords(text: string, separator: string): boolean {
+    if (const halves: string[] = text.split(separator)) {
+        return halves.length === 2 && halves.every(half => half !== "" && only(half, "abcdefghijklmnopqrstuvwxyz_"));
+    } else {
+        return false;
+    }
+}
+
+// Verify a scoped lease, or preview an action after verifying any lease it uses.
+export function leased(path: string, b: Map<string, string>, flags: Map<string, string>): string {
+    const preview = path === "dry-run";
+    if (preview && !has(flags, "dry_run secret_redaction")) return trustOff();
+    const context: string[] = [pair("surface", quote("pulse"))];
+    for (const name of ["bot_id", "task_id", "store_id", "org_id"]) {
+        if (!nullish(raw(b, name))) {
+            const given = required(raw(b, name));
+            if (failed(given)) return given;
+            context.push(pair(name, given));
+        }
+    }
+    const action = preview ? required(raw(b, "action")) : "\"\"";
+    if (failed(action)) return action;
+    if (!nullish(raw(b, "risk_tier")) && !has(flags, "risk_tiers")) return trustOff();
+    let verify = "";
+    if (!preview || !nullish(raw(b, "lease_token"))) {
+        if (!has(flags, "scoped_leases")) return trustOff();
+        if (preview && !lowerWords(textOf(action), ".")) return trustInvalid();
+        const given = preview ? texts([textOf(action).replaceAll(".", ":")]) : strings(raw(b, "scopes"), "[]");
+        if (failed(given)) return given;
+        const scopes = list(given);
+        if (scopes.all.length === 0 || scopes.all.some(scope => !lowerWords(scope, ":"))) return trustInvalid();
+        if (nullish(raw(b, "bot_id")) || nullish(raw(b, "task_id"))) return trustInvalid();
+        const token = required(raw(b, "lease_token"));
+        if (failed(token)) return token;
+        context.push(pair("lease_token", token));
+        const body = object([object(context).slice(1, -1), pair("scopes", given)]);
+        verify = send({ path: "leases/verify", fields: "valid lease", query: "", body: body, rule: "valid", csv: false });
+        if (!preview) return object([pair("call", verify)]);
+    }
+    const body: string[] = [pair("action", action), object(context).slice(1, -1)];
+    for (const name of ["payload", "risk_tier", "usage", "approval_id"]) body.push(pair(name, optional(raw(b, name))));
+    return object([pair("verify", verify), pair("call", send({ path: path,
+        fields: "action risk_tier decision code headroom preview side_effects", query: "", body: object(body), rule: "", csv: false }))]);
+}
+
+export function optional(value: string): string {
+    return value === "null" ? "" : value;
+}
+
+export function trustWrites(path: string, b: Map<string, string>, flags: Map<string, string>): string {
+    const surface = pair("surface", quote("pulse"));
+    if (path === "breakers/signals") {
+        if (!has(flags, "circuit_breakers")) return trustOff();
+        if (!["error", "invariant"].includes(text(b, "signal"))) return trustInvalid();
+        const bot = required(raw(b, "bot_id"));
+        const service = required(raw(b, "service"));
+        if (failed(bot) || failed(service)) return failed(bot) ? bot : service;
+        return write(path, "rule tripped", object([pair("bot_id", bot), pair("service", service),
+            pair("signal", raw(b, "signal")), pair("source", quote("pulse"))]));
+    }
+    if (path === "kill-switch/pause" || path === "kill-switch/resume") {
+        if (!has(flags, "kill_switch")) return trustOff();
+        const scope = required(raw(b, "scope"));
+        if (failed(scope)) return scope;
+        if (!["bot", "user", "store", "org"].includes(textOf(scope))) return trustInvalid();
+        const target = textOf(scope) === "user" ? "" : required(raw(b, "scope_id"));
+        if (failed(target)) return target;
+        const reason = because(b, path === "kill-switch/resume");
+        if (refused(reason)) return reason;
+        return write(path, "stop drained resumed", object([pair("scope", scope), pair("scope_id", target), surface,
+            pair("reason", reason)]));
+    }
+    if (path === "redact") {
+        if (!has(flags, "secret_redaction")) return trustOff();
+        return b.has("value") ? write(path, "value", object([pair("value", raw(b, "value"))])) : trustInvalid();
+    }
+    if (path === "leases/verify" || path === "dry-run") return leased(path, b, flags);
+    if (const steps: string[] = path.split("/")) {
+        if (steps.length !== 3 || steps[1] === "") return trustError(404, "not_found");
+        const operation = steps[0] + "/" + steps[2];
+        const rule = trustOperation(operation);
+        if (rule.path === "") return trustError(404, "not_found");
+        const id = uriDecoded(steps[1]);
+        if (clean(id) === "" || id === "." || id === "..") return trustInvalid();
+        if (!has(flags, rule.query)) return trustOff();
+        const reason = because(b, operation === "breakers/reset");
+        if (refused(reason)) return reason;
+        return write(steps[0] + "/" + uriText(id) + "/" + steps[2], rule.fields, object([surface, pair("reason", reason)]));
+    } else {
+        return trustError(404, "not_found");
+    }
+}
+
+// The reply fields and the guardrails that an operation on one record needs.
+export function trustOperation(name: string): Ask {
+    const needs = match (name) {
+        "breakers/reset" => "circuit_breakers",
+        "approvals/approve" | "approvals/deny" => "approvals secret_redaction",
+        "audit/undo" => "audit undo secret_redaction",
+        "leases/revoke" => "scoped_leases",
+        _ => ""
+    };
+    const fields = match (name) {
+        "breakers/reset" => "rule",
+        "audit/undo" => "undone audit_id",
+        "leases/revoke" => "lease",
+        _ => "approval"
+    };
+    return { path: needs === "" ? "" : name, fields: fields, query: needs, body: "", rule: "", csv: false };
+}
+
+export function trustPlan(a: Map<string, string>): string {
+    const path = text(a, "path").stripPrefix("/api/trust/");
+    const method = text(a, "method");
+    const flags = packed(raw(a, "flags"));
+    if (method === "GET" && path === "capabilities") return object([pair("view", object([
+        pair("trust_guardrails", nullish(raw(a, "flags")) ? "null" : entriesOf(flags)), pair("bot_id", raw(a, "bot_id"))]))]);
+    if (nullish(raw(a, "flags"))) return trustOff();
+    if (method === "GET") return trustReads(path, packed(raw(a, "query")), flags);
+    return method === "POST" ? trustWrites(path, packed(raw(a, "b")), flags) : trustError(404, "not_found");
+}
+
+export function entriesOf(values: Map<string, string>): string {
+    const all: string[] = [];
+    for (const [name, item] of values) all.push(pair(name, item));
+    return object(all);
+}
+
+// Decide whether a Core reply is usable. The host cleans the fields listed here.
+export function trustReply(a: Map<string, string>): string {
+    const status = whole(a, "status");
+    const code = text(a, "code");
+    if (yes(a, "csv") && status === 200) {
+        const type = text(a, "type").toLowerCase();
+        const next = type.slice(8, 9);
+        const named = type.startsWith("text/csv") && (next === "" || !only(next, "abcdefghijklmnopqrstuvwxyz0123456789_"));
+        return named && !yes(a, "echoed") ? object([pair("headers", object([
+            pair("Content-Type", quote("text/csv; charset=utf-8")),
+            pair("Content-Disposition", quote("attachment; filename=\"pulse-audit.csv\"")),
+            pair("Cache-Control", quote("no-store"))]))]) : trustDown();
+    }
+    if (text(a, "api_version") !== "v1") return trustDown();
+    if (raw(a, "ok") === "false" && !(status >= 200 && status < 300)) {
+        const known = ["invalid_request", "unauthorized", "forbidden", "carplay_forbidden", "invalid_lease", "not_found",
+            "approval_required", "approval_invalid", "paused", "breaker_open", "undo_unavailable", "cap_exceeded"];
+        if (!known.includes(code)) return trustDown();
+        return object([pair("error", object([pair("status", `${status}`), pair("code", quote(code)),
+            pair("details", code === "cap_exceeded" ? texts(["headroom", "alerts", "frozen", "metric"]) : "")]))]);
+    }
+    if (status !== 200 || raw(a, "ok") !== "true") return trustDown();
+    if (text(a, "rule") === "valid" && raw(a, "valid") !== "true") return trustError(403, "invalid_lease");
+    if (text(a, "rule") === "alerts" && !yes(a, "alerts")) return trustDown();
+    return "{}";
+}
+
+export function credentialName(key: string): boolean {
+    // Match access_token, accessToken and X-Access-Token alike.
+    const name = key.toLowerCase().replaceAll("_", "").replaceAll("-", "").replaceAll(" ", "");
+    return ["authorization", "cookie", "password", "secret", "token", "apikey", "privatekey"].some(end => name.endsWith(end));
+}
+
+// Core owns redaction. Also remove credential fields at every level and reject
+// echoed secrets. This reads the compact JSON once without rebuilding values.
+export function withoutSecrets(doc: string, secrets: string[]): string {
+    const data = Bytes.fromString(doc);
+    let out = "";
+    let start: u32 = 0;
+    let opened: u32 = 0;
+    let closed: u32 = 0;
+    let quoted = false;
+    let escaped = false;
+    let skipping = false;
+    let depth: u32 = 0;
+    let i: u32 = 0;
+    for (const b of data) {
+        if (quoted) {
+            if (escaped) {
+                escaped = false;
+            } else if (b === 92) {
+                escaped = true;
+            } else if (b === 34) {
+                quoted = false;
+                closed = i + 1;
+            }
+        } else if (b === 34) {
+            quoted = true;
+            opened = i;
+        } else if (skipping) {
+            if (depth === 0 && (b === 44 || b === 125)) {
+                skipping = false;
+                start = b === 44 ? i + 1 : i;
+                if (b === 125) out = out.stripSuffix(",");
+            } else if (b === 123 || b === 91) {
+                depth += 1;
+            } else if (b === 125 || b === 93) {
+                depth -= 1;
+            }
+        } else if (b === 58 && closed === i && credentialName(textOf(cut(data, opened, closed)))) {
+            out += cut(data, start, opened);
+            skipping = true;
+            depth = 0;
+        }
+        i += 1;
+    }
+    out += cut(data, start, i);
+    return secrets.some(secret => secret !== "" && out.includes(secret)) ? trustDown() : object([pair("clean", out)]);
+}
+
+export function cleanReply(a: Map<string, string>): string {
+    const secrets = parts(raw(a, "secrets"));
+    return withoutSecrets(raw(a, "doc"), secrets.all.map(secret => secret.slice(1, -1)));
+}
+
+// Core may repeat an alert. Keep the first place and the latest state of each ID.
+export function latest(ids: Items): string {
+    const place = new Map<string, u32>();
+    const last: u32[] = [];
+    let i: u32 = 0;
+    for (const id of ids.all) {
+        if (const at = place.get(id)) {
+            last[at] = i;
+        } else {
+            place.set(id, u32(last.length));
+            last.push(i);
+        }
+        i += 1;
+    }
+    return JSON.stringify(last);
+}
+
+export function incidentPlan(a: Map<string, string>): string {
+    if (text(a, "bot_id") === "" || !yes(packed(raw(a, "flags")), "circuit_breakers")) return "null";
+    return send({ path: "breakers/signals", fields: "tripped", query: "", rule: "", csv: false,
+        body: object([pair("bot_id", raw(a, "bot_id")), pair("service", quote("pulse")), pair("signal", raw(a, "signal")),
+            pair("source", quote("pulse"))]) });
+}
+
+export function trustOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "trust.discover" => discovered(a),
+        "trust.plan" => trustPlan(a),
+        "trust.reply" => trustReply(a),
+        "trust.clean" => cleanReply(a),
+        "trust.latest" => latest(parts(raw(a, "ids"))),
+        "trust.incident" => incidentPlan(a),
+        _ => ""
+    };
+}

@@ -1,0 +1,395 @@
+import {
+    Items, array, copy, either, failed, fault, firstFault, isText, joined, list, merge, nullish, object, packed,
+    pair, parts, quote, raw, text, textOf, texts, whole
+} from "./json.blasto";
+import { record, required, strings, value } from "./text.blasto";
+import { artifact, completion, lensProfiles, score, verdict } from "./scoring.blasto";
+
+export interface Prompt {
+    id: string;
+    label: string;
+    options: string[];
+    type: string;
+    defaults: string[];
+    custom_notes: string;
+}
+
+export interface Sheet { sections: Prompt[]; }
+
+export function prompt(id: string, label: string, options: string[], multiple: boolean): Prompt {
+    const first = options.slice(0, 1);
+    return {
+        id: id, label: label, options: options, type: multiple ? "checkboxes" : "dropdown",
+        defaults: first, custom_notes: ""
+    };
+}
+
+export function buyerPrompt(): Prompt {
+    return prompt("buyer", "Who approves a purchase?", ["Team lead", "Founder", "Procurement"], false);
+}
+
+export function signalPrompt(): Prompt {
+    return prompt("signals", "What evidence can you collect?",
+        ["Interviews", "Support tickets", "Time logs", "Paid pilots"], true);
+}
+
+export function researchSheet(): Sheet {
+    return { sections: [buyerPrompt(), signalPrompt()] };
+}
+
+export function promptList(): string {
+    const sheet = researchSheet();
+    return JSON.stringify(sheet.sections);
+}
+
+export function lensNames(): string {
+    const all = lensProfiles();
+    return texts(all.items.map(item => item.lens));
+}
+
+// Set one member of an ordered name, value, name, value list.
+export function assign(entries: string[], name: string, item: string): Items {
+    const all: string[] = [];
+    let found = false;
+    for (let i: u32 = 0; i + 1 < entries.length; i += 2) {
+        all.push(entries[i]);
+        if (entries[i] === name) found = true;
+        all.push(entries[i] === name ? item : entries[i + 1]);
+    }
+    if (!found) {
+        all.push(name);
+        all.push(item);
+    }
+    return { all: all };
+}
+
+export function entriesObject(entries: string[]): string {
+    const all: string[] = [];
+    for (let i: u32 = 0; i + 1 < entries.length; i += 2) all.push(entries[i] + ":" + entries[i + 1]);
+    return object(all);
+}
+
+export function unique(raw: string): string {
+    const all: string[] = [];
+    const found = list(raw);
+    for (const item of found.all) {
+        if (!all.includes(item)) all.push(item);
+    }
+    return texts(all);
+}
+
+// Selections merged over an earlier answer, checked against the sections.
+export function selections(b: Map<string, string>, sheet: Sheet, previous: string): string {
+    const given = record(either(raw(b, "selections"), "{}"));
+    if (failed(given)) return given;
+    let result = parts(either(previous, "{}"));
+    const changes = parts(given);
+    const all = changes.all;
+    for (let i: u32 = 0; i + 1 < all.length; i += 2) {
+        const chosen = strings(isText(all[i + 1]) ? `[${all[i + 1]}]` : all[i + 1], "[]");
+        if (failed(chosen)) return chosen;
+        const choices = list(chosen);
+        const key = textOf(all[i]);
+        let allowed = false;
+        for (const section of sheet.sections) {
+            if (section.id === key) {
+                allowed = choices.all.every(choice => section.options.includes(choice))
+                    && !(section.type === "dropdown" && choices.all.length > 1);
+            }
+        }
+        if (!allowed) return fault(400, "Invalid selection");
+        result = assign(result.all, all[i], unique(chosen));
+    }
+    return entriesObject(result.all);
+}
+
+export function sectionNotes(b: Map<string, string>, sheet: Sheet, previous: string): string {
+    const given = record(either(raw(b, "notes"), "{}"));
+    if (failed(given)) return given;
+    let result = parts(either(previous, "{}"));
+    const changes = parts(given);
+    const all = changes.all;
+    for (let i: u32 = 0; i + 1 < all.length; i += 2) {
+        const key = textOf(all[i]);
+        if (!sheet.sections.some(section => section.id === key)) return fault(400, "Unknown section");
+        const note = value(all[i + 1], "");
+        if (failed(note)) return note;
+        result = assign(result.all, all[i], note);
+    }
+    return entriesObject(result.all);
+}
+
+export function researchInput(b: Map<string, string>): string {
+    const known = list(lensNames());
+    const chosen = strings(raw(b, "lenses"), lensNames());
+    if (failed(chosen)) return chosen;
+    const lenses = list(chosen);
+    if (lenses.all.length === 0 || lenses.all.some(lens => !known.all.includes(lens)))
+        return fault(400, "Select a research lens");
+    const sheet = researchSheet();
+    const fields = [required(raw(b, "industry")), required(raw(b, "persona")), required(raw(b, "workflow")),
+        value(raw(b, "model"), "auto"), selections(b, sheet, ""), sectionNotes(b, sheet, "")];
+    const wrong = firstFault(fields);
+    if (wrong !== "") return wrong;
+    return object([pair("industry", fields[0]), pair("persona", fields[1]), pair("workflow", fields[2]),
+        pair("model", fields[3]), pair("lenses", unique(chosen)), pair("selections", fields[4]), pair("notes", fields[5])]);
+}
+
+export function signalNames(): Items {
+    return { all: ["pain_severity", "frequency", "willingness_to_pay", "market_gap", "build_feasibility"] };
+}
+
+export function scoreCard(b: string, old: string): string {
+    const given = record(either(b, "{}"));
+    if (failed(given)) return given;
+    const signals = parts(merge(membersOf(old), membersOf(given)));
+    const names = signalNames();
+    const fields: string[] = [];
+    const points: float[] = [];
+    for (const name of names.all) {
+        let found = "50";
+        for (let i: u32 = 0; i + 1 < signals.all.length; i += 2) {
+            if (textOf(signals.all[i]) === name) found = signals.all[i + 1];
+        }
+        const point = isText(found) ? -1.0 : float(found) ?? -1.0;
+        points.push(point);
+        fields.push(pair(name, found));
+    }
+    const total = score(points);
+    if (total < 0.0) return fault(400, "Signals must be between 0 and 100");
+    fields.push(pair("pulse_score", `${total}`));
+    return object(fields);
+}
+
+// A new project, or a change to an old one. Missing fields use localized copy.
+export function project(a: Map<string, string>): string {
+    const b = packed(raw(a, "b"));
+    const old = packed(raw(a, "old"));
+    if (raw(b, "mvp_scope") === "[]") return fault(400, "Include at least one MVP feature");
+    const defaults = packed(raw(a, "defaults"));
+    const fields: string[] = [];
+    for (const name of ["title", "problem", "target_customer"])
+        fields.push(required(defined(either(either(raw(b, name), raw(old, name)), raw(defaults, name)))));
+    fields.push(strings(raw(b, "tags"), either(raw(old, "tags"), "[]")));
+    for (const name of ["evidence", "mvp_scope"])
+        fields.push(strings(raw(b, name), either(raw(old, name), raw(defaults, name))));
+    fields.push(required(defined(either(either(raw(b, "architecture"), raw(old, "architecture")), raw(defaults, "architecture")))));
+    fields.push(scoreCard(raw(b, "score"), raw(old, "score")));
+    const wrong = firstFault(fields);
+    if (wrong !== "") return wrong;
+    return object([pair("id", either(raw(old, "id"), raw(a, "id"))), pair("workspace_id", raw(a, "workspace_id")),
+        pair("run_id", raw(old, "run_id")), pair("title", fields[0]), pair("problem", fields[1]),
+        pair("target_customer", fields[2]), pair("tags", fields[3]), pair("evidence", fields[4]),
+        pair("mvp_scope", fields[5]), pair("architecture", fields[6]), pair("score", fields[7])]);
+}
+
+export function defined(value: string): string {
+    return value === "null" ? "" : value;
+}
+
+export function membersOf(doc: string): Map<string, string> {
+    const found = new Map<string, string>();
+    const all = parts(doc);
+    for (let i: u32 = 0; i + 1 < all.all.length; i += 2) found.set(textOf(all.all[i]), all.all[i + 1]);
+    return found;
+}
+
+export function projectDefaults(): string {
+    return object([pair("target_customer", copy("Workflow owner")),
+        pair("evidence", array([copy("Unverified hypothesis")])),
+        pair("mvp_scope", array([copy("Import a sample"), copy("Flag one exception"), copy("Record resolution")])),
+        pair("architecture", copy("Cloudflare Worker API, isolated SQLite storage and a review queue"))]);
+}
+
+export interface Pattern { title: string; pain: string; metric: string; feature: string; }
+
+export function pattern(lens: string): Pattern {
+    if (lens === "pain_mining") return {
+        title: "Recovery queue", pain: "missing details trigger repeated follow-ups",
+        metric: "count reopened cases", feature: "Check required fields" };
+    if (lens === "willingness_to_pay") return {
+        title: "Cost tracker", pain: "manual corrections hide the cost of delays",
+        metric: "compare payroll hours with delay costs", feature: "Estimate cost per delay" };
+    if (lens === "incumbent_weakness") return {
+        title: "Exception inbox", pain: "rigid suite templates push exceptions into spreadsheets",
+        metric: "compare shadow sheets with system records", feature: "Import exceptions from CSV" };
+    if (lens === "workflow_bottlenecks") return {
+        title: "Handoff monitor", pain: "unclear ownership leaves work waiting between teams",
+        metric: "measure idle time between approvals", feature: "Assign the next reviewer" };
+    return {
+        title: "Policy change log", pain: "new requirements invalidate old checklists",
+        metric: "review recent changes with a compliance lead", feature: "Version checklists and capture sign-off" };
+}
+
+// Offline project ideas, one for each selected lens.
+export function drafts(a: Map<string, string>): string {
+    const r = packed(raw(a, "r"));
+    const chosen = membersOf(raw(r, "selections"));
+    const buyers = list(raw(chosen, "buyer"));
+    const signals = list(either(raw(chosen, "signals"), "[\"Interviews\"]"));
+    const proof: string[] = [];
+    for (const signal of signals.all) {
+        if (proof.length > 0) proof.push(quote(", "));
+        proof.push(copy(signal));
+    }
+    const notes = parts(raw(r, "notes"));
+    const lenses = list(raw(r, "lenses"));
+    const profiles = lensProfiles();
+    const names = signalNames();
+    const all: string[] = [];
+    for (const lens of lenses.all) {
+        const idea = pattern(lens);
+        const evidence: string[] = [copy("sample"), copy("ask")];
+        for (let i: u32 = 0; i + 1 < notes.all.length; i += 2) {
+            if (notes.all[i + 1] !== "\"\"") evidence.push(notes.all[i + 1]);
+        }
+        const points: string[] = [];
+        for (const profile of profiles.items) {
+            if (profile.lens === lens) {
+                for (let i: u32 = 0; i < 5; i++) points.push(pair(names.all[i], `${profile.signals[i]}`));
+            }
+        }
+        all.push(object([
+            pair("vars", object([pair("title", copy(idea.title)), pair("pain", copy(idea.pain)),
+                pair("artifact", copy(artifact(text(a, "domain")))), pair("metric", copy(idea.metric)),
+                pair("buyer", copy(buyers.all.at(0) ?? "Team lead")), pair("signals", joined(proof))])),
+            pair("body", object([pair("title", copy("projectTitle")), pair("problem", copy("problem")),
+                pair("target_customer", raw(r, "persona")), pair("tags", array([raw(r, "industry"), quote(lens)])),
+                pair("evidence", array(evidence)),
+                pair("mvp_scope", array([copy(idea.feature), copy("flagged"), copy("weekly")])),
+                pair("score", object(points))]))]));
+    }
+    return array(all);
+}
+
+export function stressTest(o: Map<string, string>): string {
+    const features = parts(raw(o, "mvp_scope"));
+    const points = membersOf(raw(o, "score"));
+    return object([
+        pair("vars", object([pair("title", raw(o, "title")), pair("customer", raw(o, "target_customer")),
+            pair("feature", features.all.at(0) ?? "")])),
+        pair("body", object([
+            pair("failure_modes", array([copy("workaround"), copy("alerts")])),
+            pair("distribution_hurdles", array([copy("reach"), copy("approval")])),
+            pair("why_unsolved", copy("unsolved")),
+            pair("validation_experiments", array([copy("days12"), copy("days35"), copy("days67")])),
+            pair("verdict", copy(verdict(float(raw(points, "pulse_score")) ?? 0.0)))]))]);
+}
+
+export function worksheetPlan(a: Map<string, string>): string {
+    const o = packed(raw(a, "o"));
+    const b = packed(raw(a, "b"));
+    const old = packed(raw(a, "old"));
+    const scope = list(raw(o, "mvp_scope"));
+    let sheet: Sheet = { sections: [buyerPrompt(), signalPrompt(), prompt("scope", "First release", scope.all, true),
+        prompt("decision", "Success threshold", ["Two paid pilots", "25% time saved", "Three weekly incidents"], false)] };
+    let sections = JSON.stringify(sheet.sections);
+    if (!nullish(raw(old, "sections"))) {
+        sections = raw(old, "sections");
+        if (const kept: Prompt[] = JSON.parse(sections)) {
+            sheet = { sections: kept };
+        } else {
+            return fault(503, "rulesUnavailable");
+        }
+    }
+    const chosen = selections(b, sheet, raw(old, "selections"));
+    if (failed(chosen)) return chosen;
+    const notes = sectionNotes(b, sheet, raw(old, "notes"));
+    if (failed(notes)) return notes;
+    const picks = membersOf(chosen);
+    const written = membersOf(notes);
+    const done: boolean[] = [];
+    for (const section of sheet.sections)
+        done.push(!["", "[]"].includes(raw(picks, section.id)) || !["", "\"\""].includes(raw(written, section.id)));
+    return object([pair("id", either(raw(old, "id"), raw(a, "id"))), pair("workspace_id", raw(o, "workspace_id")),
+        pair("opportunity_id", raw(o, "id")), pair("sections", sections), pair("selections", chosen),
+        pair("notes", notes), pair("completion_pct", `${completion(done)}`)]);
+}
+
+export function optionCopy(section: string, options: string[]): string {
+    const all: string[] = [];
+    for (const option of options) {
+        if (all.length > 0) all.push(quote(", "));
+        all.push(section === "scope" ? quote(option) : copy(option));
+    }
+    return joined(all);
+}
+
+export function sheetMarkdown(w: Map<string, string>): string {
+    const all: string[] = [quote("## "), copy("planningSheet"), quote(` (${whole(w, "completion_pct")}%)\n\n`)];
+    const picks = membersOf(raw(w, "selections"));
+    const notes = membersOf(raw(w, "notes"));
+    if (const sections: Prompt[] = JSON.parse(raw(w, "sections"))) {
+        let first = true;
+        for (const section of sections) {
+            const chosen = list(raw(picks, section.id));
+            all.push(quote((first ? "" : "\n\n") + "### "));
+            all.push(copy(section.label));
+            all.push(quote("\n"));
+            if (chosen.all.some(choice => choice !== "") || chosen.all.length > 1) {
+                all.push(optionCopy(section.id, chosen.all));
+            } else {
+                all.push(copy("suggested"));
+                all.push(quote(": "));
+                all.push(optionCopy(section.id, section.defaults));
+            }
+            all.push(quote("\n"));
+            all.push(either(raw(notes, section.id), "\"\""));
+            first = false;
+        }
+        return joined(all);
+    } else {
+        return fault(503, "rulesUnavailable");
+    }
+}
+
+// The project half of a Vibe handoff. Worksheets follow it.
+export function briefMarkdown(o: Map<string, string>): string {
+    const gap = quote("\n\n");
+    const heading = quote("## ");
+    const points = membersOf(raw(o, "score"));
+    const all: string[] = [quote("# "), raw(o, "title"), gap, heading, copy("problemHeading"), gap, raw(o, "problem"),
+        gap, heading, copy("customer"), gap, raw(o, "target_customer"), gap, heading, copy("proof")];
+    const evidence = parts(raw(o, "evidence"));
+    for (const item of evidence.all) {
+        all.push(gap);
+        all.push(item);
+    }
+    all.push(gap);
+    all.push(heading);
+    all.push(copy("mvp"));
+    const scope = parts(raw(o, "mvp_scope"));
+    for (const item of scope.all) {
+        all.push(quote("\n\n- "));
+        all.push(item);
+    }
+    for (const item of [gap, heading, copy("architecture"), gap, raw(o, "architecture"), gap, copy("score"),
+        quote(" " + raw(points, "pulse_score"))]) all.push(item);
+    return joined(all);
+}
+
+export function runRecord(a: Map<string, string>): string {
+    const data = packed(raw(a, "data"));
+    const fields = new Map<string, string>();
+    for (const name of ["id", "workspace_id", "source", "created_at", "opportunity_ids"]) fields.set(name, raw(a, name));
+    fields.set("prompts", promptList());
+    return merge(data, fields);
+}
+
+export function researchOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "research.input" => researchInput(a),
+        "research.project" => project(a),
+        "research.defaults" => projectDefaults(),
+        "research.drafts" => drafts(a),
+        "research.stress" => stressTest(a),
+        "research.worksheet" => worksheetPlan(a),
+        "research.markdown" => sheetMarkdown(a),
+        "research.brief" => briefMarkdown(a),
+        "research.run" => runRecord(a),
+        "research.prompts" => promptList(),
+        "research.lenses" => lensNames(),
+        "research.score" => scoreCard(raw(a, "score"), ""),
+        _ => ""
+    };
+}

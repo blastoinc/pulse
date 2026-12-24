@@ -1,33 +1,31 @@
-import { discovery, invoke } from "./blasto-runtime.ts";
-import { cors as localCors } from "./local.ts";
-import { appVersion, articles, excerpts, helpRequest } from "./help.ts";
-import { Auth, address, profile } from "./auth.ts";
+import {
+  ask, bool, constant, copy, either, flags, list as listOf, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts, yes,
+  discovery, type Answer,
+} from "./blasto-runtime.ts";
+import { refuse, RulesFailure } from "./failure.ts";
+import { cors as localCors, sessionCookie } from "./local.ts";
+import { appVersion, articles, helpAnswer, helpRequest } from "./help.ts";
+import { Auth, address, profile, publicUser } from "./auth.ts";
 import { Client, endpoint, SignupError } from "./core_client.ts";
 import {
-  LOGIN_PATH,
   STATE_COOKIE,
   coreOrigin,
   handleBackchannelLogout,
   handleCallback,
-  setCookie,
   startLogin,
 } from "./core-sso.ts";
 import {
   bundle,
   input,
-  lenses,
   markdown,
   opportunity,
-  prompts,
+  researchRun,
+  section,
   stress,
   worksheet,
 } from "./research.ts";
 import {
   Failure,
-  id,
-  record,
-  required,
-  value,
   type Config,
   type Session,
   type User,
@@ -50,49 +48,53 @@ import {
   languageFromAcceptLanguage,
   type Language,
 } from "./i18n/languages.ts";
-import { translate } from "./i18n/catalog.ts";
+import { render, translate } from "./i18n/catalog.ts";
 import { reportIncident, trustRoute, TrustFailure, type CoreLink } from "./trust.ts";
 import { appSwitcher, appIcon } from "./switcher.ts";
-import { profileTheme, themePath, themePreference } from "./theme.ts";
+import { profileTheme, themePreference } from "./theme.ts";
 import { html } from "./ui.ts";
 import { databaseSetup } from "./storage_options.ts";
-import {
-  clientIp,
-  pageCsp,
-  turnstileAction,
-  turnstileSiteKey,
-  verifyTurnstile,
-} from "./turnstile.ts";
+import { verifyTurnstile } from "./turnstile.ts";
 
-function normalizeLanguage(tag: unknown): Language | null {
-  if (typeof tag !== "string") return null;
-  // Only the primary subtag matters; bound it before it reaches the WASI module.
-  const value = tag.trim().replaceAll("\0", "�").toLowerCase();
-  const dash = value.indexOf("-");
-  const primary = (dash < 0 ? value : value.slice(0, dash)).slice(0, 64);
-  const lang = invoke("locale", primary);
-  return lang === "en" || lang === "es" ? lang : null;
-}
+// The rules in blasto/routes.blasto choose one of these actions. This module does the storage and network work.
+const target = object({
+  kind: str, key: str, sub: str, body: bool, write: bool, report: bool,
+  action: oneOf(
+    "preflight", "icon", "page", "health", "capabilities", "sso.login", "sso.callback", "sso.logout", "sso.missing",
+    "waitlist", "auth.setup", "auth.register", "auth.login", "auth.logout", "auth.forgot-password", "auth.reset-password",
+    "session", "switcher", "theme.read", "theme.save", "theme.missing", "trust", "recovery.status", "recovery.list",
+    "recovery.run", "recovery.snapshot", "recovery.rollback", "recovery.report", "recovery.missing", "me", "docs", "help",
+    "settings.read", "settings.save", "license", "walkthrough", "runs.list", "runs.create", "run.read", "run.stress",
+    "run.missing", "shares.list", "shares.create", "shares.missing", "opps.list", "opps.create", "opp.read", "opp.update",
+    "opp.delete", "opp.send", "opp.stress", "opp.missing", "sheets.list", "sheets.create", "sheet.read", "sheet.update",
+    "sheet.export", "sheet.missing", "missing",
+  ),
+});
+type Target = Answer<typeof target>;
+const settingsShape = object({ core_url: str, vibe_url: str, email_notifications: bool });
+const healthShape = object({
+  ok: yes, service: oneOf("blasto-pulse"), api_version: str, capabilities: listOf(str), schema_version: num,
+  safe_mode: bool, last_known_good_snapshot: nullable(str), recovery_status: oneOf("healthy", "running", "safe_mode"),
+  watchdog: object({ crashes: num, threshold: num, window_ms: num }), recovery_api_version: str,
+});
+const capabilitiesShape = object({
+  service: oneOf("blasto-pulse"), capabilities: mapOf(either(bool, either(listOf(str), listOf(section)))),
+});
+const policy = () => constant("route.policy", object({
+  api_version: str, headers: mapOf(str), cors: mapOf(str), markdown: mapOf(str), login_path: str, theme_path: str,
+}));
 
 function json(body: object, status = 200, cookie?: string) {
-  return Response.json(
-    { api_version: "1", ...body },
-    {
-      status,
-      headers: {
-        "Cache-Control": "no-store",
-        ...(cookie ? { "Set-Cookie": cookie } : {}),
-      },
-    },
-  );
+  const { api_version, headers } = policy();
+  return Response.json({ api_version, ...body }, {
+    status, headers: { ...headers, ...(cookie ? { "Set-Cookie": cookie } : {}) },
+  });
 }
-const cors = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
-};
+function open(response: Response) {
+  for (const [key, val] of Object.entries(policy().cors)) response.headers.set(key, val);
+  return response;
+}
 const missing = () => new Failure(404, "Not found");
-const denied = () => new Failure(403, "Access denied");
 export class PulseApp {
   db: SyncKvStorage;
   auth: Auth;
@@ -131,67 +133,48 @@ export class PulseApp {
     const link = this.db.get<CoreLink>("help-core:" + user.id);
     if (!link) return;
     const settings = this.db.get<Settings>("settings:" + user.workspace_id);
-    if (link.origin === (settings?.core_url ?? endpoint(this.client.env.CORE_URL))) return link;
+    const core = settings?.core_url ?? endpoint(this.client.env.CORE_URL);
+    if (ask("workspace.linked", { origin: link.origin, core }, bool)) return link;
   }
   list<T>(prefix: string) {
     return Array.from(this.db.list<T>({ prefix }), ([, v]) => v);
   }
   async fetch(req: Request) {
-    let lang: Language =
-      languageFromAcceptLanguage(req.headers.get("Accept-Language")) ??
-      DEFAULT_LANGUAGE;
-    const path = new URL(req.url).pathname;
-    const kind = invoke("route", path);
-    if (kind === "waitlist" && req.method === "OPTIONS")
-      return new Response(null, { status: 204, headers: cors });
-    const system = kind === "system";
-    const error = (message: string, status: number) =>
-      json(
-        system
-          ? { error: message, api_version: version, capabilities }
-          : { error: message },
-        status,
-      );
+    let lang: Language = DEFAULT_LANGUAGE;
+    let route: Target | undefined;
     try {
+      lang = languageFromAcceptLanguage(req.headers.get("Accept-Language")) ?? lang;
+      route = ask("route.dispatch", { method: req.method, path: new URL(req.url).pathname }, target);
+      if (route.action === "preflight") return new Response(null, { status: 204, headers: policy().cors });
       await this.ready;
-      const write =
-        req.method !== "GET" &&
-        !system &&
-        // Remote Core controls must remain reachable during local recovery.
-        kind !== "trust" && kind !== "session" && path !== themePath;
-      if (write && (this.engine.safe || this.engine.locked))
-        throw new Failure(503, "Writes paused for recovery");
-      if (write) this.writing++;
+      const origin = req.headers.get("origin");
+      ask("route.admit", {
+        method: req.method, action: route.action, write: route.write, safe: this.engine.safe, locked: this.engine.locked,
+        origin, self: new URL(req.url).origin, trusted: !!origin && !!localCors(req, this.client.env),
+      }, yes);
+      if (route.write) this.writing++;
       try {
-        return await this.route(req, kind, lang);
+        return await this.route(req, route, lang);
       } finally {
-        if (write) this.writing--;
+        if (route.write) this.writing--;
       }
-    } catch (e) {
-      if (kind === "waitlist" || e instanceof SignupError) {
-        const failure = e instanceof Failure ? e : new Failure(500, "Internal error");
-        const message = translate(lang, failure.message);
-        const response = json({
-          ok: false, locale: lang, message,
-          error: e instanceof SignupError ? failure.message : message,
-        }, failure.status);
-        if (e instanceof SignupError && e.retryAfter)
-          response.headers.set("Retry-After", e.retryAfter);
-        if (kind === "waitlist")
-          for (const [key, val] of Object.entries(cors)) response.headers.set(key, val);
-        return response;
+    } catch (error) {
+      try {
+        return await this.problem(req, route, error, lang);
+      } catch {
+        return refuse(lang);
       }
-      if (e instanceof Failure) {
+    }
+  }
+  /** Turn any failure into the error envelope of its route. */
+  private async problem(req: Request, route: Target | undefined, e: unknown, lang: Language) {
+    if (!route || e instanceof RulesFailure) return refuse(lang);
+    const signup = e instanceof SignupError, trust = e instanceof TrustFailure;
+    if (e instanceof Failure) {
+      if (!signup && route.kind !== "waitlist")
         lang = (await Auth.lookup(this.db, req, true))?.preferred_language ?? lang;
-        if (e instanceof TrustFailure)
-          return json({
-            ok: false, code: e.code, error: translate(lang, e.message), ...e.details,
-          }, e.status);
-        if (kind === "trust" && e.status === 400)
-          return json({ ok: false, code: "invalid_request", error: translate(lang, e.message) }, 400);
-        return error(translate(lang, e.message), e.status);
-      }
-      if (req.method !== "GET" && kind !== "trust") {
+    } else {
+      if (route.report && route.kind !== "waitlist") {
         const user = await this.auth.current(req).catch(() => undefined);
         if (user) await this.incident(user, "error");
       }
@@ -199,528 +182,420 @@ export class PulseApp {
         "Unexpected Blasto Pulse error",
         e instanceof Error ? e.name : "unknown",
       );
-      return error(translate(lang, "Internal error"), 500);
     }
+    const { status, body, retry, cors, system } = ask("route.problem", {
+      kind: route.kind, lang, source: signup ? "signup" : trust ? "trust" : e instanceof Failure ? "failure" : "unknown",
+      status: e instanceof Failure ? e.status : undefined, message: e instanceof Failure ? e.message : undefined,
+      code: trust ? e.code : undefined, retry: signup ? e.retryAfter : undefined,
+    }, object({
+      status: num, body: mapOf(either(bool, copy)), retry: maybe(str), cors: maybe(bool), system: maybe(bool),
+    }));
+    const response = json({
+      ...Object.fromEntries(Object.entries(body).map(([key, item]) =>
+        [key, typeof item === "boolean" ? item : render(lang, item)])),
+      ...(trust ? e.details : {}),
+      ...(system ? { api_version: version, capabilities } : {}),
+    }, status);
+    if (retry) response.headers.set("Retry-After", retry);
+    return cors ? open(response) : response;
   }
   private async page(req: Request, lang: Language, error?: Failure) {
     // Only the language is needed, so this skips the check with Core.
     const u = await Auth.lookup(this.db, req, true);
     lang = u?.preferred_language ?? lang;
-    const login = coreOrigin(this.client.env) && LOGIN_PATH;
-    const siteKey = turnstileSiteKey(this.client.env);
-    return new Response(html(lang, u?.preferred_language, login, error?.message, siteKey), {
-      status: error?.status ?? 200,
-      headers: {
-        "Cache-Control": "private, no-store",
-        "Content-Language": lang,
-        Vary: "Accept-Language, Cookie, Authorization",
-        "Content-Type": "text/html; charset=utf-8",
-        "Content-Security-Policy": pageCsp(siteKey),
-      },
+    const login = coreOrigin(this.client.env) && policy().login_path;
+    const { site_key, headers } = ask("route.page", { lang, site: this.client.env.TURNSTILE_SITE_KEY },
+      object({ site_key: str, headers: mapOf(str) }));
+    return new Response(html(lang, u?.preferred_language, login, error?.message, site_key), {
+      status: error?.status ?? 200, headers,
     });
   }
-  private async sso(req: Request, path: string, lang: Language) {
-    const env = this.client.env,
-      route = req.method + " " + path.slice("/api/auth/sso/".length);
-    if (!coreOrigin(env)) throw missing();
-    if (route === "GET login") return startLogin(req, env);
-    if (route === "POST backchannel-logout")
-      return json(await handleBackchannelLogout(req, this.db, env));
-    if (route !== "GET callback") throw missing();
+  private async sso(req: Request, action: Target["action"], lang: Language) {
+    const env = this.client.env;
+    if (!coreOrigin(env) || action === "sso.missing") throw missing();
+    if (action === "sso.login") return startLogin(req, env);
+    if (action === "sso.logout") return json(await handleBackchannelLogout(req, this.db, env));
     try {
       return await handleCallback(req, this.db, env);
     } catch (e) {
-      if (!(e instanceof Failure)) throw e;
+      if (!(e instanceof Failure) || e instanceof RulesFailure) throw e;
       // People see this response in a browser, so explain it on the sign-in page.
       const response = await this.page(req, lang, e);
-      response.headers.append("Set-Cookie", setCookie(req, env, STATE_COOKIE, "", 0));
+      response.headers.append("Set-Cookie", sessionCookie(req, env, STATE_COOKIE, "", 0, true));
       return response;
     }
   }
-  private async route(req: Request, kind: string, lang: Language) {
-    const recoveryRoute = kind === "system";
-    const url = new URL(req.url),
-      p = url.pathname,
-      m = req.method,
-      get = m === "GET",
-      post = m === "POST",
-      db = this.db;
-    if (get && p.startsWith("/repo-icons/")) return appIcon(p);
-    if (get && p === "/") return this.page(req, lang);
-    if (get && kind === "health")
-      return json({
-        ...discovery,
-        ...this.engine.health(),
-        recovery_api_version: version,
-        api_version: req.headers.get("X-API-Version") === version ? version : discovery.api_version,
-      });
-    if (get && kind === "capabilities")
-      return json({
-        service: discovery.service,
-        capabilities: {
-          lenses,
-          prompts,
-          ...JSON.parse(invoke("features")),
-          ...Object.fromEntries(capabilities.map(name => [name, true])),
-        },
-      });
-    if (p.startsWith("/api/auth/sso/")) return this.sso(req, p, lang);
-    if (
-      !get && !(post && kind === "waitlist") &&
-      req.headers.has("origin") &&
-      req.headers.get("origin") !== url.origin &&
-      !localCors(req, this.client.env)
-    )
-      throw denied();
-    let b: Body = {};
-    if (post || m === "PATCH" || m === "PUT") {
-      const raw = await req.text();
-      // Allow JSON escaping of 24 full messages and the page context.
-      const limit = kind === "help" ? 610000 : 64000;
-      if (raw.length > limit) throw new Failure(413, "Request too large");
-      try {
-        if (raw) b = record(JSON.parse(raw));
-      } catch {
-        throw new Failure(400, "Invalid JSON");
-      }
+  /** Read a JSON object from the request within the limit for its route. */
+  private async body(req: Request, kind: string): Promise<Body> {
+    const raw = await req.text();
+    let b: Body | null = {};
+    if (raw) {
+      try { b = JSON.parse(raw); } catch { b = null; }
     }
-    if (post && kind === "waitlist") {
-      await verifyTurnstile(
-        b["cf-turnstile-response"],
-        this.client.env,
-        clientIp(req),
-        "waitlist",
-        url.hostname,
-      );
-      const data = await this.client.waitlist({
-        name: required(b.name),
-        email: address(b.email),
-        company: value(b.company),
-        use_case: value(b.use_case),
-        language: normalizeLanguage(b.language) ?? lang,
-        source: value(b.source) || "pulse",
-      });
-      const response = json({ ok: true, data });
-      for (const [key, val] of Object.entries(cors)) response.headers.set(key, val);
-      return response;
+    ask("route.body", {
+      kind, length: raw.length, valid: !!pack(b), fields: Object.keys(b ?? {}).length,
+    }, yes);
+    return b!;
+  }
+  private async route(req: Request, at: Target, lang: Language): Promise<Response> {
+    const url = new URL(req.url), { kind, action, key } = at, { db, engine } = this, env = this.client.env;
+    if (action === "icon") return appIcon(url.pathname);
+    if (action === "page") return this.page(req, lang);
+    if (action === "health")
+      return json(ask("route.health", {
+        discovery: pack(discovery), engine: pack(engine.health()), recovery_version: version,
+        asked: req.headers.get("X-API-Version"),
+      }, healthShape));
+    if (action === "capabilities")
+      return json(ask("route.capabilities", { extra: capabilities }, capabilitiesShape));
+    if (action.startsWith("sso.")) return this.sso(req, action, lang);
+    const b = at.body ? await this.body(req, kind) : {};
+    if (action === "waitlist") {
+      await verifyTurnstile(b["cf-turnstile-response"], env, req, "waitlist");
+      return open(json({ ok: true, data: await this.client.waitlist(b, lang) }));
     }
-    const action = p.match(
-      /^\/api\/auth\/(setup|register|login|logout|forgot-password|reset-password)$/,
-    );
-    if (action && post) {
-      const expected = turnstileAction(action[1]);
-      if (expected)
-        await verifyTurnstile(
-          b["cf-turnstile-response"],
-          this.client.env,
-          clientIp(req),
-          expected,
-          url.hostname,
-        );
-      const { cookie, ...result } = await this.auth.action(
-        action[1],
-        b,
-        req,
-        lang,
-      );
+    if (action.startsWith("auth.")) {
+      const name = action.slice("auth.".length);
+      await verifyTurnstile(b["cf-turnstile-response"], env, req, name);
+      const { cookie, ...result } = await this.auth.action(name, b, req, lang);
       return json(result, 200, cookie);
     }
     const u = await this.auth.current(req);
-    const sso = !!coreOrigin(this.client.env);
-    if (get && p === "/api/auth/session")
-      return json({
-        authenticated: !!u,
-        user: u ? profile(u) : null,
-        sso_enabled: sso,
-        sso_login_url: LOGIN_PATH,
-      });
-    if (!u && recoveryRoute) throw new Failure(401, "Sign in required");
+    const sso = !!coreOrigin(env);
+    if (action === "session")
+      return json(ask("auth.view", { sso, user: u && pack(profile(u)) }, object({
+        authenticated: bool, user: nullable(publicUser), sso_enabled: bool, sso_login_url: str,
+      })));
+    const session = db.get<Session>(await Auth.key(req) || "session:");
+    const gate = ask("route.gate", {
+      action, kind, sso, method: req.method, reads: req.method === "GET", owner: db.get("owner"), writing: this.writing,
+      expected: req.headers.get("X-Pulse-User"), fields: Object.keys(b),
+      user: u && pack({ id: u.id, role: u.role, email: u.email, revision: u.revision }),
+      session: session && pack({ email: session.email, revision: session.revision }),
+    }, object({ signed: bool, setup_required: maybe(bool) }));
     lang = u?.preferred_language ?? lang;
-    if (!u) {
-      const setup = !sso && !db.get("owner");
+    if (!gate.signed || !u) {
+      const setup_required = !!gate.setup_required;
       return json(
         {
           error: translate(lang, "Sign in required"),
-          setup_required: setup,
-          ...(setup ? { database: databaseSetup(this.client.env.STORAGE_BACKEND) } : {}),
+          setup_required,
+          ...(setup_required ? { database: databaseSetup(env.STORAGE_BACKEND) } : {}),
         },
         401,
       );
     }
-    const trust = kind === "trust";
-    const theme = p === themePath;
-    // A different tab may have replaced the session cookie since sign-in.
-    const expected = req.headers.get("X-Pulse-User");
-    if (expected && expected !== u.id && (trust || theme || kind === "switcher" || kind === "help" || kind === "settings"))
-      throw new Failure(401, "Sign in required");
-    if (get && kind === "switcher") {
-      const session = db.get<Session>(await Auth.key(req));
-      if (!session || session.email !== u.email || session.revision !== u.revision)
-        throw new Failure(401, "Sign in required");
-      return json({ switcher: appSwitcher(this.client.env, session, sso) });
-    }
-    // Viewers may read, ask Help and choose their own language and theme.
-    const personal = theme || kind === "help" || (kind === "settings" &&
-      Object.keys(b).every((k) => k === "preferred_language" || k === "locale"));
-    if (u.role === "viewer" && !get && !personal) throw new Failure(403, "readOnly");
-    if (theme) {
-      if (!get && m !== "PUT") throw missing();
-      const save = get ? undefined : themePreference(b.theme_preference);
-      const sid = db.get<Session>(await Auth.key(req))?.core_sid;
-      return json(await profileTheme(req, this.client.env, sid, this.connection(u), save));
-    }
-    if (trust) {
-      const result = await trustRoute(this.connection(u), m, url, b);
-      return result instanceof Response ? result : json({ ok: true, ...result });
-    }
-    if (recoveryRoute) {
-      // With shared sign-in, Core decides who holds pulse:admin.
-      if (u.role !== "owner" || (!sso && db.get("owner") !== u.id)) throw denied();
-      const engine = this.engine;
-      const result = (data: object) =>
-        json({
-          api_version: version,
-          capabilities,
-          ...engine.health(),
-          ...data,
-        });
-      if (get && p === "/api/migrations/status")
-        return result(await engine.status());
-      if (get && p === "/api/recovery/snapshots")
-        return result({ snapshots: engine.list() });
-      if (!post) throw missing();
-      if (this.writing) throw new Failure(409, "Workspace update in progress");
-      if (p === "/api/migrations/run") {
-        if (b.dry_run !== undefined && typeof b.dry_run !== "boolean")
-          throw new Failure(400, "Expected boolean");
-        return result(await engine.run(b.dry_run));
-      }
-      if (p === "/api/recovery/snapshots") {
-        const label =
-          b.label === undefined ? "Manual snapshot" : required(b.label);
-        if (label.length > 100)
-          throw new Failure(400, "Snapshot label too long");
-        return result({ snapshot: await engine.snapshot(label) });
-      }
-      if (p === "/api/recovery/rollback")
-        return result({
-          snapshot: await engine.rollback(
-            b.snapshot_id === undefined ? undefined : required(b.snapshot_id),
-          ),
-        });
-      if (p === "/api/recovery/crash-report") {
-        const report = await engine.report();
-        await this.incident(u, "invariant");
-        return result(report);
-      }
-      throw missing();
-    }
+    if (action.startsWith("recovery.")) return this.recovery(u, action, b);
     const ws = u.workspace_id;
-    if (get && p === "/api/auth/me")
-      return json({ user: profile(u), locale: lang });
-    if (get && p === "/api/help/docs") {
-      const language = normalizeLanguage(url.searchParams.get("lang")) ?? lang;
-      const docs = articles(language);
-      return json({
-        ok: true, service: "pulse", language, app_version: appVersion,
-        categories: [...new Set(docs.map((doc) => doc.category))],
-        articles: docs,
-      });
-    }
-    const settingsKey = "settings:" + ws;
-    const env = this.client.env;
-    const settings = db.get<Settings>(settingsKey) ?? {
-      core_url: endpoint(env.CORE_URL),
-      vibe_url: endpoint(env.VIBE_URL),
-      email_notifications: false,
-    };
-    // Keep credentials outside workspace settings and recovery snapshots.
-    const linkKey = "help-core:" + u.id;
-    const link = kind === "help" || kind === "settings" ? this.connection(u) : undefined;
-    if (post && kind === "help") {
-      const language = b.language === undefined ? lang : normalizeLanguage(b.language);
-      if (!language) throw new Failure(400, "Invalid language");
-      const request = helpRequest(b, language);
-      if (!request) return json({ error: translate(language, "invalidHelp") }, 400);
-      const answer = link
-        ? await this.client.askHelp(link.origin, link.token, request)
-        : null;
-      return json({
-        ok: true, service: "pulse", product: "pulse", language,
-        ...(answer ?? excerpts(request)),
-        citations: request.docs.map(({ id, title, category }) => ({ id, title, category })),
-      });
-    }
-    if (kind === "settings") {
-      let connected = !!link;
-      let bot = link?.bot_id ?? "";
-      if (m === "PATCH") {
-        if (b.core_url !== undefined) settings.core_url = endpoint(b.core_url);
-        if (b.vibe_url !== undefined) settings.vibe_url = endpoint(b.vibe_url);
-        if (b.email_notifications !== undefined) {
-          if (typeof b.email_notifications !== "boolean")
-            throw new Failure(400, "Expected boolean");
-          settings.email_notifications = b.email_notifications;
-        }
-        const token = b.core_token === undefined ? undefined : value(b.core_token);
-        if (token && (!settings.core_url || /\s/.test(token)))
-          throw new Failure(400, "invalidCoreLink");
-        const changed = link?.origin !== settings.core_url;
-        if (changed || token !== undefined) bot = "";
-        const credential = token ?? (!changed ? link?.token : undefined);
-        if (credential && b.trust_bot_id !== undefined) bot = value(b.trust_bot_id);
-        if (bot && bot === credential) throw new Failure(400, "invalidCoreLink");
-        if (b.preferred_language !== undefined || b.locale !== undefined) {
-          const preferred = normalizeLanguage(b.preferred_language ?? b.locale);
-          if (!preferred) throw new Failure(400, "Invalid language");
-          lang = u.preferred_language = preferred;
-          db.put("user:" + u.email, u);
-        }
-        if (credential) {
-          db.put<CoreLink>(linkKey, { origin: settings.core_url, token: credential, bot_id: bot });
-          connected = true;
-        } else {
-          db.delete(linkKey);
-          connected = false;
-        }
-        db.put(settingsKey, settings);
-      } else if (!get) throw missing();
-      return json({
-        settings: {
-          ...settings,
-          help_connected: connected,
-          trust_bot_id: bot,
-          locale: lang,
-          preferred_language: u.preferred_language,
-        },
-      });
-    }
-    if (
-      get &&
-      (p === "/api/license/status" || p === "/api/setup/walkthrough")
-    ) {
-      const license = await this.client.license(
-        db.get<Workspace>("workspace:" + ws)!.created_at,
-      );
-      if (p === "/api/license/status") return json({ license });
-      return json({
-        license,
-        database: databaseSetup(env.STORAGE_BACKEND),
-        checklist: {
-          owner: !!db.get("owner"),
-          core: !!settings.core_url,
-          vibe: !!settings.vibe_url,
-          email: !!env.MAIL,
-          license: ["trial", "active"].includes(license.status),
-        },
-      });
-    }
-    const access = (o: Opportunity, edit = false) => {
-      if (o.workspace_id === ws) return true;
-      const share = db.get<ProjectShare>("share:" + o.id + ":" + u.email);
-      return !!share && (!edit || share.role === "editor");
-    };
-    const project = (key: string, edit = false) => {
+    const project = (key: string, need: "read" | "edit" | "own" = "read") => {
       const o = db.get<Opportunity>("opp:" + key);
-      if (!o || !access(o)) throw missing();
-      if (edit && !access(o, true)) throw denied();
-      return o;
+      ask("workspace.access", {
+        need, workspace: ws, owner: o?.workspace_id,
+        role: o && db.get<ProjectShare>("share:" + o.id + ":" + u.email)?.role,
+      }, yes);
+      return o!;
     };
-    const sheets = (key: string) =>
-      this.list<PlanningWorksheet>("sheet:").filter(
-        (w) => w.opportunity_id === key,
-      );
-    const runs = "/api/research/runs";
-    if (p === runs && get)
-      return json({
-        runs: this.list<ResearchRun>("run:")
-          .filter((r) => r.workspace_id === ws)
-          .sort((a, b) => b.created_at - a.created_at),
-      });
-    if (p === runs && post) {
-      const data = input(b);
-      const { source, items, incident } = await this.client.research(
-        data,
-        ws,
-        settings,
-        lang,
-      );
-      const suspended = await env.beforeResearchCommit?.(req);
-      if (suspended) return suspended;
-      if (incident) await this.incident(u, incident);
-      const run: ResearchRun = {
-        ...data,
-        id: id(),
-        workspace_id: ws,
-        source,
-        prompts,
-        created_at: Date.now(),
-        opportunity_ids: items.map((o) => o.id),
-      };
-      db.put("run:" + run.id, run);
-      for (const o of items) {
-        o.run_id = run.id;
-        db.put("opp:" + o.id, o);
+    const sheets = () => this.list<PlanningWorksheet>("sheet:").filter((w) => w.opportunity_id === key);
+    switch (action) {
+      case "switcher":
+        return json({ switcher: appSwitcher(env, session!, sso) });
+      case "theme.read":
+      case "theme.save": {
+        const save = action === "theme.save" ? themePreference(b.theme_preference) : undefined;
+        return json(await profileTheme(req, env, session?.core_sid, this.connection(u), save));
       }
-      if (settings.email_notifications)
-        await this.client
-          .mail({
-            to: u.email,
-            subject: translate(lang, "readySubject"),
-            text: translate(lang, "readyBody", { count: items.length }),
-          })
-          .catch(() => console.warn("Notification failed"));
-      return json({ run, opportunities: items }, 201);
-    }
-    const match = p.match(
-      /^\/api\/(research\/runs|opportunities|worksheets|projects)(?:\/([^/]+)(?:\/([^/]+))?)?$/,
-    );
-    if (!match) throw missing();
-    const [, resource, key, sub] = match;
-    if (resource === "research/runs" && key) {
-      const run = db.get<ResearchRun>("run:" + key);
-      if (!run || run.workspace_id !== ws) throw missing();
-      const opportunities = run.opportunity_ids.map((k) => project(k));
-      if (sub === "stress-test" && post) {
-        run.stress_tests = {};
-        for (const o of opportunities) {
-          o.stress_test = stress(o, lang);
-          run.stress_tests[o.id] = o.stress_test;
+      case "trust": {
+        const result = await trustRoute(this.connection(u), req.method, url, b);
+        return result instanceof Response ? result : json({ ok: true, ...result });
+      }
+      case "me":
+        return json({ user: profile(u), locale: lang });
+      case "docs": {
+        const language = this.language(url.searchParams.get("lang") ?? undefined, lang);
+        const docs = articles(language);
+        return json({
+          ok: true, service: "pulse", language, app_version: appVersion,
+          categories: [...new Set(docs.map((doc) => doc.category))],
+          articles: docs,
+        });
+      }
+      case "help": {
+        const language = this.language(b.language, lang, true);
+        const request = helpRequest(b, language);
+        if (!request) return json({ error: translate(language, "invalidHelp") }, 400);
+        const link = this.connection(u);
+        return json(helpAnswer(request, link ? await this.client.askHelp(link.origin, link.token, request) : null));
+      }
+      case "settings.read":
+      case "settings.save":
+        return this.settings(u, lang, action === "settings.save" ? b : undefined);
+      case "license":
+      case "walkthrough": {
+        const license = await this.client.license(db.get<Workspace>("workspace:" + ws)!.created_at);
+        if (action === "license") return json({ license });
+        return json({
+          license,
+          database: databaseSetup(env.STORAGE_BACKEND),
+          checklist: ask("workspace.checklist", {
+            owner: db.get("owner"), settings: pack(this.preferences(ws)), mail: !!env.MAIL, license: license.status,
+          }, object({ owner: bool, core: bool, vibe: bool, email: bool, license: bool })),
+        });
+      }
+      case "runs.list": {
+        const runs = this.list<ResearchRun>("run:");
+        const mine = this.visible(runs.map((r) => ({ owner: r.workspace_id })), ws);
+        return json({ runs: this.ordered(runs.filter((_, i) => mine[i]), run => run.created_at) });
+      }
+      case "runs.create": {
+        const data = input(b), settings = this.preferences(ws);
+        const { source, items, incident } = await this.client.research(data, ws, settings, lang);
+        const suspended = await env.beforeResearchCommit?.(req);
+        if (suspended) return suspended;
+        if (incident) await this.incident(u, incident);
+        const run = researchRun(data, ws, source, items.map((o: Opportunity) => o.id));
+        db.put("run:" + run.id, run);
+        for (const o of items) {
+          o.run_id = run.id;
           db.put("opp:" + o.id, o);
         }
-        db.put("run:" + key, run);
-      } else if (sub || !get) throw missing();
-      return json({ run, opportunities });
-    }
-    if (resource === "projects" && sub === "shares") {
-      const o = project(key);
-      if (o.workspace_id !== ws) throw denied();
-      const prefix = "share:" + key + ":";
-      if (post) {
-        const email = address(b.email),
-          role = b.role ?? "viewer";
-        if (
-          email === u.email ||
-          !db.get("user:" + email) ||
-          !(role === "editor" || role === "viewer")
-        )
-          throw new Failure(400, "Choose an existing teammate and role");
-        db.put<ProjectShare>(prefix + email, { project_id: key, email, role });
-      } else if (!get) throw missing();
-      return json({ shares: this.list<ProjectShare>(prefix) });
-    }
-    if (resource === "opportunities") {
-      if (!key) {
-        if (get) {
-          const query = url.searchParams,
-            q = query.get("q")?.toLowerCase() ?? "",
-            tag = query.get("tag"),
-            min = Number(query.get("min_score"));
-          const visible = this.list<Opportunity>("opp:")
-            .filter(
-              (o) =>
-                access(o) &&
-                o.score.pulse_score >= min &&
-                (!tag || o.tags.includes(tag)) &&
-                [o.title, o.problem, o.target_customer, ...o.tags]
-                  .join(" ")
-                  .toLowerCase()
-                  .includes(q),
-            );
-          // Rank only distinct scores (0..100), preserving KV order within ties.
-          const buckets = new Map<number, Opportunity[]>();
-          for (const item of visible) {
-            const points = item.score.pulse_score;
-            const bucket = buckets.get(points);
-            if (bucket) bucket.push(item);
-            else buckets.set(points, [item]);
+        if (settings.email_notifications)
+          await this.client.notify(u.email, items.length, lang).catch(() => console.warn("Notification failed"));
+        return json({ run, opportunities: items }, 201);
+      }
+      case "run.read":
+      case "run.stress":
+      case "run.missing": {
+        const run = db.get<ResearchRun>("run:" + key);
+        ask("workspace.access", { need: "own", workspace: ws, owner: run?.workspace_id }, yes);
+        const opportunities: Opportunity[] = run!.opportunity_ids.map((k) => project(k));
+        if (action === "run.missing") throw missing();
+        if (action === "run.stress") {
+          run!.stress_tests = {};
+          for (const o of opportunities) {
+            o.stress_test = stress(o, lang);
+            run!.stress_tests[o.id] = o.stress_test;
+            db.put("opp:" + o.id, o);
           }
-          const order: number[] = JSON.parse(invoke("rank", JSON.stringify([...buckets.keys()])));
-          return json({ opportunities: order.flatMap(points => buckets.get(points)!) });
+          db.put("run:" + key, run);
         }
-        if (post) {
-          const o = opportunity(b, ws, undefined, lang);
-          db.put("opp:" + o.id, o);
-          return json({ opportunity: o }, 201);
-        }
-        throw missing();
+        return json({ run, opportunities });
       }
-      const o = project(key, !get);
-      const run = o.run_id ? db.get<ResearchRun>("run:" + o.run_id) : undefined;
-      if (post && sub === "send-to-vibe") {
-        if (ws !== o.workspace_id) throw denied();
+      case "shares.list":
+      case "shares.create":
+      case "shares.missing": {
+        project(key, "own");
+        if (action === "shares.missing") throw missing();
+        const prefix = "share:" + key + ":";
+        if (action === "shares.create") {
+          const email = address(b.email);
+          db.put<ProjectShare>(prefix + email, ask("workspace.share", {
+            key, email, me: u.email, known: !!db.get("user:" + email), b: pack(b),
+          }, object({ project_id: str, email: str, role: oneOf("viewer", "editor") })));
+        }
+        return json({ shares: this.list<ProjectShare>(prefix) });
+      }
+      case "opps.list":
+        return json({ opportunities: this.search(u, url.searchParams) });
+      case "opps.create": {
+        const o = opportunity(b, ws, undefined, lang);
+        db.put("opp:" + o.id, o);
+        return json({ opportunity: o }, 201);
+      }
+      case "opp.read":
+        return json({ opportunity: project(key) });
+      case "opp.missing":
+        project(key, req.method === "GET" ? "read" : "edit");
+        throw missing();
+      case "opp.send": {
+        const o = project(key, "own"), run = this.runOf(o);
         try {
           return json(await this.client.send(
-            bundle(o, sheets(key), run && input({ ...run }), lang), settings,
+            bundle(o, sheets(), run && input({ ...run }), lang), this.preferences(ws),
           ));
         } catch (e) {
           if (e instanceof Failure && e.status === 502) await this.incident(u, "error");
           throw e;
         }
       }
-      if (post && sub === "stress-test") {
+      case "opp.stress": {
+        const o = project(key, "edit");
         o.stress_test = stress(o, lang);
         db.put("opp:" + key, o);
         return json({ opportunity: o });
       }
-      if (sub) throw missing();
-      if (get) return json({ opportunity: o });
-      if (m === "PATCH" || m === "DELETE") {
-        if (m === "DELETE" && ws !== o.workspace_id) throw denied();
-        const updated =
-          m === "PATCH" ? opportunity(b, o.workspace_id, o) : null;
+      case "opp.update": {
+        const o = project(key, "edit"), run = this.runOf(o);
+        const updated = opportunity(b, o.workspace_id, o);
         if (run) {
-          if (!updated)
-            run.opportunity_ids = run.opportunity_ids.filter((k) => k !== key);
-          if (run.stress_tests) delete run.stress_tests[key];
+          delete run.stress_tests?.[key];
           db.put("run:" + run.id, run);
         }
-        if (updated) {
-          db.put("opp:" + key, updated);
-          return json({ opportunity: updated });
+        db.put("opp:" + key, updated);
+        return json({ opportunity: updated });
+      }
+      case "opp.delete": {
+        const run = this.runOf(project(key, "own"));
+        if (run) {
+          run.opportunity_ids = ask("workspace.without", { key, ids: run.opportunity_ids }, listOf(str));
+          delete run.stress_tests?.[key];
+          db.put("run:" + run.id, run);
         }
-        for (const w of sheets(key)) db.delete("sheet:" + w.id);
+        for (const w of sheets()) db.delete("sheet:" + w.id);
         for (const [k] of db.list({ prefix: "share:" + key + ":" }))
           db.delete(k);
         db.delete("opp:" + key);
         return json({ deleted: true });
       }
-    }
-    if (resource === "worksheets") {
-      if (!key) {
-        if (get)
-          return json({
-            worksheets: this.list<PlanningWorksheet>("sheet:").filter((w) =>
-              access(projectForSheet(w)),
-            ),
-          });
-        function projectForSheet(w: PlanningWorksheet) {
-          return db.get<Opportunity>("opp:" + w.opportunity_id)!;
-        }
-        if (post) {
-          const w = worksheet(project(required(b.opportunity_id), true), b);
-          db.put("sheet:" + w.id, w);
-          return json({ worksheet: w }, 201);
-        }
-        throw missing();
+      case "sheets.list": {
+        const all = this.list<PlanningWorksheet>("sheet:");
+        const shown = this.visible(all.map((w) => this.access(u, db.get<Opportunity>("opp:" + w.opportunity_id))), ws);
+        return json({ worksheets: all.filter((_, i) => shown[i]) });
       }
-      const w = db.get<PlanningWorksheet>("sheet:" + key);
-      if (!w) throw missing();
-      const o = project(w.opportunity_id, !get);
-      if (get && sub === "export")
-        return new Response("# " + o.title + "\n\n" + markdown(w, lang), {
-          headers: {
-            "Content-Type": "text/markdown; charset=utf-8",
-            "Content-Disposition": 'attachment; filename="pulse.md"',
-          },
-        });
-      if (!sub && get) return json({ worksheet: w });
-      if (!sub && m === "PATCH") {
-        const updated = worksheet(o, b, w);
+      case "sheets.create": {
+        const w = worksheet(project(ask("workspace.required", { input: b.opportunity_id }, str), "edit"), b);
+        db.put("sheet:" + w.id, w);
+        return json({ worksheet: w }, 201);
+      }
+      case "sheet.read":
+      case "sheet.export":
+      case "sheet.update":
+      case "sheet.missing": {
+        const w = db.get<PlanningWorksheet>("sheet:" + key);
+        // An unknown worksheet has no project, so the access rule answers 404.
+        const o = project(w?.opportunity_id ?? "", req.method === "GET" ? "read" : "edit");
+        if (action === "sheet.missing") throw missing();
+        if (action === "sheet.export")
+          return new Response("# " + o.title + "\n\n" + markdown(w!, lang), { headers: policy().markdown });
+        if (action === "sheet.read") return json({ worksheet: w });
+        const updated = worksheet(o, b, w!);
         db.put("sheet:" + key, updated);
         return json({ worksheet: updated });
       }
     }
     throw missing();
+  }
+  private async recovery(u: User, action: string, b: Body) {
+    const { engine } = this;
+    const result = (data: object) => json({ api_version: version, capabilities, ...engine.health(), ...data });
+    if (action === "recovery.status") return result(await engine.status());
+    if (action === "recovery.list") return result({ snapshots: engine.list() });
+    if (action === "recovery.report") {
+      const report = await engine.report();
+      await this.incident(u, "invariant");
+      return result(report);
+    }
+    const { dry_run, label, snapshot_id } = ask("route.recovery", { action, b: pack(b) },
+      object({ dry_run: maybe(bool), label: maybe(str), snapshot_id: maybe(str) }));
+    if (action === "recovery.run") return result(await engine.run(dry_run));
+    if (action === "recovery.snapshot") return result({ snapshot: await engine.snapshot(label!) });
+    if (action === "recovery.rollback") return result({ snapshot: await engine.rollback(snapshot_id) });
+    throw missing();
+  }
+  private language(asked: unknown, lang: Language, strict = false) {
+    return ask("workspace.language", { asked, lang, strict }, oneOf("en", "es"));
+  }
+  /** Saved workspace settings, or the ones from the deployment. */
+  private preferences(ws: string) {
+    const { CORE_URL: core, VIBE_URL: vibe } = this.client.env;
+    return this.db.get<Settings>("settings:" + ws) ?? ask("workspace.defaults", {
+      core, core_parsed: urlFacts(core), vibe, vibe_parsed: urlFacts(vibe),
+    }, settingsShape);
+  }
+  private settings(u: User, lang: Language, b?: Body) {
+    const { db } = this;
+    let settings = this.preferences(u.workspace_id);
+    let link: CoreLink | null = this.connection(u) ?? null;
+    if (b) {
+      const saved = ask("workspace.settings", {
+        b: pack(b), link: pack(link), settings: pack(settings), core_url: urlFacts(b.core_url), vibe_url: urlFacts(b.vibe_url),
+      }, object({
+        settings: settingsShape, preferred: maybe(oneOf("en", "es")),
+        link: nullable(object({ origin: str, token: str, bot_id: str })),
+      }));
+      ({ settings, link } = saved);
+      if (saved.preferred) {
+        lang = u.preferred_language = saved.preferred;
+        db.put("user:" + u.email, u);
+      }
+      // Keep credentials outside workspace settings and recovery snapshots.
+      if (link) db.put<CoreLink>("help-core:" + u.id, link);
+      else db.delete("help-core:" + u.id);
+      db.put("settings:" + u.workspace_id, settings);
+    }
+    return json({
+      settings: ask("workspace.settings_view", {
+        settings: pack(settings), link: link && pack({ bot_id: link.bot_id }), lang, preferred: u.preferred_language,
+      }, object({
+        core_url: str, vibe_url: str, email_notifications: bool, help_connected: bool, trust_bot_id: str,
+        locale: oneOf("en", "es"), preferred_language: maybe(oneOf("en", "es")),
+      })),
+    });
+  }
+  private runOf(o: Opportunity) {
+    return o.run_id ? this.db.get<ResearchRun>("run:" + o.run_id) : undefined;
+  }
+  /** Who owns a project and how it is shared with this user. */
+  private access(u: User, o?: Opportunity) {
+    const role = o && o.workspace_id !== u.workspace_id
+      ? this.db.get<ProjectShare>("share:" + o.id + ":" + u.email)?.role : undefined;
+    return { owner: o?.workspace_id, role };
+  }
+  /** Ask the access rules in batches, so the size of a workspace never matters. */
+  private visible(
+    rows: { owner?: string; role?: string; score?: number; tags?: string[]; text?: string }[], workspace: string,
+    filters: { query?: string; tag?: string; min?: number } = {},
+  ) {
+    const shown: boolean[] = [];
+    for (let i = 0; i < rows.length;) {
+      const batch: object[] = [];
+      for (let size = 0; i < rows.length && batch.length < 500 && (!size || size < 100000); i++) {
+        const { owner = "", role = "", score = 0, tags = [], text = "" } = rows[i];
+        batch.push({ owner, role, score, tags, text });
+        size += text.length + tags.join().length + 1;
+      }
+      shown.push(...ask("workspace.visible", {
+        workspace, rows: batch, ...filters, filtered: "min" in filters,
+      }, flags(batch.length)));
+    }
+    return shown;
+  }
+  /** Projects the user can read that match the filters, highest score first. */
+  private search(u: User, params: URLSearchParams) {
+    const query = params.get("q")?.toLowerCase() ?? "", tag = params.get("tag") ?? "";
+    const all = this.list<Opportunity>("opp:");
+    const shown = this.visible(all.map((o) => ({
+      ...this.access(u, o), score: o.score.pulse_score, tags: tag ? o.tags : [],
+      text: query && [o.title, o.problem, o.target_customer, ...o.tags].join(" ").toLowerCase(),
+    })), u.workspace_id, { query, tag, min: Number(params.get("min_score")) });
+    return this.ordered(all.filter((_, i) => shown[i]), (o) => o.score.pulse_score);
+  }
+  /** Items by score or time in the order of the rules. Ties keep their storage order. */
+  private ordered<T>(items: T[], value: (item: T) => number) {
+    const groups = new Map<number, T[]>();
+    for (const item of items) {
+      const group = groups.get(value(item));
+      if (group) group.push(item);
+      else groups.set(value(item), [item]);
+    }
+    return this.order([...groups.keys()]).flatMap((key) => groups.get(key)!);
+  }
+  /** One call takes at most 1,000 values, so merge longer lists from sorted halves. */
+  private order(values: number[]): number[] {
+    if (values.length <= 1000) {
+      const found = ask("workspace.order", { values }, listOf(num)), known = new Set(values);
+      if (found.length !== known.size || new Set(found).size !== known.size || found.some((n) => !known.has(n)))
+        throw new RulesFailure();
+      return found;
+    }
+    const half = values.length >> 1, merged: number[] = [];
+    let a = this.order(values.slice(0, half)), b = this.order(values.slice(half));
+    while (a.length && b.length) {
+      // The first 500 of both halves always include the next 500 overall.
+      const next = new Set(this.order([...a.slice(0, 500), ...b.slice(0, 500)]).slice(0, 500));
+      merged.push(...next);
+      a = a.filter((n) => !next.has(n));
+      b = b.filter((n) => !next.has(n));
+    }
+    return [...merged, ...a, ...b];
   }
 }

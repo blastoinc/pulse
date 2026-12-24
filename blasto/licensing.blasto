@@ -1,0 +1,94 @@
+import {
+    clock, copy, fault, flag, members, nullish, object, packed, pair, parts, quote, raw, text, textOf, whole, yes
+} from "./json.blasto";
+import { digits, number } from "./text.blasto";
+
+// Every rule here denies access unless Admin or a signed grant clearly allows it.
+
+export function licenseConfig(a: Map<string, string>): string {
+    const url = packed(raw(a, "parsed"));
+    const unset = text(a, "url") === "";
+    const secure = unset || text(url, "protocol") === "https:";
+    const hours = raw(a, "grace_hours") === "" ? 72.0 : number(raw(a, "grace_hours"), -1.0);
+    return object([pair("origin", secure && !unset ? raw(url, "origin") : quote("https://admin.blasto.dev")),
+        pair("ready", flag(secure && yes(a, "has_key") && yes(a, "has_public_key") && hours >= 0.0)),
+        pair("grace", `${hours < 0.0 ? 0.0 : hours * 3600000.0}`)]);
+}
+
+// Status 0 means that Admin did not answer.
+export function checkIn(a: Map<string, string>): string {
+    const status = whole(a, "status");
+    const silent = status < 200 || (status >= 300 && status < 400);
+    const offline = silent || status >= 500;
+    const cached = packed(raw(a, "cached"));
+    const allowed = offline ? number(raw(a, "grace"), 0.0) > 0.0 && text(cached, "binding") !== ""
+        && raw(cached, "binding") === raw(a, "binding") : status === 200 || status === 402;
+    return object([pair("offline", flag(offline)), pair("allowed", flag(allowed))]);
+}
+
+export function timestamp(raw: string, parsed: string): boolean {
+    const written = textOf(raw);
+    return digits(written.slice(0, 4)) && written.slice(4, 5) === "-" && digits(written.slice(5, 7))
+        && written.slice(7, 8) === "-" && digits(written.slice(8, 10)) && written.slice(10, 11) === "T" && !nullish(parsed);
+}
+
+export function validManifest(a: Map<string, string>): boolean {
+    const m = packed(raw(a, "m"));
+    const times = packed(raw(a, "times"));
+    const tenant = text(a, "tenant");
+    const products = parts(raw(members(raw(m, "entitlements")), "products"));
+    const listed = raw(members(raw(m, "entitlements")), "products").startsWith("[");
+    return text(m, "license_id") !== "" && text(m, "tenant_id") !== "" && (tenant === "" || tenant === text(m, "tenant_id"))
+        && listed && (products.all.includes("\"pulse\"") || products.all.includes("\"*\""))
+        && !raw(m, "offlineGraceHours").startsWith("\"") && number(raw(m, "offlineGraceHours"), -1.0) >= 0.0
+        && timestamp(raw(m, "issuedAt"), raw(times, "issued")) && timestamp(raw(m, "nextCheckInAt"), raw(times, "due"))
+        && (raw(m, "expires_at") === "null" || timestamp(raw(m, "expires_at"), raw(times, "expiry")));
+}
+
+export function least(a: float, b: float): float {
+    return a < b ? a : b;
+}
+
+export function grant(a: Map<string, string>): string {
+    const m = packed(raw(a, "m"));
+    const times = packed(raw(a, "times"));
+    const never = 9000000000000000.0;
+    const now = float(clock(a));
+    const due = number(raw(times, "due"), 0.0);
+    const offline = yes(a, "offline");
+    const signedGrace = number(raw(m, "offlineGraceHours"), 0.0) * 3600000.0;
+    const allowance = offline ? least(number(raw(a, "grace"), 0.0), signedGrace) : signedGrace;
+    const expiry = raw(m, "expires_at") === "null" ? never : number(raw(times, "expiry"), 0.0);
+    const deadline = least(expiry, due + allowance);
+    if (!validManifest(a) || whole(a, "status") === 402 || text(m, "access") !== "active"
+        || !["active", "grace"].includes(text(m, "state")) || number(raw(times, "issued"), never) > now || now >= deadline)
+        return `{"allowed":false}`;
+    const next = least(least(deadline, now + (offline ? 30000.0 : 60000.0)), now < due ? due : never);
+    return object([pair("allowed", "true"), pair("due", `${due}`), pair("next", `${next}`)]);
+}
+
+export function suspended(a: Map<string, string>): string {
+    const renew = quote(text(a, "origin") + "/billing");
+    if (text(a, "method") !== "GET" || text(a, "path") !== "/") return object([pair("page", "false"), pair("renew", renew),
+        pair("headers", object([pair("Cache-Control", quote("no-store"))])),
+        pair("body", object([pair("api_version", quote("1")), pair("code", quote("LICENSE_SUSPENDED")),
+            pair("status", quote("suspended_unpaid")), pair("error", copy("billing.lock")), pair("renewUrl", renew)]))]);
+    return object([pair("page", "true"), pair("renew", renew), pair("headers", object([
+        pair("Cache-Control", quote("no-store")), pair("Content-Type", quote("text/html; charset=utf-8")),
+        pair("Content-Language", raw(a, "lang")),
+        pair("Content-Security-Policy", quote("default-src 'none'; script-src 'nonce-" + text(a, "nonce")
+            + "'; style-src 'unsafe-inline'; frame-ancestors 'none'"))]))]);
+}
+
+export function licenseOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "license.config" => licenseConfig(a),
+        "license.checkin" => checkIn(a),
+        "license.manifest" => validManifest(a) ? "true" : fault(402, "billing.lock"),
+        "license.grant" => grant(a),
+        "license.fresh" => flag(!yes(a, "refresh") && !yes(a, "checking") && clock(a) < whole(a, "next")),
+        "license.status" => quote(clock(a) < whole(a, "due") ? "active" : "grace"),
+        "license.denied" => suspended(a),
+        _ => ""
+    };
+}

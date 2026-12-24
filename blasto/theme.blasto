@@ -1,0 +1,39 @@
+import { array, fault, object, packed, pair, quote, raw, text } from "./json.blasto";
+
+export function themeName(raw: string): string {
+    return ["\"system\"", "\"light\"", "\"dark\""].includes(raw) ? raw : "";
+}
+
+// The preference in the cookie that Blasto web apps share.
+export function cachedTheme(header: string): string {
+    const cookies = ";" + header.replaceAll(" ", "") + ";";
+    return quote(["system", "light", "dark"].find(name => cookies.includes(";blasto_theme_preference=" + name + ";")) ?? "system");
+}
+
+// The shared sign-in session goes first, then the personal Core connection.
+export function themePlan(a: Map<string, string>): string {
+    const save = raw(a, "save");
+    const all: string[] = [];
+    const sso = text(a, "sso");
+    const link = packed(raw(a, "link"));
+    if (sso !== "" && text(a, "sid") !== "") all.push(themeCall(sso, text(a, "sid"), sso, save));
+    if (text(link, "origin") !== "") all.push(themeCall(text(link, "origin"), text(link, "token"), sso, save));
+    return object([pair("calls", array(all)), pair("fallback", save === "" ? cachedTheme(text(a, "cookie")) : save)]);
+}
+
+export function themeCall(origin: string, token: string, sso: string, save: string): string {
+    return object([pair("url", quote(origin + "/api/profile/theme")), pair("bound", `${origin === sso}`),
+        pair("method", quote(save === "" ? "GET" : "PUT")),
+        pair("headers", object([pair("Authorization", quote("Bearer " + token)),
+            pair("Content-Type", quote("application/json")), pair("X-Blasto-Surface", quote("pulse"))])),
+        pair("body", save === "" ? "" : object([pair("theme_preference", save)]))]);
+}
+
+export function themeOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "theme.preference" => themeName(raw(a, "input")) === "" ? fault(400, "Invalid theme") : raw(a, "input"),
+        "theme.plan" => themePlan(a),
+        "theme.reply" => themeName(raw(a, "preference")) === "" ? "null" : raw(a, "preference"),
+        _ => ""
+    };
+}

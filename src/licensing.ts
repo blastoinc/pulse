@@ -1,7 +1,10 @@
+import {
+  ask, bool, copy, either, mapOf, no, num, object, oneOf, pack, str, urlFacts, yes,
+} from "./blasto-runtime.ts";
 import { Auth } from "./auth.ts";
 import type { Config, Env } from "./types.ts";
-import { languageFromAcceptLanguage } from "./i18n/languages.ts";
-import { translate } from "./i18n/catalog.ts";
+import { languageFromAcceptLanguage, type Language } from "./i18n/languages.ts";
+import { render, translate } from "./i18n/catalog.ts";
 import { billing } from "./ui.ts";
 import { cors } from "./local.ts";
 
@@ -23,11 +26,10 @@ function bytes(value: string) {
   return Uint8Array.from(decoded, c => c.charCodeAt(0));
 }
 
-function timestamp(value: string) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(value) ||
-      !Number.isFinite(Date.parse(value))) throw Error();
-  return Date.parse(value);
-}
+/** Signed times as milliseconds. The rules refuse a missing or invalid time. */
+const times = (m: Partial<Manifest>) => pack({
+  issued: Date.parse(m.issuedAt!), due: Date.parse(m.nextCheckInAt!), expiry: Date.parse(m.expires_at!),
+});
 
 export async function verify(signed: string, env: Settings): Promise<Manifest> {
   const parts = signed.split(".");
@@ -37,15 +39,18 @@ export async function verify(signed: string, env: Settings): Promise<Manifest> {
   if (!await crypto.subtle.verify("Ed25519", key, bytes(parts[1]), encoder.encode(parts[0])))
     throw Error();
   const m: Manifest = JSON.parse(new TextDecoder().decode(bytes(parts[0])));
-  const products = m.entitlements?.products;
-  if (!m.license_id || !m.tenant_id || (env.LICENSE_TENANT_ID && m.tenant_id !== env.LICENSE_TENANT_ID) ||
-      !Array.isArray(products) || !(products.includes("pulse") || products.includes("*")) ||
-      !Number.isFinite(m.offlineGraceHours) || m.offlineGraceHours < 0) throw Error();
-  timestamp(m.issuedAt);
-  timestamp(m.nextCheckInAt);
-  if (m.expires_at !== null) timestamp(m.expires_at);
+  ask("license.manifest", { m: pack(m), times: times(m), tenant: env.LICENSE_TENANT_ID }, yes);
   return m;
 }
+
+const config = object({ origin: str, ready: bool, grace: num });
+const denial = either(
+  object({ page: yes, renew: str, headers: mapOf(str) }),
+  object({ page: no, renew: str, headers: mapOf(str), body: object({
+    api_version: oneOf("1"), code: oneOf("LICENSE_SUSPENDED"), status: oneOf("suspended_unpaid"), error: copy, renewUrl: str,
+  }) }),
+);
+const granted = either(object({ allowed: no }), object({ allowed: yes, due: num, next: num }));
 
 export class License {
   manifest?: Manifest;
@@ -53,33 +58,34 @@ export class License {
   private next = 0;
   expiresAt: string | null = null;
   private due = 0;
-  get status() { return Date.now() < this.due ? "active" : "grace"; }
+  get status() {
+    return ask("license.status", { now: Date.now(), due: this.due }, oneOf("active", "grace"));
+  }
   private env: Settings;
   private db: SyncKvStorage;
-  private origin = "https://admin.blasto.dev";
-  private configured = false;
 
   constructor(env: Settings, db: SyncKvStorage) {
     this.env = env;
     this.db = db;
-    try {
-      const url = new URL(env.ADMIN_PUBLIC_URL || this.origin);
-      if (url.protocol === "https:") {
-        this.origin = url.origin;
-        this.configured = true;
-      }
-    } catch { /* fail closed */ }
+  }
+
+  private config() {
+    const { env } = this;
+    return ask("license.config", {
+      url: env.ADMIN_PUBLIC_URL, parsed: urlFacts(env.ADMIN_PUBLIC_URL),
+      has_key: !!env.BLASTO_LICENSE_KEY, has_public_key: !!env.LICENSE_ED25519_PUBLIC_KEY,
+      grace_hours: env.LICENSE_OFFLINE_GRACE_HOURS,
+    }, config);
   }
 
   private async check() {
     const env = this.env;
     const key = "_pulse_license";
-    const grace = Number(env.LICENSE_OFFLINE_GRACE_HOURS ?? 72) * 3600000;
-    if (!this.configured || !env.BLASTO_LICENSE_KEY || !env.LICENSE_ED25519_PUBLIC_KEY ||
-        !Number.isFinite(grace) || grace < 0) return false;
+    const { origin, ready, grace } = this.config();
+    if (!ready) return false;
     let res: Response | undefined;
     try {
-      const url = this.origin + "/api/v1/licenses/checkin";
+      const url = origin + "/api/v1/licenses/checkin";
       const init: RequestInit = {
         // Workers reject redirect: "error" at this compatibility date.
         method: "POST", redirect: "manual", signal: AbortSignal.timeout(5000),
@@ -88,42 +94,39 @@ export class License {
       };
       // Same-account Workers must use a service binding to reach Admin.
       res = await (env.ADMIN ? env.ADMIN.fetch(url, init) : fetch(url, init));
-      if (res.status >= 300 && res.status < 400) res = undefined;
     } catch { /* transport failure */ }
-    const offline = !res || res.status >= 500;
-    if (!offline) this.db.delete(key);
-    if (res && !offline && res.status !== 200 && res.status !== 402) return false;
 
     // Bind cached grants to this installation without storing the license key.
     const digest = await crypto.subtle.digest("SHA-256", encoder.encode(env.BLASTO_LICENSE_KEY));
     const binding = Array.from(new Uint8Array(digest)).join(".");
-    let signed: string;
-    if (!res || offline) {
-      const cached = this.db.get<{ binding: string; signed: string }>(key);
-      if (!grace || cached?.binding !== binding) return false;
-      signed = cached.signed;
-    } else {
-      signed = (await res.json() as { signed: string }).signed;
-    }
+    const cached = this.db.get<{ binding: string; signed: string }>(key);
+    const status = res?.status ?? 0;
+    const { offline, allowed } = ask("license.checkin", {
+      status, grace, binding, cached: pack({ binding: cached?.binding }),
+    }, object({ offline: bool, allowed: bool }));
+    if (!offline) this.db.delete(key);
+    if (!allowed) return false;
+    const signed = offline ? cached!.signed : (await res!.json() as { signed: string }).signed;
     const m = await verify(signed, env);
-    const now = Date.now();
-    const due = Date.parse(m.nextCheckInAt);
-    const expiry = m.expires_at === null ? Infinity : Date.parse(m.expires_at);
-    const signedGrace = m.offlineGraceHours * 3600000;
-    const deadline = Math.min(expiry, due + (offline ? Math.min(grace, signedGrace) : signedGrace));
-    if (res?.status === 402 || m.access !== "active" ||
-        (m.state !== "active" && m.state !== "grace") ||
-        Date.parse(m.issuedAt) > now || now >= deadline) return false;
+    const grant = ask("license.grant", {
+      m: pack(m), times: times(m), tenant: env.LICENSE_TENANT_ID, status, offline, grace, now: Date.now(),
+    }, granted);
+    if (!grant.allowed) return false;
     if (!offline) this.db.put(key, { binding, signed });
     this.manifest = m;
     this.expiresAt = m.expires_at;
-    this.due = due;
-    this.next = Math.min(deadline, now + (offline ? 30000 : 60000), now < due ? due : Infinity);
+    this.due = grant.due;
+    this.next = grant.next;
     return true;
   }
 
   private async allowed(refresh: boolean) {
-    if (!refresh && !this.checking && Date.now() < this.next) return true;
+    try {
+      // Without a verified manifest there is nothing to reuse, whatever the rule says.
+      if (this.manifest && ask("license.fresh", {
+        refresh, checking: !!this.checking, now: Date.now(), next: this.next,
+      }, bool)) return true;
+    } catch { /* check again, which refuses when the rules cannot answer */ }
     this.next = 0;
     this.manifest = undefined;
     return this.checking ??= this.check().catch(() => false)
@@ -131,24 +134,25 @@ export class License {
   }
 
   private async denied(req: Request) {
-    const preferred = (await Auth.lookup(this.db, req).catch(() => undefined))?.preferred_language;
-    const lang = preferred ?? languageFromAcceptLanguage(req.headers.get("Accept-Language")) ?? "en";
-    const renewUrl = this.origin + "/billing";
-    const init = { status: 402, headers: { "Cache-Control": "no-store" } };
-    if (req.method === "GET" && new URL(req.url).pathname === "/") {
+    let lang: Language = "en";
+    try {
+      const preferred = (await Auth.lookup(this.db, req).catch(() => undefined))?.preferred_language;
+      lang = preferred ?? languageFromAcceptLanguage(req.headers.get("Accept-Language")) ?? lang;
       const nonce = crypto.randomUUID();
-      return new Response(billing(lang, renewUrl, nonce, preferred), {
-        ...init, headers: {
-          ...init.headers, "Content-Type": "text/html; charset=utf-8",
-          "Content-Language": lang,
-          "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-ancestors 'none'`,
-        },
-      });
+      const answer = ask("license.denied", {
+        origin: this.config().origin, method: req.method, path: new URL(req.url).pathname, lang, nonce,
+      }, denial);
+      const init = { status: 402, headers: answer.headers };
+      if (!("body" in answer)) return new Response(billing(lang, answer.renew, nonce, preferred), init);
+      return Response.json(Object.fromEntries(
+        Object.entries(answer.body).map(([key, item]) => [key, render(lang, item)])), init);
+    } catch {
+      // Without usable rules, refuse with fixed text.
+      return Response.json({
+        api_version: "1", code: "LICENSE_SUSPENDED", status: "suspended_unpaid",
+        error: translate(lang, "billing.lock"), renewUrl: "https://admin.blasto.dev/billing",
+      }, { status: 402, headers: { "Cache-Control": "no-store" } });
     }
-    return Response.json({
-      api_version: "1", code: "LICENSE_SUSPENDED", status: "suspended_unpaid",
-      error: translate(lang, "billing.lock"), renewUrl,
-    }, init);
   }
 
   async beforeCommit(req: Request) {
@@ -156,7 +160,8 @@ export class License {
   }
 
   async serve(req: Request, run: () => Promise<Response>) {
-    const headers = cors(req, this.env);
+    let headers: Record<string, string> | undefined;
+    try { headers = cors(req, this.env); } catch { return this.denied(req); }
     if (headers && req.method === "OPTIONS")
       return new Response(null, { status: 204, headers });
     const response = await this.allowed(req.method !== "GET")

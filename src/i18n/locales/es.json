@@ -442,6 +442,7 @@
   "trust.breaker_open": "Restablezca todos los disyuntores abiertos antes de reanudar la actividad.",
   "trust.undo_unavailable": "Ya no se puede deshacer este cambio.",
   "trust.cap_exceeded": "Core bloqueó esta acción. Compruebe los límites actuales y el consumo previsto.",
+  "rulesUnavailable": "Pulse no puede comprobar esta solicitud en este momento. Inténtelo de nuevo.",
   "storageUnavailable": "La base de datos no está disponible. Inténtelo de nuevo en unos momentos.",
   "storageConflict": "Los datos cambiaron en otro lugar. Vuelva a cargar la página e inténtelo de nuevo.",
   "databaseTitle": "Base de datos",

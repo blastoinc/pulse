@@ -1,28 +1,23 @@
-function loopback(url: URL) {
-  return /^https?:$/.test(url.protocol) &&
-    /^(?:localhost|(?:[a-z0-9-]+\.)+localhost|127\.0\.0\.1|\[::1\])$/i.test(url.hostname);
-}
+import { ask, mapOf, nullable, str, urlFacts } from "./blasto-runtime.ts";
 
-export function local(req: Request, env: { BLASTO_LOCAL_MODE?: string }) {
-  return env.BLASTO_LOCAL_MODE === "true" && loopback(new URL(req.url));
-}
+type LocalMode = { BLASTO_LOCAL_MODE?: string };
 
 /** The origin that browsers use. A proxy may terminate HTTPS before the Node server. */
 export function publicOrigin(req: Request) {
-  const url = new URL(req.url);
-  return loopback(url) ? url.origin : url.origin.replace(/^http:/, "https:");
+  return ask("origin.public", { url: urlFacts(req.url) }, str);
 }
 
-export function cors(req: Request, env: { BLASTO_LOCAL_MODE?: string }) {
+/** A session cookie, or a Lax one that survives the redirect back from Core. */
+export function sessionCookie(req: Request, env: LocalMode, name: string, value: string, age: number, lax = false) {
+  return ask("origin.cookie", {
+    name, value, age, lax, local: env.BLASTO_LOCAL_MODE, url: urlFacts(req.url),
+  }, str);
+}
+
+export function cors(req: Request, env: LocalMode) {
   const origin = req.headers.get("Origin");
-  if (!origin || !local(req, env)) return;
-  try {
-    const url = new URL(origin);
-    if (origin === url.origin && loopback(url)) return {
-      "Access-Control-Allow-Origin": origin,
-      "Access-Control-Allow-Credentials": "true",
-      "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Pulse-User, X-API-Version",
-      "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    };
-  } catch { /* opaque origin */ }
+  if (!origin) return;
+  return ask("origin.cors", {
+    origin, parsed: urlFacts(origin), local: env.BLASTO_LOCAL_MODE, url: urlFacts(req.url),
+  }, nullable(mapOf(str))) ?? undefined;
 }

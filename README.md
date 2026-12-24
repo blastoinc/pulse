@@ -36,7 +36,7 @@ node scripts/verify-compiled.mjs
 python3 scripts/blastospec_coverage.py
 ```
 
-The Blasto tests run on native and WASI targets. Commit the regenerated module and checksums with their sources. CI checks them with `node scripts/build-blasto.mjs --check`. The TypeScript host handles storage, network requests, signed authorization and localized text. Each synchronous call uses fresh WASI memory and returns a small decision or JSON value.
+The Blasto tests run on native and WASI targets. Commit the regenerated module and checksums with their sources. CI checks them with `node scripts/build-blasto.mjs --check`. The program holds Pulse's routing, sign-in, licensing, research and guardrail rules. The TypeScript host handles storage, network requests, cryptography and localized text. Each synchronous call uses fresh WASI memory. If the program fails or gives an unexpected answer, Pulse refuses the request.
 
 ## Run locally
 

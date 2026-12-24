@@ -54,20 +54,37 @@
   "blasto": {
     "entry": "blasto/main.blasto",
     "modules": {
-      "blasto/routes.blasto": "route classifies requests for PulseApp in src/app.ts. health and features return Health and Features. recovery and migration supply status to src/migrations.ts.",
-      "blasto/scoring.blasto": "profiles supplies the Profile data for lenses in src/research.ts. artifact selects offline examples, score validates and weights signals, rank orders scores, verdict evaluates stress tests and completion measures worksheet progress.",
-      "blasto/validation.blasto": "locale normalizes the primary language subtag for normalizeLanguage. The hostname command checks each label with slug. entitled filters apps by tenant and session Access for src/switcher.ts."
+      "blasto/auth.blasto": "credential reads the bearer token or session cookie. authStart validates each sign-in form and chooses its steps. liveSession, passwordMatches, available, resetPassword, newAccount and newSession decide sessions and accounts for src/auth.ts. invitePlan covers invitations.",
+      "blasto/client.blasto": "Shapes waitlist forms, Admin signup replies, Core Help and research replies, license status, notices and mail for src/core_client.ts.",
+      "blasto/help.blasto": "articleIds and the release stamp, folded-text BM25 ranking, conversation limits and the reply with citations for src/help.ts.",
+      "blasto/json.blasto": "Reads the packed facts from the host and writes answers, refusals and catalog copy references.",
+      "blasto/licensing.blasto": "licenseConfig, checkIn, validManifest and grant decide the signed license, its offline grace and the next check for src/licensing.ts. suspended shapes the 402 reply.",
+      "blasto/origins.blasto": "Loopback, public origin, local CORS, cookie attributes, allowed service origins and which origin may receive a deployment token, for src/local.ts and src/core_client.ts.",
+      "blasto/research.blasto": "Prompts, input checks, projects, score cards, offline drafts, stress tests, worksheets and Markdown for src/research.ts.",
+      "blasto/routes.blasto": "dispatch turns a method and path into one action for src/app.ts. admit, bodyCheck and gate apply origin, recovery, size, identity and role checks in order. problem and storageProblem shape errors. pageView and policy supply response headers. recovery and migration supply status to src/migrations.ts.",
+      "blasto/scoring.blasto": "Lens profiles, artifact examples, weighted score, rank order, verdict and worksheet completion.",
+      "blasto/sso.blasto": "Core token claims, introspection, role mapping, account linking, session checks, callback, password sign-in and back-channel logout for src/core-sso.ts.",
+      "blasto/switcher.blasto": "App names and settings, safe app origins, entitled apps and the FNV-1a revision for src/switcher.ts.",
+      "blasto/text.blasto": "Trimming, length limits, lists, cookies, URI encoding, numbers and dates that match API v1.",
+      "blasto/theme.blasto": "Theme values, the shared cookie and the order of Core credentials for src/theme.ts.",
+      "blasto/trust.blasto": "Guardrail discovery, operation planning, lease checks, reply validation and credential removal for src/trust.ts.",
+      "blasto/turnstile.blasto": "When a bot check is required, its request, its result and the page Content-Security-Policy for src/turnstile.ts.",
+      "blasto/validation.blasto": "Language tags and Accept-Language, hostname labels and app entitlement.",
+      "blasto/workspace.blasto": "Project access, list filters, shares, settings, the personal Core connection and the setup checklist for src/app.ts."
     },
     "target": "wasm32-wasip1",
     "artifact": "generated/blasto/program.wasm",
-    "checksums": "scripts/build-blasto.mjs records SHA-256 hashes of every source and the WASI module in generated/blasto/checksums.txt.",
+    "checksums": "scripts/build-blasto.mjs records SHA-256 hashes of every source and the WASI module in generated/blasto/SHA256SUMS.",
     "loaders": {
       "worker": "src/blasto-program.ts imports the module typed by src/wasm.d.ts",
       "node": "src/blasto-node.mjs reads the module from disk",
       "pulse-bundle": "src/blasto-bundle.mjs loads the embedded module in the Dockerfile build"
     },
-    "bridge": "In src/blasto-runtime.ts, invoke runs isolated WASI Preview 1 commands with operation and input arguments, an empty environment and a 65536 byte output limit. discovery supplies the service name to src/index.ts and API version and capabilities to PulseApp. Storage, credentials and network calls remain in the host.",
-    "verification": ["npm run test:blasto", "npm run build:blasto", "node scripts/build-blasto.mjs --check", "test/blasto.test.js", "test/blasto-worker.test.js"]
+    "bridge": "In src/blasto-runtime.ts, invoke runs isolated WASI Preview 1 commands with operation and input arguments, an empty environment and a 4194304 byte output limit. ask sends packed facts to one rule and validates the exact shape of its answer. discovery supplies the service name to src/index.ts and API version and capabilities to PulseApp.",
+    "refusals": "A rule refuses with !status message, which ask throws as Failure. The host localizes the message from the locale catalogs.",
+    "fail_closed": "A trap, missing output, invalid JSON or unexpected answer shape is a RulesFailure. Requests return 503 with the localized rulesUnavailable message. License checks return 402 LICENSE_SUSPENDED. Neither fallback needs the module.",
+    "host": "TypeScript keeps WebCrypto, fetch, URL and date parsing, Unicode case folding, storage reads and writes, database migrations and adapters, locale catalogs and the UI templates.",
+    "verification": ["npm run test:blasto", "npm run build:blasto", "node scripts/build-blasto.mjs --check", "test/blasto.test.js", "test/rules.test.js", "test/blasto-worker.test.js"]
   },
   "distribution": {
     "policy": "compiled-only",
@@ -166,7 +183,7 @@
       "src/ui.style.ts": "style applies the kit tokens to desktop and mobile controls, including the header and #logoutError.",
       "src/ui.switcher.ts": "switcherStyle and switcherUI share the header. renderSheet lists entitled apps in the mobile menu.",
       "src/ui.trust.ts": "trustUI uses trustButton for management actions. refreshHealth preserves pending actions and errors during polling.",
-      "src/theme.ts": "themePath identifies the authenticated Core profile proxy. themePreference validates ThemePreference values. profileTheme uses the signed-in account and falls back to the cached browser preference. PulseApp rejects a mismatched X-Pulse-User before forwarding a request."
+      "src/theme.ts": "blasto/theme.blasto and blasto/routes.blasto hold the rules for the authenticated Core profile proxy. themePreference validates ThemePreference values. profileTheme uses the signed-in account and falls back to the cached browser preference. PulseApp rejects a mismatched X-Pulse-User before forwarding a request."
     },
     "tests": ["test/adapter.js", "test/theme.test.js", "test/pulse.test.js", "test/sso.test.js", "test/migrations.test.js", "test/database.test.js", "test/runtime.test.js", "test/switcher-browser.test.js"],
     "long_text": "Workflow, clarifying notes, Help questions and Trust payload or usage fields use multi-line textarea inputs with vertical resize. Industry, persona, URLs, names, emails, tokens, identifiers, dates and search stay single-line inputs.",
@@ -698,7 +715,7 @@
         "body",
         "keywords"
       ],
-      "snapshot": "src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json.",
+      "snapshot": "blasto/help.blasto holds the release stamp and article IDs. src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json.",
       "app_version": "2026-12-24.4"
     },
     {

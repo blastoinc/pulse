@@ -1,93 +1,65 @@
-import { translate } from "./i18n/catalog.ts";
+import {
+  ask, bool, constant, copy, list, nullable, object, oneOf, pack, positions, str,
+} from "./blasto-runtime.ts";
+import { render } from "./i18n/catalog.ts";
 import type { Language } from "./i18n/languages.ts";
 import type { Body } from "./types.ts";
 
 // Release stamp for the help snapshot shipped in this Worker.
-export const appVersion = "2026-12-24.4";
-const ids = ["start", "core", "signals", "worksheets", "apps", "support"];
+export const appVersion = constant("help.version", str);
+const articleCopy = list(object({ id: str, title: copy, category: copy, summary: copy, body: copy, keywords: copy }));
 
 export function articles(language: Language) {
-  return ids.map((id) => {
-    const prefix = "doc." + id + ".";
-    const field = (name: string) => translate(language, prefix + name);
-    return {
-      id,
-      title: field("title"),
-      category: field("category"),
-      summary: field("summary"),
-      body: field("body"),
-      keywords: field("keywords").split(", "),
-    };
-  });
+  return constant("help.articles", articleCopy).map(({ id, title, category, summary, body, keywords }) => ({
+    id,
+    title: render(language, title),
+    category: render(language, category),
+    summary: render(language, summary),
+    body: render(language, body),
+    keywords: render(language, keywords).split(", "),
+  }));
 }
 
-const stop = new Set(
-  ("a an and are as at be by can do does for from how i in is it my of on or " +
-    "the this to what where with you your al como con cual de del donde el en " +
-    "es esta la las lo los me mi o para por puedo que se su un una y").split(" "),
-);
+// Blasto has no Unicode tables, so the host lowercases words and removes accents.
+const fold = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "")
+  .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
 export function tokens(text: string) {
-  return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "")
-    .split(/[^\p{L}\p{N}]+/u).filter((term) => term && !stop.has(term));
+  return ask("help.tokens", { words: fold(text) }, list(str));
 }
 
 export function retrieve(language: Language, query: string) {
-  const terms = [...new Set(tokens(query))];
-  const index = articles(language).map((article) => {
-    const { title, category, summary, body, keywords } = article;
-    const words = tokens([title, title, title, category, summary, body, ...keywords].join(" "));
-    const counts = new Map<string, number>();
-    for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1);
-    return { article, counts, length: words.length, score: 0 };
-  });
-  const n = index.length;
-  const average = index.reduce((sum, row) => sum + row.length, 0) / n;
-  const k = 1.2, b = 0.75;
-  for (const term of terms) {
-    const df = index.filter((row) => row.counts.has(term)).length;
-    if (!df) continue;
-    const idf = Math.log(1 + (n - df + 0.5) / (df + 0.5));
-    for (const row of index) {
-      const tf = row.counts.get(term) ?? 0;
-      const norm = k * (1 - b + b * row.length / average);
-      row.score += idf * tf * (k + 1) / (tf + norm);
-    }
-  }
-  index.sort((a, b) => b.score - a.score);
-  const matches = index.filter((row) => row.score >= 0.3);
-  return (matches.length ? matches.slice(0, 6) : index.slice(0, 3))
-    .map((row) => row.article);
+  const all = articles(language);
+  return ask("help.rank", {
+    query: fold(query),
+    // A title match counts three times.
+    docs: all.map(({ title, category, summary, body, keywords }) =>
+      fold([title, title, title, category, summary, body, ...keywords].join(" "))),
+  }, positions(all.length)).map(index => all[index]);
 }
 
-export function helpRequest(body: Body, language: Language) {
-  const { messages: raw, platform = "web", page = "" } = body;
-  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 24 ||
-      (platform !== "web" && platform !== "mobile" && platform !== "desktop") ||
-      typeof page !== "string" || page.length > 4000) return null;
-  const messages: { role: "user" | "assistant"; content: string }[] = [];
-  for (const item of raw) {
-    if (!item || (item.role !== "user" && item.role !== "assistant") ||
-        typeof item.content !== "string") return null;
-    const content = item.content.trim();
-    if (!content || content.length > 4000) return null;
-    messages.push({ role: item.role, content });
-  }
-  const last = messages[messages.length - 1];
-  if (last.role !== "user") return null;
-  return {
-    product: "pulse", messages, language, platform, page: page.trim(),
-    docs: retrieve(language, last.content),
-  };
+const conversation = object({
+  product: oneOf("pulse"), language: oneOf("en", "es"), platform: oneOf("web", "mobile", "desktop"), page: str, query: str,
+  messages: list(object({ role: oneOf("user", "assistant"), content: str })),
+});
+
+export function helpRequest({ messages, platform, page }: Body, language: Language) {
+  const found = ask("help.input", {
+    language, platform, page, messages: Array.isArray(messages) ? messages.map(pack) : null,
+  }, nullable(conversation));
+  if (!found) return null;
+  const { query, ...request } = found;
+  return { ...request, docs: retrieve(language, query) };
 }
 
 export type HelpRequest = NonNullable<ReturnType<typeof helpRequest>>;
 
-export function excerpts({ language, docs }: HelpRequest) {
-  return {
-    answer: [
-      translate(language, "helpFallback"),
-      ...docs.map((doc) => doc.title + "\n" + doc.body.split("\n")[0]),
-    ].join("\n\n"),
-    ai_configured: false, provider: null, model: null,
-  };
+/** The reply to a question: Core's answer, or excerpts from the articles. */
+export function helpAnswer({ language, docs }: HelpRequest, answer: object | null) {
+  const view = ask("help.answer", { language, answer: pack(answer), docs: docs.map(pack) }, object({
+    ok: bool, service: str, product: str, language: str, answer: copy, ai_configured: bool,
+    provider: nullable(str), model: nullable(str),
+    citations: list(object({ id: str, title: str, category: str })),
+  }));
+  return { ...view, answer: render(language, view.answer) };
 }

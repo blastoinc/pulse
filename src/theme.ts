@@ -1,22 +1,22 @@
+import {
+  ask, bool, list, mapOf, maybe, nullable, object, oneOf, pack, str, type Answer,
+} from "./blasto-runtime.ts";
 import { coreOrigin } from "./core-sso.ts";
 import type { CoreLink } from "./trust.ts";
-import { Failure, record, type Config } from "./types.ts";
+import type { Config } from "./types.ts";
 
-export const themePath = "/api/profile/theme";
-export type ThemePreference = "system" | "light" | "dark";
-const isPreference = (value: unknown): value is ThemePreference =>
-  value === "system" || value === "light" || value === "dark";
-
-/** The preference cached in the cookie that Blasto web apps share. */
-function cached(req: Request): ThemePreference {
-  const value = req.headers.get("cookie")
-    ?.match(/(?:^|;\s*)blasto_theme_preference=(system|light|dark)(?:;|$)/)?.[1];
-  return isPreference(value) ? value : "system";
-}
+const preference = oneOf("system", "light", "dark");
+export type ThemePreference = Answer<typeof preference>;
+const plan = object({
+  calls: list(object({
+    url: str, bound: bool, method: oneOf("GET", "PUT"), headers: mapOf(str),
+    body: maybe(object({ theme_preference: preference })),
+  })),
+  fallback: preference,
+});
 
 export function themePreference(input: unknown): ThemePreference {
-  if (!isPreference(input)) throw new Failure(400, "Invalid theme");
-  return input;
+  return ask("theme.preference", { input }, preference);
 }
 
 /**
@@ -27,31 +27,22 @@ export function themePreference(input: unknown): ThemePreference {
 export async function profileTheme(
   req: Request, env: Config, sid?: string, link?: CoreLink, save?: ThemePreference,
 ) {
-  const sso = coreOrigin(env);
-  const credentials = [
-    ...(sso && sid ? [{ origin: sso, token: sid }] : []),
-    ...(link ? [link] : []),
-  ];
-  for (const { origin, token } of credentials) {
-    const url = origin + themePath;
+  const { calls, fallback } = ask("theme.plan", {
+    sso: coreOrigin(env), sid, link: pack(link), save, cookie: req.headers.get("cookie"),
+  }, plan);
+  for (const { url, bound, method, headers, body } of calls) {
     const init: RequestInit = {
-      method: save ? "PUT" : "GET",
-      redirect: "manual",
-      signal: AbortSignal.timeout(2500),
-      headers: {
-        Authorization: "Bearer " + token,
-        "Content-Type": "application/json",
-        "X-Blasto-Surface": "pulse",
-      },
-      body: save && JSON.stringify({ theme_preference: save }),
+      method, headers, redirect: "manual", signal: AbortSignal.timeout(2500),
+      body: body && JSON.stringify(body),
     };
+    let answer: { theme_preference?: unknown } | null = null;
     try {
-      const response = env.CORE && origin === sso
+      const response = env.CORE && bound
         ? await env.CORE.fetch(new Request(url, init)) : await fetch(url, init);
-      if (!response.ok) continue;
-      const { theme_preference } = record(await response.json());
-      if (isPreference(theme_preference)) return { theme_preference, synced: true };
+      if (response.ok) answer = await response.json();
     } catch { /* The theme never depends on Core being reachable. */ }
+    const theme_preference = ask("theme.reply", { preference: answer?.theme_preference }, nullable(preference));
+    if (theme_preference) return { theme_preference, synced: true };
   }
-  return { theme_preference: save ?? cached(req), synced: false };
+  return { theme_preference: fallback, synced: false };
 }

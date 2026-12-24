@@ -1,3 +1,4 @@
+import { maybe, num, oneOf, recordOf, str } from "./blasto-runtime.ts";
 import type { Language } from "./i18n/languages.ts";
 
 export interface Config {
@@ -70,6 +71,11 @@ export interface User {
   revision: number;
   core_sub?: string;
 }
+/** Check an account from the rules before it is stored. */
+export const account = recordOf({
+  id: str, email: str, workspace_id: str, role: oneOf("owner", "member", "viewer"), salt: str, hash: str, revision: num,
+  preferred_language: maybe(oneOf("en", "es")), core_sub: maybe(str),
+});
 export interface Session {
   email: string;
   expires: number;
@@ -168,13 +174,7 @@ export interface VibeHandoffBundle {
   };
   markdown: string;
 }
-export class Failure extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
+export { Failure } from "./failure.ts";
 export const id = () => crypto.randomUUID();
 export const hex = (b: ArrayBuffer) =>
   Array.from(new Uint8Array(b), (v) => v.toString(16).padStart(2, "0")).join(
@@ -182,26 +182,4 @@ export const hex = (b: ArrayBuffer) =>
   );
 export const digest = async (s: string) =>
   hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
-export function value(x: unknown, fallback = ""): string {
-  if (x === undefined) return fallback;
-  if (typeof x !== "string" || x.length > 4000)
-    throw new Failure(400, "Expected short text");
-  return x.trim();
-}
-export function required(x: unknown) {
-  const v = value(x);
-  if (!v) throw new Failure(400, "Missing required field");
-  return v;
-}
-export function strings(x: unknown, fallback: string[] = []) {
-  if (x === undefined) return fallback;
-  if (!Array.isArray(x) || x.length > 40)
-    throw new Failure(400, "Expected a list");
-  return x.map(required);
-}
 export type Body = Record<string, unknown>;
-export function record(x: unknown): Body {
-  if (!x || typeof x !== "object" || Array.isArray(x))
-    throw new Failure(400, "Expected an object");
-  return x as Body;
-}

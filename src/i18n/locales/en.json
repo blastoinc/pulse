@@ -442,6 +442,7 @@
   "trust.breaker_open": "Reset all open breakers before resuming.",
   "trust.undo_unavailable": "This change can no longer be undone.",
   "trust.cap_exceeded": "Core blocked this action. Check current caps and projected usage.",
+  "rulesUnavailable": "Pulse cannot check this request right now. Please try again.",
   "storageUnavailable": "The database is unavailable. Try again shortly.",
   "storageConflict": "The data changed elsewhere. Reload and try again.",
   "databaseTitle": "Database",

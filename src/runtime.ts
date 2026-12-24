@@ -1,14 +1,20 @@
 import { PulseApp } from "./app.ts";
+import { ask, bool, copy, mapOf, num, object } from "./blasto-runtime.ts";
+import { refuse } from "./failure.ts";
 import { License } from "./licensing.ts";
 import { failure, StorageConflict, StorageFailure, type RemoteStorage } from "./adapters/database.ts";
 import type { Storage } from "./adapters/storage.ts";
-import { translate } from "./i18n/catalog.ts";
+import { render } from "./i18n/catalog.ts";
 import { DEFAULT_LANGUAGE, languageFromAcceptLanguage } from "./i18n/languages.ts";
 import type { Env } from "./types.ts";
 
 function liveness(request: Request) {
-  if (request.method === "GET" && new URL(request.url).pathname === "/healthz")
-    return Response.json({ api_version: "1", ok: true });
+  try {
+    if (ask("route.live", { method: request.method, path: new URL(request.url).pathname }, bool))
+      return Response.json({ api_version: "1", ok: true });
+  } catch {
+    return refuse();
+  }
 }
 
 export function runtime(storage: Pick<Storage, "db" | "transaction">, config: Partial<Env>) {
@@ -54,12 +60,15 @@ export function hosted(open: () => Promise<RemoteStorage>, config: Partial<Env>)
       const conflict = error instanceof StorageConflict;
       const cause = error.cause as { code?: string; message?: string } | undefined;
       console.error("Pulse storage failure", error.message, cause?.code ?? cause?.message ?? "");
-      const lang = languageFromAcceptLanguage(request.headers.get("Accept-Language")) ?? DEFAULT_LANGUAGE;
-      return Response.json({
-        api_version: "1",
-        code: conflict ? "STORAGE_CONFLICT" : "STORAGE_UNAVAILABLE",
-        error: translate(lang, conflict ? "storageConflict" : "storageUnavailable"),
-      }, { status: conflict ? 409 : 503, headers: { "Cache-Control": "no-store" } });
+      try {
+        const lang = languageFromAcceptLanguage(request.headers.get("Accept-Language")) ?? DEFAULT_LANGUAGE;
+        const { status, body } = ask("route.storage", { conflict }, object({ status: num, body: mapOf(copy) }));
+        return Response.json(
+          Object.fromEntries(Object.entries(body).map(([key, item]) => [key, render(lang, item)])),
+          { status, headers: { "Cache-Control": "no-store" } });
+      } catch {
+        return refuse();
+      }
     }
   };
 }

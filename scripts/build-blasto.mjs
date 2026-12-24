@@ -17,7 +17,7 @@ function run(...args) {
 }
 
 // CI checks the source and module pair without a Rust toolchain.
-const manifest = "generated/blasto/checksums.txt";
+const manifest = "generated/blasto/SHA256SUMS";
 function checksums() {
   const sources = readdirSync("blasto").filter(name => name.endsWith(".blasto")).sort();
   return [...sources.map(name => "blasto/" + name), output].map(file =>

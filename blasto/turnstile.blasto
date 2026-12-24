@@ -1,0 +1,49 @@
+import { failed, fault, isText, object, pair, quote, raw, text, textOf, yes } from "./json.blasto";
+import { clean, longer } from "./text.blasto";
+
+export function botRefused(): string {
+    return fault(403, "Bot check failed");
+}
+
+export function pageCsp(site: string): string {
+    if (site === "") return "default-src 'self'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+    return "default-src 'self'; img-src 'self'; script-src 'unsafe-inline' https://challenges.cloudflare.com; "
+        + "style-src 'unsafe-inline'; frame-src https://challenges.cloudflare.com; "
+        + "connect-src 'self' https://challenges.cloudflare.com; "
+        + "frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+}
+
+// Enforce when either key is set or TURNSTILE_REQUIRED is true. Only signing out is exempt.
+export function botPlan(a: Map<string, string>): string {
+    if (text(a, "action") === "logout") return `{"check":false}`;
+    const site = clean(text(a, "site"));
+    const secret = clean(text(a, "secret"));
+    if (text(a, "required") !== "true" && site === "" && secret === "") return `{"check":false}`;
+    if (site === "" || secret === "") return botRefused();
+    const token = textOf(raw(a, "token"));
+    if (clean(token) === "" || longer(token, 2048)) return fault(400, "Complete the bot check");
+    let ip = text(a, "connecting_ip");
+    if (ip === "") {
+        const forwarded = text(a, "forwarded_for");
+        const end = forwarded.indexOf(",") ?? forwarded.length;
+        ip = clean(forwarded.slice(0, i64(end)));
+    }
+    return object([pair("check", "true"),
+        pair("url", quote("https://challenges.cloudflare.com/turnstile/v0/siteverify")),
+        pair("fields", object([pair("secret", quote(secret)), pair("response", quote(token)),
+            pair("remoteip", ip === "" ? "" : quote(ip))]))]);
+}
+
+export function botReply(a: Map<string, string>): string {
+    const accepted = yes(a, "ok") && yes(a, "success") && raw(a, "action") === raw(a, "expected")
+        && isText(raw(a, "hostname")) && text(a, "hostname").toLowerCase() === text(a, "host").toLowerCase();
+    return accepted ? "true" : botRefused();
+}
+
+export function turnstileOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "turnstile.plan" => botPlan(a),
+        "turnstile.reply" => botReply(a),
+        _ => ""
+    };
+}

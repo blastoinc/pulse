@@ -1,0 +1,172 @@
+import { Items, array, copy, fault, isText, joined, list, nullish, object, packed, pair, quote, raw, text, texts, merge } from "./json.blasto";
+import { clean, longer } from "./text.blasto";
+
+export function articleIds(): Items {
+    return { all: ["start", "core", "signals", "worksheets", "apps", "support"] };
+}
+
+export function articleList(): string {
+    const ids = articleIds();
+    return array(ids.all.map(articleCopy));
+}
+
+export function articleCopy(id: string): string {
+    const fields = ["title", "category", "summary", "body", "keywords"].map(name => pair(name, copy("doc." + id + "." + name)));
+    return object([pair("id", quote(id)), fields.join(",")]);
+}
+
+export function stopWord(term: string): boolean {
+    return (" a an and are as at be by can do does for from how i in is it my of on or the this to what where with you your"
+        + " al como con cual de del donde el en es esta la las lo los me mi o para por puedo que se su un una y ")
+        .includes(" " + term + " ");
+}
+
+export interface Count { terms: Map<string, u32>; total: u32; }
+
+export function counted(words: string): Count {
+    const terms = new Map<string, u32>();
+    let total: u32 = 0;
+    if (const all: string[] = words.split(" ")) {
+        for (const term of all) {
+            if (term !== "" && !stopWord(term)) {
+                terms.set(term, (terms.get(term) ?? 0) + 1);
+                total += 1;
+            }
+        }
+    } else {
+        total = 0;
+    }
+    return { terms: terms, total: total };
+}
+
+// The natural logarithm of a small positive number.
+export function ln(x: float): float {
+    const z = (x - 1.0) / (x + 1.0);
+    let power = z;
+    let sum = 0.0;
+    for (let i: u32 = 0; i < 60; i++) {
+        sum += power / float(2 * i + 1);
+        power = power * z * z;
+    }
+    return 2.0 * sum;
+}
+
+// Okapi BM25 over folded article text. Answers article positions, best first.
+export function ranked(a: Map<string, string>): string {
+    const query = " " + text(a, "query") + " ";
+    const docs = list(raw(a, "docs"));
+    const index = docs.all.map(counted);
+    const n = float(index.length);
+    let words = 0.0;
+    const seen = new Map<string, u32>();
+    for (const row of index) {
+        words += float(row.total);
+        for (const [term, count] of row.terms) {
+            if (count > 0 && query.includes(" " + term + " ")) seen.set(term, (seen.get(term) ?? 0) + 1);
+        }
+    }
+    const scores: float[] = [];
+    const taken: boolean[] = [];
+    for (const row of index) {
+        let score = 0.0;
+        for (const [term, found] of seen) {
+            const df = float(found);
+            const tf = float(row.terms.get(term) ?? 0);
+            const norm = 1.2 * (0.25 + 0.75 * float(row.total) * n / words);
+            score += ln(1.0 + (n - df + 0.5) / (df + 0.5)) * tf * 2.2 / (tf + norm);
+        }
+        scores.push(score);
+        taken.push(false);
+    }
+    const order: string[] = [];
+    let matches = 0;
+    for (const score of scores) {
+        if (score >= 0.3) matches++;
+    }
+    const wanted = matches === 0 ? 3 : matches > 6 ? 6 : matches;
+    while (order.length < wanted && order.length < scores.length) {
+        let best: u32 = 0;
+        let top = -1.0;
+        for (let i: u32 = 0; i < scores.length; i++) {
+            if (!taken[i] && scores[i] > top) {
+                best = i;
+                top = scores[i];
+            }
+        }
+        taken[best] = true;
+        order.push(`${best}`);
+    }
+    return array(order);
+}
+
+export function helpTerms(words: string): string {
+    if (const all: string[] = words.split(" ")) {
+        return texts(all.filter(term => term !== "" && !stopWord(term)));
+    } else {
+        return fault(413, "Request too large");
+    }
+}
+
+// A valid conversation that ends with a question, or null.
+export function helpInput(a: Map<string, string>): string {
+    const platform = raw(a, "platform") === "" ? quote("web") : raw(a, "platform");
+    const page = raw(a, "page") === "" ? "\"\"" : raw(a, "page");
+    if (!["\"web\"", "\"mobile\"", "\"desktop\""].includes(platform) || !isText(page) || longer(text(a, "page"), 4000)) return "null";
+    if (const items: Map<string, string>[] = JSON.parse(raw(a, "messages"))) {
+        if (items.length < 1 || items.length > 24) return "null";
+        const messages: string[] = [];
+        let query = "";
+        for (const item of items) {
+            const role = text(item, "role");
+            const content = clean(text(item, "content"));
+            if (!["user", "assistant"].includes(role) || content === "" || longer(content, 4000)) return "null";
+            messages.push(object([pair("role", quote(role)), pair("content", quote(content))]));
+            query = role === "user" ? content : "";
+        }
+        if (query === "") return "null";
+        return object([pair("product", quote("pulse")), pair("messages", array(messages)), pair("language", raw(a, "language")),
+            pair("platform", platform), pair("page", quote(clean(text(a, "page")))), pair("query", quote(query))]);
+    } else {
+        return "null";
+    }
+}
+
+// Core's answer, or excerpts from the local articles when Core gave none.
+export function helpAnswer(a: Map<string, string>): string {
+    const citations: string[] = [];
+    const excerpts: string[] = [copy("helpFallback")];
+    if (const docs: Map<string, string>[] = JSON.parse(raw(a, "docs"))) {
+        for (const doc of docs) {
+            citations.push(object([pair("id", raw(doc, "id")), pair("title", raw(doc, "title")), pair("category", raw(doc, "category"))]));
+            const body = text(doc, "body");
+            const end = body.indexOf("\n") ?? body.length;
+            excerpts.push(quote("\n\n" + text(doc, "title") + "\n" + body.slice(0, i64(end))));
+        }
+    } else {
+        return fault(503, "rulesUnavailable");
+    }
+    const view = new Map<string, string>();
+    view.set("ok", "true");
+    view.set("service", quote("pulse"));
+    view.set("product", quote("pulse"));
+    view.set("language", raw(a, "language"));
+    view.set("citations", array(citations));
+    if (!nullish(raw(a, "answer"))) return merge(packed(raw(a, "answer")), view);
+    view.set("answer", joined(excerpts));
+    view.set("ai_configured", "false");
+    view.set("provider", "null");
+    view.set("model", "null");
+    return merge(new Map<string, string>(), view);
+}
+
+export function helpOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "help.articles" => articleList(),
+        "help.version" => quote("2026-12-24.4"),
+        "help.tokens" => helpTerms(text(a, "words")),
+        "help.rank" => ranked(a),
+        "help.input" => helpInput(a),
+        "help.answer" => helpAnswer(a),
+        _ => ""
+    };
+}

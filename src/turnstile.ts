@@ -1,89 +1,30 @@
-import { Failure, type Config } from "./types.ts";
+import { ask, either, mapOf, no, object, oneOf, str, yes } from "./blasto-runtime.ts";
+import type { Config } from "./types.ts";
 
-const SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
-const ACTIONS = new Set([
-  "setup",
-  "register",
-  "login",
-  "forgot-password",
-  "reset-password",
-  "waitlist",
-]);
+const plan = either(
+  object({ check: no }),
+  object({ check: yes, url: oneOf("https://challenges.cloudflare.com/turnstile/v0/siteverify"), fields: mapOf(str) }),
+);
 
-function configured(value?: string) {
-  return !!value?.trim();
-}
-
-export function turnstileSiteKey(env: Config) {
-  return env.TURNSTILE_SITE_KEY?.trim() ?? "";
-}
-
-/** Enforce when both keys are set, either key is set, or TURNSTILE_REQUIRED is true. */
-export function turnstileEnforced(env: Config) {
-  return (
-    env.TURNSTILE_REQUIRED === "true" ||
-    configured(env.TURNSTILE_SITE_KEY) ||
-    configured(env.TURNSTILE_SECRET_KEY)
-  );
-}
-
-export function turnstileAction(action: string) {
-  return ACTIONS.has(action) ? action : "";
-}
-
-export function clientIp(req: Request) {
-  return (
-    req.headers.get("CF-Connecting-IP") ||
-    req.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
-    ""
-  );
-}
-
-export function pageCsp(siteKey: string) {
-  if (!siteKey)
-    return "default-src 'self'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
-  return (
-    "default-src 'self'; img-src 'self'; script-src 'unsafe-inline' https://challenges.cloudflare.com; " +
-    "style-src 'unsafe-inline'; frame-src https://challenges.cloudflare.com; " +
-    "connect-src 'self' https://challenges.cloudflare.com; " +
-    "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
-  );
-}
-
-export async function verifyTurnstile(
-  token: unknown,
-  env: Config,
-  ip: string,
-  expectedAction: string,
-  hostname: string,
-) {
-  if (!turnstileEnforced(env)) return;
-  const secret = env.TURNSTILE_SECRET_KEY?.trim() ?? "";
-  if (!turnstileSiteKey(env) || !secret) throw new Failure(403, "Bot check failed");
-  if (typeof token !== "string" || !token.trim() || token.length > 2048)
-    throw new Failure(400, "Complete the bot check");
-  let result: { success?: unknown; hostname?: unknown; action?: unknown };
+/** Run the bot check that blasto/turnstile.blasto requires for this action. */
+export async function verifyTurnstile(token: unknown, env: Config, req: Request, action: string) {
+  const step = ask("turnstile.plan", {
+    action, token, site: env.TURNSTILE_SITE_KEY, secret: env.TURNSTILE_SECRET_KEY, required: env.TURNSTILE_REQUIRED,
+    connecting_ip: req.headers.get("CF-Connecting-IP"), forwarded_for: req.headers.get("X-Forwarded-For"),
+  }, plan);
+  if (!step.check) return;
+  let result: Record<string, unknown> | null = null;
   try {
-    const response = await fetch(SITEVERIFY, {
+    const response = await fetch(step.url, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       signal: AbortSignal.timeout(10_000),
-      body: new URLSearchParams({
-        secret,
-        response: token,
-        ...(ip ? { remoteip: ip } : {}),
-      }),
+      body: new URLSearchParams(step.fields),
     });
-    if (!response.ok) throw new Error("siteverify");
-    result = await response.json();
-  } catch {
-    throw new Failure(403, "Bot check failed");
-  }
-  if (
-    result.success !== true ||
-    result.action !== expectedAction ||
-    typeof result.hostname !== "string" ||
-    result.hostname.toLowerCase() !== hostname.toLowerCase()
-  )
-    throw new Failure(403, "Bot check failed");
+    if (response.ok) result = await response.json();
+  } catch { /* the rule refuses a missing result */ }
+  ask("turnstile.reply", {
+    ok: !!result, success: result?.success, action: result?.action, hostname: result?.hostname,
+    expected: action, host: new URL(req.url).hostname,
+  }, yes);
 }

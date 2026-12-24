@@ -1,0 +1,144 @@
+import { list, members, nullish, object, packed, pair, parts, quote, raw, text, textOf, yes } from "./json.blasto";
+import { digits, only } from "./text.blasto";
+import { Access, entitled, slug } from "./validation.blasto";
+
+export interface App { id: string; name: string; settings: string[]; scheme: string; }
+
+export interface Apps { all: App[]; }
+
+export function blastoApps(): Apps {
+    return { all: [
+        { id: "command-center", name: "Command Center", settings: ["COMMAND_CENTER_URL"], scheme: "blasto-command-center://" },
+        { id: "core", name: "Blasto Core", settings: ["CORE_URL", "CORE_SSO_URL"], scheme: "" },
+        { id: "vibe", name: "Blasto Vibe", settings: ["VIBE_URL"], scheme: "blasto-vibe://" },
+        { id: "pulse", name: "Blasto Pulse", settings: ["PULSE_URL"], scheme: "blasto-pulse://" },
+        { id: "bots", name: "Blasto Bots", settings: ["BOTS_URL"], scheme: "blasto-bots://" },
+        { id: "admin", name: "Blasto Admin", settings: ["ADMIN_PUBLIC_URL"], scheme: "" }] };
+}
+
+// The written address of each app. A signed manifest address wins over the settings.
+export function appAddresses(a: Map<string, string>): string {
+    const signed = packed(raw(a, "signed"));
+    const env = packed(raw(a, "env"));
+    const all: string[] = [];
+    const apps = blastoApps();
+    for (const app of apps.all) {
+        const setting = app.settings.find(name => text(env, name) !== "") ?? "";
+        all.push(pair(app.id, quote(nullish(raw(signed, app.id)) ? text(env, setting) : text(signed, app.id))));
+    }
+    return object(all);
+}
+
+export function placeholder(host: string): boolean {
+    if (["example", "0.0.0.0", "[::]"].includes(host)) return true;
+    const dotted = "." + host;
+    if ([".invalid", ".example.com", ".example.org", ".example.net"].some(end => dotted.endsWith(end))) return true;
+    const around = dotted + ".";
+    return ["placeholder", "changeme", "change-me", "replaceme", "replace-me", "yourdomain", "your-domain", "yourhost", "your-host"]
+        .some(label => around.includes("." + label + "."));
+}
+
+// An address that is safe to link to, or "" when it is missing, unsafe or a placeholder.
+export function appOrigin(written: string, url: Map<string, string>, local: boolean): string {
+    const value = written.toLowerCase();
+    const http = value.startsWith("http://");
+    if (!http && !value.startsWith("https://")) return "";
+    const rest = value.stripPrefix("https://").stripPrefix("http://").stripSuffix("/");
+    let name = rest;
+    let port = "";
+    if (rest.startsWith("[")) {
+        const end = rest.indexOf("]") ?? 0;
+        if (end < 2 || !only(rest.slice(1, i64(end)), "0123456789abcdef:.")) return "";
+        name = rest.slice(0, i64(end) + 1);
+        port = rest.slice(i64(end) + 1, i64(rest.length));
+    } else {
+        const at = rest.indexOf(":") ?? rest.length;
+        name = rest.slice(0, i64(at));
+        port = rest.slice(i64(at), i64(rest.length));
+        if (name === "" || !only(name, "abcdefghijklmnopqrstuvwxyz0123456789.-")) return "";
+    }
+    if (port !== "" && !(port.startsWith(":") && digits(port.slice(1, i64(port.length))))) return "";
+    if (http && !(local && ["localhost", "127.0.0.1"].includes(name))) return "";
+    const host = text(url, "hostname");
+    if (host === "" || host.length > 253 || text(url, "port") === "0" || placeholder(host)) return "";
+    if (!host.startsWith("[")) {
+        if (const labels: string[] = host.split(".")) {
+            if (!labels.every(slug)) return "";
+        } else {
+            return "";
+        }
+    }
+    return text(url, "origin");
+}
+
+// Exclusive or of two bytes.
+export function mixed(a: u64, b: u64): u64 {
+    let out: u64 = 0;
+    let bit: u64 = 1;
+    let x = a;
+    let y = b;
+    for (let i: u32 = 0; i < 8; i++) {
+        if (x % 2 !== y % 2) out += bit;
+        x = x / 2;
+        y = y / 2;
+        bit = bit * 2;
+    }
+    return out;
+}
+
+// 32-bit FNV-1a over public, ordered fields only.
+export function fingerprint(text: string): u64 {
+    let hash: u64 = 2166136261;
+    for (const b of Bytes.fromString(text)) {
+        const low = hash % 256;
+        hash = (hash - low + mixed(low, u64(b))) * 16777619 % 4294967296;
+    }
+    return hash;
+}
+
+export function switcherView(a: Map<string, string>): string {
+    const sso = yes(a, "sso");
+    const items: string[] = [];
+    if (yes(a, "licensed")) {
+        const m = packed(raw(a, "manifest"));
+        const session = packed(raw(a, "session"));
+        const products = parts(raw(members(raw(m, "entitlements")), "products"));
+        const permissions = list(raw(session, "permissions"));
+        const scopes = list(raw(session, "product_scopes") === "" ? "[\"*\"]" : raw(session, "product_scopes"));
+        const access: Access = {
+            active: text(m, "access") === "active" && ["active", "grace"].includes(text(m, "state")),
+            sameTenant: text(session, "tenant_id") === "" || raw(session, "tenant_id") === raw(m, "tenant_id"),
+            sharedLogin: sso && text(session, "core_sid") !== "",
+            permissions: permissions.all, products: products.all.map(textOf), scopes: scopes.all
+        };
+        const visible = list(entitled(access));
+        const urls = packed(raw(a, "urls"));
+        const apps = blastoApps();
+        for (const app of apps.all) {
+            const address = packed(raw(urls, app.id));
+            const origin = visible.all.includes(app.id) ? appOrigin(text(address, "written"), address, text(a, "local") === "true") : "";
+            // These values need no JSON escapes, so the text matches JSON.stringify.
+            if (origin !== "") items.push(`{"id":"${app.id}","name":"${app.name}","icon_key":"${app.id}","web_url":"${origin}","uri_scheme":${app.scheme === "" ? "null" : "\"" + app.scheme + "\""},"sso_handoff":${sso}}`);
+        }
+    }
+    const found = "[" + items.join(",") + "]";
+    return object([pair("current_app", quote("pulse")),
+        pair("revision", `${fingerprint("{\"current_app\":\"pulse\",\"entitled_apps\":" + found + "}")}`), pair("entitled_apps", found)]);
+}
+
+export function appIcon(path: string): string {
+    const apps = blastoApps();
+    const id = apps.all.map(app => app.id).find(id => path === "/repo-icons/" + id + ".svg") ?? "";
+    return object([pair("id", quote(id)), pair("headers", id === "" ? "{}" : object([
+        pair("Content-Type", quote("image/svg+xml")), pair("X-Content-Type-Options", quote("nosniff")),
+        pair("Cache-Control", quote("public, max-age=86400"))]))]);
+}
+
+export function switcherOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "switcher.addresses" => appAddresses(a),
+        "switcher.view" => switcherView(a),
+        "switcher.icon" => appIcon(text(a, "path")),
+        _ => ""
+    };
+}
