@@ -108,7 +108,7 @@
     "resolution": "Signed instance_urls take precedence. Require HTTPS origins except HTTP localhost or 127.0.0.1 in BLASTO_LOCAL_MODE=true. Omit placeholders and invalid or absent destinations.",
     "authorization": "Intersect signed active or grace product grants with session product_scopes. Admin independently requires one of the Core permissions admin:read, admin:operate or admin:admin. Tenant mismatch collapses. The runtime returns 402 LICENSE_SUSPENDED before serving suspended requests.",
     "revision": "Unsigned 32-bit FNV-1a over ordered public current_app and entitled_apps. Compare for inequality.",
-    "web": "48px header with static Pulse branding for zero or one app. Otherwise provide a keyboard menu and Cmd/Ctrl+K local search dialog. Refresh at sign-in, foreground after 60 seconds and entitlements-changed. Discard on logout, error or suspension.",
+    "web": "48px header with static Pulse branding for zero or one app. Otherwise provide a keyboard menu and Cmd/Ctrl+K local search dialog. Refresh at sign-in, foreground after 60 seconds and entitlements-changed. Discard on logout, error or suspension. Signed-in sessions show a localized Sign out control in the header on every page.",
     "icons": "GET /repo-icons/{id}.svg serves the six unchanged branding files as image/svg+xml from the bundle."
   },
   "core_sso": {
@@ -151,7 +151,8 @@
     "excluded": ["OIDC/PKCE callback", "bearer-authenticated API calls", "logout"]
   },
   "ui": {
-    "long_text": "Workflow, clarifying notes, Help questions and Trust payload or usage fields use multi-line textarea inputs with vertical resize. Industry, persona, URLs, names, emails, tokens, identifiers, dates and search stay single-line inputs."
+    "long_text": "Workflow, clarifying notes, Help questions and Trust payload or usage fields use multi-line textarea inputs with vertical resize. Industry, persona, URLs, names, emails, tokens, identifiers, dates and search stay single-line inputs.",
+    "sign_out": "Signed-in users see a localized Sign out control in the 48px header on every page. It posts POST /api/auth/logout and follows logout_url when Core SSO is enabled. The control stays hidden while signed out. Settings / Setup keeps the same action."
   },
   "capabilities": [
     "invite_codes",
@@ -630,7 +631,7 @@
         "body",
         "keywords"
       ],
-      "app_version": "2026-12-24.2"
+      "app_version": "2026-12-24.3"
     },
     {
       "method": "POST",

@@ -12,7 +12,8 @@ header {
   --shadow:0 8px 24px rgba(0,0,0,.48),0 2px 6px rgba(0,0,0,.32);
 }
 header .row { flex-wrap:nowrap; gap:6px }
-header #theme,header #language { height:32px; padding:0 8px; margin:0; font-size:14px }
+header #theme,header #language,header #logout { height:32px; padding:0 8px; margin:0; font-size:14px }
+header #logout { white-space:nowrap }
 nav.wrap:not(:empty) { padding-block:10px; justify-content:center }
 #switcher { position:relative; min-width:0; max-width:240px; color:var(--ink); font:500 14px/20px Inter,system-ui,sans-serif }
 #switcher img { width:20px; height:20px; flex:none; border-radius:21.875% }

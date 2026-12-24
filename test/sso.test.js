@@ -424,6 +424,8 @@ test("the sign-in page offers Core and signs out everywhere in both languages an
     guest.context.theme(dark);
     for (const lang of ["en", "es"]) {
       await guest.elements["#language"].onchange({ target: { value: lang } });
+      assert.equal(guest.elements["#logout"].hidden, true);
+      assert.equal(guest.elements["#logout"].textContent, translate(lang, "logout"));
       const page = guest.elements.main.innerHTML;
       assert.ok(page.includes('href="/api/auth/sso/login">' + translate(lang, "ssoLogin")));
       assert.ok(page.includes(translate(lang, "ssoFailed")));
@@ -440,7 +442,10 @@ test("the sign-in page offers Core and signs out everywhere in both languages an
   const viewer = await open(await (await request("/")).text(), token);
   assert.ok(viewer.elements.main.innerHTML.includes(translate("en", "readOnly")));
   assert.doesNotMatch(viewer.elements.main.innerHTML, /id="run"/);
+  assert.equal(viewer.elements["#logout"].hidden, false);
+  assert.equal(viewer.elements["#logout"].textContent, translate("en", "logout"));
   await viewer.context.click({ action: "logout" });
+  assert.equal(viewer.elements["#logout"].hidden, true);
   assert.equal(viewer.location.href, core + "/logout?post_logout_redirect_uri=" + encodeURIComponent(base + "/"));
 });
 
