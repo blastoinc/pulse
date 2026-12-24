@@ -28,6 +28,8 @@ interface Access {
   sid: string;
   email: string;
   permissions: string[];
+  product_scopes?: string[];
+  tenant_id?: string;
   app_role: string;
   exp: number;
 }
@@ -91,6 +93,9 @@ async function introspect(env: Config, token: string): Promise<Access | undefine
       !permissions.some((p) => p.startsWith("pulse:"))) return;
   return {
     sub, sid, permissions, app_role,
+    tenant_id: typeof body.tenant_id === "string" ? body.tenant_id : undefined,
+    product_scopes: body.product_scopes == null ? undefined :
+      Array.isArray(body.product_scopes) ? body.product_scopes.filter((p): p is string => typeof p === "string") : [],
     // Core accounts can have a username only. Pulse needs an address as the account key.
     email: (typeof body.email === "string" && body.email.trim() || sub + "@core.invalid").toLowerCase(),
     exp: Number(body.exp) || 0,
@@ -174,8 +179,8 @@ function syncUser(db: SyncKvStorage, access: Access): User {
   return user;
 }
 
-const grant = ({ sid, permissions, app_role }: Access) =>
-  ({ core_sid: sid, checked_at: Date.now(), permissions, app_role });
+const grant = ({ sid, permissions, app_role, product_scopes, tenant_id }: Access) =>
+  ({ core_sid: sid, checked_at: Date.now(), permissions, app_role, product_scopes, tenant_id });
 
 function saveSession(db: SyncKvStorage, key: string, access: Access, expires: number) {
   // Core may have ended the session while it was being checked.

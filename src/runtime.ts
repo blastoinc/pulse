@@ -21,6 +21,7 @@ export function runtime(storage: Pick<Storage, "db" | "transaction">, config: Pa
       app ??= new PulseApp(storage.db, {
         ...config,
         beforeResearchCommit: req => license.beforeCommit(req),
+        verifiedManifest: () => license.manifest,
         licenseStatus: () => ({
           source: "admin", status: license.status,
           expires_at: license.expiresAt,

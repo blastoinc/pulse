@@ -1113,7 +1113,7 @@ test("Turnstile stays off when keys are unset", async () => {
   const html = await page.text();
   assert.equal(
     page.headers.get("Content-Security-Policy"),
-    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "default-src 'self'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   );
   assert.match(html, /const turnstileSiteKey = ""/);
   assert.doesNotMatch(html, /site-key|secret-key/);

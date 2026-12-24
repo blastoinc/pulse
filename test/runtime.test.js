@@ -147,6 +147,9 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
   now += 60000;
   assert.equal((await health()).status, 402);
   assert.equal(store.db.get("_pulse_license"), undefined);
+  const suspended = await serve(new Request("http://localhost/api/app-switcher"));
+  assert.equal(suspended.status, 402);
+  assert.equal((await suspended.json()).code, "LICENSE_SUSPENDED");
   status = 200;
   for (result of [null, issue("expired"), issue("active", { expires_at: iso(now) }),
     issue("active", { issuedAt: iso(now + 1) }), issue("suspended_unpaid"),
@@ -174,7 +177,10 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
       assert.equal(link.textContent, lang === "es" ? "Renovar licencia" : "Renew license");
     }
   }
-  result = issue("active");
+  result = issue("active", { instance_urls: { pulse: "https://pulse.test" } });
+  // Unsigned check-in fields must never expand the signed grant.
+  result.entitlements.products.push("vibe");
+  result.instance_urls.vibe = "https://vibe.test";
   assert.equal((await health()).status, 200);
   assert.deepEqual(store.db.get("opp:keep"), { title: "saved" });
 
@@ -186,6 +192,10 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
   const setup = await post("auth/setup", { email: "owner@example.org", password: "correct horse", invite_code: "TEST" });
   const { token } = await setup.json();
   assert.ok(token);
+  const apps = await serve(new Request("http://localhost/api/app-switcher", {
+    headers: { Authorization: "Bearer " + token },
+  }));
+  assert.deepEqual((await apps.json()).switcher.entitled_apps.map(app => app.web_url), ["https://pulse.test"]);
   const active = result;
   let checks = 0;
   globalThis.fetch.mock.mockImplementation(async () =>
