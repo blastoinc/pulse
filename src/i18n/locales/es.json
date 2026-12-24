@@ -11,6 +11,7 @@
   "switcher_retry": "Reintentar",
   "switcher_opening_web": "Abriendo en el navegador...",
   "switcher_close": "Cerrar selector de aplicaciones",
+  "billing.unavailable": "Pulse no puede verificar su licencia en este momento. Vuelva a intentarlo en breve.",
   "billing.lock": "El acceso está suspendido. Renueve su licencia para continuar. Sus datos se conservan.",
   "billing.renew": "Renovar licencia",
   "title": "Blasto Pulse · Investigación de oportunidades",

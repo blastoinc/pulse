@@ -254,11 +254,20 @@ test("the license gate accepts only its own words", async t => {
     altered(t, answers);
     for (const [path, method] of [["/api/settings"], ["/api/research/runs", "POST"]]) {
       const response = await serve(path, method);
-      assert.equal(response.status, 402, JSON.stringify(answers) + path);
-      assert.equal((await response.json()).code, "LICENSE_SUSPENDED");
+      assert.equal(response.status, 503, JSON.stringify(answers) + path);
+      assert.equal((await response.json()).code, "LICENSE_UNAVAILABLE");
     }
     WebAssembly.Instance.mock.restore();
   }
+});
+
+test("a failed CORS rule refuses the request without showing billing", async t => {
+  altered(t, { "origin.cors": "false" });
+  const response = await new License({}, storage()).serve(
+    new Request("https://pulse.test/", { headers: { Origin: "https://pulse.test" } }),
+    () => assert.fail("unexpected app request"));
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, undefined);
 });
 
 test("a suspension leaves only public icons and Sign out reachable", async t => {

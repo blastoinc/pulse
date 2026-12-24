@@ -1,6 +1,7 @@
 import {
-  ask, bool, copy, either, mapOf, no, num, object, oneOf, pack, str, urlFacts, yes,
+  ask, bool, copy, either, errorStatus, mapOf, no, num, object, oneOf, pack, str, urlFacts, yes,
 } from "./blasto-runtime.ts";
+import { refuse } from "./failure.ts";
 import { Auth } from "./auth.ts";
 import type { Config, Env } from "./types.ts";
 import { languageFromAcceptLanguage, type Language } from "./i18n/languages.ts";
@@ -12,6 +13,7 @@ import { cors } from "./local.ts";
 
 type Settings = Config & Partial<Env>;
 export type Manifest = {
+  renewUrl?: string;
   instance_urls?: Record<string, string>;
   license_id: string; tenant_id: string;
   access: string; state: string;
@@ -30,33 +32,52 @@ function bytes(value: string) {
 
 /** Signed times as milliseconds. The rules refuse a missing or invalid time. */
 const times = (m: Partial<Manifest>) => pack({
-  issued: Date.parse(m.issuedAt!), due: Date.parse(m.nextCheckInAt!), expiry: Date.parse(m.expires_at!),
+  issued: Date.parse(m?.issuedAt!), due: Date.parse(m?.nextCheckInAt!), expiry: Date.parse(m?.expires_at!),
 });
 
-export async function verify(signed: string, env: Settings): Promise<Manifest> {
+async function signedManifest(signed: string, env: Settings): Promise<Manifest> {
   const parts = signed.split(".");
   if (parts.length !== 2) throw Error();
   const key = await crypto.subtle.importKey("spki", bytes(env.LICENSE_ED25519_PUBLIC_KEY!),
     { name: "Ed25519" }, false, ["verify"]);
   if (!await crypto.subtle.verify("Ed25519", key, bytes(parts[1]), encoder.encode(parts[0])))
     throw Error();
-  const m: Manifest = JSON.parse(new TextDecoder().decode(bytes(parts[0])));
+  return JSON.parse(new TextDecoder().decode(bytes(parts[0])));
+}
+
+export async function verify(signed: string, env: Settings): Promise<Manifest> {
+  const m = await signedManifest(signed, env);
   ask("license.manifest", { m: pack(m), times: times(m), tenant: env.LICENSE_TENANT_ID }, yes);
   return m;
 }
 
 const config = object({ origin: str, ready: bool, grace: num });
-const denial = either(
+const unavailable = object({
+  page: no, status: errorStatus, headers: mapOf(str),
+  body: object({ api_version: oneOf("1"), code: oneOf("LICENSE_UNAVAILABLE"), error: copy }),
+});
+const suspended = either(
   object({ page: yes, renew: str, headers: mapOf(str) }),
   object({ page: no, renew: str, headers: mapOf(str), body: object({
     api_version: oneOf("1"), code: oneOf("LICENSE_SUSPENDED"), status: oneOf("suspended_unpaid"), error: copy, renewUrl: str,
   }) }),
 );
-const granted = either(object({ allowed: no }), object({ allowed: yes, due: num, next: num }));
+const denial = either(unavailable, suspended);
+type Decision = true | { offline: boolean; manifest?: Manifest };
+
+function renewalFacts(input: unknown) {
+  if (typeof input !== "string") return null;
+  try {
+    const { protocol, hostname, username, password, href } = new URL(input);
+    return pack({ protocol, hostname, credentials: !!(username || password), href });
+  } catch { return null; }
+}
+
+const granted = either(object({ allowed: no, clear: bool, valid: bool }), object({ allowed: yes, due: num, next: num }));
 
 export class License {
   manifest?: Manifest;
-  private checking?: Promise<boolean>;
+  private checking?: Promise<Decision>;
   private next = 0;
   expiresAt: string | null = null;
   private due = 0;
@@ -80,11 +101,11 @@ export class License {
     }, config);
   }
 
-  private async check() {
+  private async check(): Promise<Decision> {
     const env = this.env;
     const key = "_pulse_license";
     const { origin, ready, grace } = this.config();
-    if (!ready) return false;
+    if (!ready) return { offline: false };
     let res: Response | undefined;
     try {
       const url = origin + "/api/v1/licenses/checkin";
@@ -99,21 +120,32 @@ export class License {
     } catch { /* transport failure */ }
 
     // Bind cached grants to this installation without storing the license key.
-    const digest = await crypto.subtle.digest("SHA-256", encoder.encode(env.BLASTO_LICENSE_KEY));
+    const digest = await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify([origin, env.BLASTO_LICENSE_KEY])));
     const binding = Array.from(new Uint8Array(digest)).join(".");
     const cached = this.db.get<{ binding: string; signed: string }>(key);
     const status = res?.status ?? 0;
-    const { offline, allowed } = ask("license.checkin", {
+    const { offline, allowed, clear } = ask("license.checkin", {
       status, grace, binding, cached: pack({ binding: cached?.binding }),
-    }, object({ offline: bool, allowed: bool }));
-    if (!offline) this.db.delete(key);
-    if (!allowed) return false;
-    const signed = offline ? cached!.signed : (await res!.json() as { signed: string }).signed;
-    const m = await verify(signed, env);
+    }, object({ offline: bool, allowed: bool, clear: bool }));
+    if (!allowed) {
+      if (clear) this.db.delete(key);
+      return { offline };
+    }
+    let signed: string, m: Manifest;
+    try {
+      signed = offline ? cached!.signed : (await res!.json() as { signed: string }).signed;
+      m = await signedManifest(signed, env);
+    } catch {
+      if (clear) this.db.delete(key);
+      return { offline };
+    }
     const grant = ask("license.grant", {
       m: pack(m), times: times(m), tenant: env.LICENSE_TENANT_ID, status, offline, grace, now: Date.now(),
     }, granted);
-    if (!grant.allowed) return false;
+    if (!grant.allowed) {
+      if (grant.clear) this.db.delete(key);
+      return { offline, manifest: grant.valid ? m : undefined };
+    }
     if (!offline) this.db.put(key, { binding, signed });
     this.manifest = m;
     this.expiresAt = m.expires_at;
@@ -122,7 +154,7 @@ export class License {
     return true;
   }
 
-  private async allowed(refresh: boolean) {
+  private async decision(refresh: boolean): Promise<Decision> {
     try {
       // Without a verified manifest there is nothing to reuse, whatever the rule says.
       if (this.manifest && ask("license.fresh", {
@@ -131,7 +163,7 @@ export class License {
     } catch { /* check again, which refuses when the rules cannot answer */ }
     this.next = 0;
     this.manifest = undefined;
-    return this.checking ??= this.check().catch(() => false)
+    return this.checking ??= this.check().catch(() => ({ offline: false }))
       .finally(() => { this.checking = undefined; });
   }
 
@@ -145,7 +177,7 @@ export class License {
     }
   }
 
-  private async denied(req: Request) {
+  private async denied(req: Request, { offline, manifest }: Exclude<Decision, true>) {
     let lang: Language = "en";
     try {
       const user = await Auth.lookup(this.db, req).catch(() => undefined);
@@ -153,11 +185,12 @@ export class License {
       lang = preferred ?? languageFromAcceptLanguage(req.headers.get("Accept-Language")) ?? lang;
       const nonce = crypto.randomUUID();
       const answer = ask("license.denied", {
-        origin: this.config().origin, method: req.method, path: new URL(req.url).pathname, lang, nonce,
+        offline, renew: renewalFacts(manifest?.renewUrl), origin: this.config().origin,
+        method: req.method, path: new URL(req.url).pathname, lang, nonce,
       }, denial);
-      const init = { status: 402, headers: answer.headers };
+      const init = { status: "status" in answer ? answer.status : 402, headers: answer.headers };
       if (!("body" in answer)) {
-        const switcher = appSwitcher(this.env, undefined, !!coreOrigin(this.env), req.url);
+        const switcher = appSwitcher({ ...this.env, verifiedManifest: () => manifest }, undefined, !!coreOrigin(this.env), req.url);
         return new Response(billing(lang, answer.renew, nonce, preferred, !!user, switcher), init);
       }
       return Response.json(Object.fromEntries(
@@ -172,16 +205,17 @@ export class License {
   }
 
   async beforeCommit(req: Request) {
-    if (!await this.allowed(true)) return this.denied(req);
+    const decision = await this.decision(true);
+    if (decision !== true) return this.denied(req, decision);
   }
 
   async serve(req: Request, run: () => Promise<Response>) {
     let headers: Record<string, string> | undefined;
-    try { headers = cors(req, this.env); } catch { return this.denied(req); }
+    try { headers = cors(req, this.env); } catch { return refuse(); }
     if (headers && req.method === "OPTIONS")
       return new Response(null, { status: 204, headers });
-    const response = await this.allowed(req.method !== "GET") || this.exempt(req)
-      ? await run() : await this.denied(req);
+    const decision = await this.decision(req.method !== "GET");
+    const response = decision === true || this.exempt(req) ? await run() : await this.denied(req, decision);
     if (headers) {
       for (const [k, v] of Object.entries(headers)) response.headers.set(k, v);
       response.headers.append("Vary", "Origin");

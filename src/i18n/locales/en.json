@@ -11,6 +11,7 @@
   "switcher_retry": "Retry",
   "switcher_opening_web": "Opening in browser...",
   "switcher_close": "Close app switcher",
+  "billing.unavailable": "Pulse cannot verify your license right now. Please try again shortly.",
   "billing.lock": "Access is suspended. Renew your license to resume work. Your data is preserved.",
   "billing.renew": "Renew license",
   "title": "Blasto Pulse · Opportunity research",
