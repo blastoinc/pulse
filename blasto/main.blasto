@@ -1,5 +1,5 @@
 import { route, recovery, migration, health, features } from "./routes.blasto";
-import { locale, slug, Access, entitled } from "./validation.blasto";
+import { locale, slug, Access, entitled, switcherApps, siblingEnv } from "./validation.blasto";
 import { profiles, score, verdict, completion, rank, artifact } from "./scoring.blasto";
 
 test(score([0.0, 0.0, 0.0, 0.0, 0.0]) === 0.0);
@@ -58,6 +58,13 @@ test(slug("-team") === false);
 test(slug("team-") === false);
 test(slug("a/b") === false);
 test(slug("") === false);
+test(switcherApps() === "[\"command-center\",\"core\",\"vibe\",\"pulse\",\"bots\",\"admin\"]");
+test(siblingEnv("pulse.dev.blasto.dev") === ".dev.blasto.dev");
+test(siblingEnv("dev.blasto.dev") === ".dev.blasto.dev");
+test(siblingEnv("pulse.blasto.dev") === ".blasto.dev");
+test(siblingEnv("blasto.dev") === ".blasto.dev");
+test(siblingEnv("localhost") === "");
+test(siblingEnv("pulse.example.org") === "");
 
 
 function main(op: string, input: string): void {
@@ -85,6 +92,8 @@ function main(op: string, input: string): void {
         const access: Access = JSON.parse(input);
         console.log(entitled(access));
     }
+    if (op === "switcher") console.log(switcherApps());
+    if (op === "sibling") console.log(siblingEnv(input));
     if (op === "recovery" || op === "migration") {
         const flags: boolean[] = JSON.parse(input);
         console.log(op === "recovery" ? recovery(flags[0], flags[1]) : migration(flags[0], flags[1]));

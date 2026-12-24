@@ -44,18 +44,20 @@ function requestHost(requestUrl?: string) {
 
 function siblingOrigin(host: string | undefined, subdomain: string) {
   if (!host) return;
-  if (host === "dev.blasto.dev" || host.endsWith(".dev.blasto.dev"))
-    return "https://" + subdomain + ".dev.blasto.dev";
-  if (host === "blasto.dev" || host.endsWith(".blasto.dev"))
-    return "https://" + subdomain + ".blasto.dev";
+  const env = invoke("sibling", host);
+  if (env) return "https://" + subdomain + env;
 }
 
 export function appSwitcher(env: Config, _session: Session | undefined, sso: boolean, requestUrl?: string) {
   const manifest = env.verifiedManifest?.();
   const local = env.BLASTO_LOCAL_MODE === "true";
   const host = requestHost(requestUrl);
+  const visible: string[] = JSON.parse(invoke("switcher"));
   const entitled_apps = [];
-  for (const [id, name, setting, uri_scheme, subdomain] of apps) {
+  for (const id of visible) {
+    const app = apps.find(([key]) => key === id);
+    if (!app) continue;
+    const [, name, setting, uri_scheme, subdomain] = app;
     const configured = env[setting] || (id === "core" ? env.CORE_SSO_URL : undefined);
     const web_url = origin(manifest?.instance_urls?.[id], local) ||
       origin(configured, local) ||

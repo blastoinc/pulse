@@ -163,7 +163,12 @@ export class License {
     const headers = cors(req, this.env);
     if (headers && req.method === "OPTIONS")
       return new Response(null, { status: 204, headers });
-    const response = await this.allowed(req.method !== "GET")
+    const path = new URL(req.url).pathname;
+    // The lock screen still needs public icons and a working Sign out.
+    const lockExempt =
+      (req.method === "GET" && path.startsWith("/repo-icons/")) ||
+      (req.method === "POST" && path === "/api/auth/logout");
+    const response = (await this.allowed(req.method !== "GET")) || lockExempt
       ? await run() : await this.denied(req);
     if (headers) {
       for (const [k, v] of Object.entries(headers)) response.headers.set(k, v);

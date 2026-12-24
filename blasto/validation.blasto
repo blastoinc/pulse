@@ -38,3 +38,25 @@ export function entitled(access: Access): string {
         (access.products.includes("*") || access.products.includes(id)) &&
         (access.scopes.includes("*") || access.scopes.includes(id))));
 }
+
+// Canonical unified top-bar order. Destination apps enforce their own Access.
+export function switcherApps(): string {
+    return JSON.stringify(["command-center", "core", "vibe", "pulse", "bots", "admin"]);
+}
+
+export function endsWith(value: string, suffix: string): boolean {
+    if (value.length < suffix.length) return false;
+    let i = 0;
+    while (i < suffix.length) {
+        if (value.charAt(value.length - suffix.length + i) !== suffix.charAt(i)) return false;
+        i++;
+    }
+    return true;
+}
+
+// Shared sibling suffix for hosted Blasto environments. Check .dev first.
+export function siblingEnv(host: string): string {
+    if (host === "dev.blasto.dev" || endsWith(host, ".dev.blasto.dev")) return ".dev.blasto.dev";
+    if (host === "blasto.dev" || endsWith(host, ".blasto.dev")) return ".blasto.dev";
+    return "";
+}

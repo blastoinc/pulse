@@ -150,6 +150,9 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
   const suspended = await serve(new Request("http://localhost/api/app-switcher"));
   assert.equal(suspended.status, 402);
   assert.equal((await suspended.json()).code, "LICENSE_SUSPENDED");
+  const icon = await serve(new Request("http://localhost/repo-icons/pulse.svg"));
+  assert.equal(icon.status, 200);
+  assert.equal(icon.headers.get("Content-Type"), "image/svg+xml");
   status = 200;
   for (result of [null, issue("expired"), issue("active", { expires_at: iso(now) }),
     issue("active", { issuedAt: iso(now + 1) }), issue("suspended_unpaid"),
@@ -218,6 +221,9 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
   assert.equal(checks, 2);
   assert.equal(store.db.list({ prefix: "run:" }).size, 0);
   assert.deepEqual(store.db.get("opp:keep"), { title: "saved" });
+  const signedOut = await post("auth/logout", {}, token);
+  assert.equal(signedOut.status, 200);
+  assert.equal((await signedOut.json()).ok, true);
 
   globalThis.fetch.mock.mockImplementation(async () => { throw Error("Global fetch used"); });
   const calls = [];

@@ -1420,6 +1420,7 @@ p { margin: 0 0 20px; }
   document.addEventListener("click", event => { if (!document.querySelector("#switcher").contains(event.target)) close(); });
   logout.onclick = async () => {
     const response = await fetch("/api/auth/logout", { method: "POST" });
+    if (!response.ok) return;
     const data = await response.json().catch(() => ({}));
     location.href = data.logout_url || "/";
   };
