@@ -13,4 +13,8 @@ LICENSE_ED25519_PUBLIC_KEY=""
 ADMIN_PUBLIC_URL="https://admin.blasto.dev"
 LICENSE_OFFLINE_GRACE_HOURS="72"
 BLASTO_LOCAL_MODE="true"
+# Optional Cloudflare Turnstile. Leave both keys empty to disable bot checks.
+TURNSTILE_SITE_KEY=""
+TURNSTILE_SECRET_KEY=""
+TURNSTILE_REQUIRED=""
 # npm run setup writes STORAGE_BACKEND to wrangler.jsonc: hyperdrive (recommended) or d1.
