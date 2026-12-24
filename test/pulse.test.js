@@ -493,6 +493,7 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
         elements.main.innerHTML,
         lang === "es" ? /Exportar Markdown/ : /Export Markdown/,
       );
+      assert.match(elements.main.innerHTML, /<textarea rows="2" name="note-scope"/);
       await context.page(4, "docs");
       assert.match(elements.main.innerHTML, lang === "es" ? /Ayuda y Docs/ : /Help & Docs/);
       const search = elements["#helpPanel input"];
