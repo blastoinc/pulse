@@ -1,5 +1,5 @@
 import { fault, failed, flag, object, packed, pair, quote, raw, text, textOf, yes } from "./json.blasto";
-import { only, value } from "./text.blasto";
+import { clean, only, value } from "./text.blasto";
 
 // The host parses each URL. These rules decide what the parts allow.
 
@@ -70,7 +70,8 @@ export function serviceCall(a: Map<string, string>): string {
     if (failed(origin)) return origin;
     if (origin === "\"\"") return fault(400, "Invalid service URL");
     const home = raw(a, "home");
-    const own = home === "" || text(a, "home").stripSuffix("/") === textOf(origin);
+    // Trim the configured address like the destination, so both forms of one origin match.
+    const own = home === "" || clean(text(a, "home")).stripSuffix("/") === textOf(origin);
     const token = own ? text(a, "token") : "";
     const pulse = yes(a, "pulse");
     return object([pair("url", quote(textOf(origin) + text(a, "path"))),

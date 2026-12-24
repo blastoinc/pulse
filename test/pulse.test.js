@@ -242,6 +242,46 @@ test("Core routing, notifications and network fallback", async (t) => {
   );
   assert.equal(request.init.headers.Authorization, undefined);
 });
+test("configured origins with surrounding whitespace still receive their deployment token", async (t) => {
+  const { call, setup } = fixture({
+    CORE_URL: " https://core.blasto.dev/ ", CORE_API_TOKEN: "core-secret",
+    VIBE_URL: "\thttps://vibe.blasto.dev/\n", VIBE_API_TOKEN: "vibe-secret",
+  });
+  const token = await setup();
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    requests.push([url, init.headers.Authorization]);
+    return Response.json({ opportunities: [manual] });
+  });
+  const { run, opportunities } = await call("research/runs", research, token, 201);
+  assert.equal(run.source, "core");
+  await call("opportunities/" + opportunities[0].id + "/send-to-vibe", {}, token);
+  // A workspace that chooses another origin must not receive the deployment token.
+  await call("settings", { core_url: "https://example.org" }, token, 200, "PATCH");
+  await call("research/runs", research, token, 201);
+  assert.deepEqual(requests, [
+    ["https://core.blasto.dev/api/v1/ai/route", "Bearer core-secret"],
+    ["https://vibe.blasto.dev/api/projects/import", "Bearer vibe-secret"],
+    ["https://example.org/api/v1/ai/route", undefined],
+  ]);
+});
+test("oversized bodies are refused before they are parsed", async (t) => {
+  const { app, call, setup } = fixture();
+  await setup();
+  const errors = t.mock.method(console, "error", () => {});
+  const nested = '{"email":' + "[".repeat(40001) + "0" + "]".repeat(40001) + "}";
+  assert.equal(nested.length, 80013);
+  const parse = t.mock.method(JSON, "parse");
+  // The limit applies before the syntax check, so invalid JSON gets the same answer.
+  for (const body of [nested, "[".repeat(80013)]) {
+    const response = await app.fetch(new Request("https://pulse.blasto.dev/api/auth/login", { method: "POST", body }));
+    assert.equal(response.status, 413);
+    assert.equal((await response.json()).error, "Request too large");
+    assert.ok(!parse.mock.calls.some(({ arguments: [text] }) => text === body));
+  }
+  assert.equal(errors.mock.callCount(), 0);
+  await call("auth/login", owner);
+});
 test("weighted scores, filtering and CRUD", async () => {
   const { call, setup } = fixture(),
     t = await setup();
@@ -887,6 +927,23 @@ test("search filters survive both audit exports and CSV is private", async (t) =
   assert.equal(await response.text(), "id\n1");
   core.reply = () => new Response(personal, { headers: { "Content-Type": "text/csv" } });
   assert.equal((await csv()).status, 502);
+});
+
+test("long alert lists keep the latest state of each ID across batches", async (t) => {
+  const { call, token, core } = await connected(t);
+  const breakers = async alerts => {
+    core.reply = () => ({ rules: [], alerts });
+    return (await call("trust/breakers", null, token)).alerts;
+  };
+  const alerts = Array.from({ length: 1002 }, (_, i) => ({ id: "alert-" + i, state: "open" }));
+  alerts[1001] = { id: "alert-0", state: "resolved" };
+  // The latest state takes the first place of its ID.
+  assert.deepEqual(await breakers(alerts), [alerts[1001], ...alerts.slice(1, 1001)]);
+  // Repeats of many IDs span several batches, and one ID alone exceeds a batch.
+  const many = Array.from({ length: 4500 }, (_, i) => ({ id: i % 3 ? "same" : i % 1300, at: i }));
+  const expected = new Map();
+  for (const alert of many) expected.set(alert.id, alert);
+  assert.deepEqual(await breakers(many), [...expected.values()]);
 });
 
 test("Health polls, deduplicates trips and gates controls in both languages and themes", async (t) => {

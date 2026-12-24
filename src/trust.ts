@@ -87,13 +87,37 @@ function clean(data: Body, fields: string[], secrets: string[], preserveNull: bo
   return result;
 }
 
-/** One call takes at most 1,000 alerts, so join longer lists in halves. */
+/**
+ * One call takes at most 1,000 alerts, so send longer lists in batches. The rules only compare alerts within a
+ * batch, so every copy of an ID goes in the same one. IDs stay in the order of their first place.
+ */
 function latest(alerts: Body[]): Body[] {
-  if (alerts.length <= 1000)
-    return ask("trust.latest", { ids: alerts.map(alert => alert.id ?? null) }, positions(alerts.length)).map(i => alerts[i]);
-  const half = alerts.length >> 1;
-  const joined = [...latest(alerts.slice(0, half)), ...latest(alerts.slice(half))];
-  return joined.length < alerts.length ? latest(joined) : joined;
+  const limit = 1000;
+  const pick = (batch: Body[]) =>
+    ask("trust.latest", { ids: batch.map(alert => alert.id ?? null) }, positions(batch.length)).map(i => batch[i]);
+  const copies = new Map<string, Body[]>();
+  for (const alert of alerts) {
+    const id = JSON.stringify(alert.id ?? null);
+    const found = copies.get(id);
+    if (found) found.push(alert);
+    else copies.set(id, [alert]);
+  }
+  const result: Body[] = [];
+  let batch: Body[] = [];
+  for (let same of copies.values()) {
+    while (same.length > limit) {
+      const kept = pick(same.slice(0, limit));
+      // One ID has one latest state. Any other answer would also repeat this loop forever.
+      if (kept.length !== 1) throw new RulesFailure();
+      same = [...kept, ...same.slice(limit)];
+    }
+    if (batch.length + same.length > limit) {
+      result.push(...pick(batch));
+      batch = [];
+    }
+    batch.push(...same);
+  }
+  return [...result, ...pick(batch)];
 }
 
 async function request(link: CoreLink, { path, fields, query, body, rule, csv }: Call) {

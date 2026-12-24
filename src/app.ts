@@ -229,6 +229,8 @@ export class PulseApp {
   /** Read a JSON object from the request within the limit for its route. */
   private async body(req: Request, kind: string): Promise<Body> {
     const raw = await req.text();
+    // Check the size first. Parsing or packing a huge body could fail before the rules refuse it.
+    ask("route.body", { kind, length: raw.length, valid: true }, yes);
     let b: Body | null = {};
     if (raw) {
       try { b = JSON.parse(raw); } catch { b = null; }
