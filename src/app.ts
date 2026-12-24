@@ -102,14 +102,11 @@ export class PulseApp {
   engine: MigrationEngine;
   private ready: Promise<void>;
   private writing = 0;
-  private waitUntil?: (task: Promise<void>) => void;
   constructor(
     db: SyncKvStorage,
     env: Config = {},
     transaction?: Transaction,
-    waitUntil?: (task: Promise<void>) => void,
   ) {
-    this.waitUntil = waitUntil;
     this.db = db;
     this.engine = new MigrationEngine(db, transaction);
     this.client = new Client(env);
@@ -124,10 +121,7 @@ export class PulseApp {
     });
   }
   private incident(user: User, signal: "error" | "invariant") {
-    const task = reportIncident(this.connection(user), signal);
-    // Keep Core network latency off the Worker response path. Node tests await delivery.
-    if (this.waitUntil) this.waitUntil(task);
-    else return task;
+    return reportIncident(this.connection(user), signal);
   }
   private connection(user: User) {
     const link = this.db.get<CoreLink>("help-core:" + user.id);
