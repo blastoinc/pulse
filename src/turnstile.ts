@@ -41,9 +41,9 @@ export function clientIp(req: Request) {
 
 export function pageCsp(siteKey: string) {
   if (!siteKey)
-    return "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+    return "default-src 'self'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
   return (
-    "default-src 'self'; script-src 'unsafe-inline' https://challenges.cloudflare.com; " +
+    "default-src 'self'; img-src 'self'; script-src 'unsafe-inline' https://challenges.cloudflare.com; " +
     "style-src 'unsafe-inline'; frame-src https://challenges.cloudflare.com; " +
     "connect-src 'self' https://challenges.cloudflare.com; " +
     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"

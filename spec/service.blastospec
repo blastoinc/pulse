@@ -39,6 +39,7 @@
       "Failed login, SSO, MFA, bot check and network errors appear as a localized high-contrast alert banner on every sign-in card."
     ],
     "api": {
+      "GET /api/app-switcher": "Preserve canonical product names in both languages. Localize the twelve switcher_* strings with branding app-switcher-v1 copy and formal Spanish.",
       "GET /api/auth/me": "locale is the effective language. user.preferred_language is optional.",
       "GET /api/settings": "settings.locale is effective. settings.preferred_language is the optional saved account preference.",
       "PATCH /api/settings": "Accept optional preferred_language or locale alias. Normalize supported regional tags and reject unsupported preferences with 400.",
@@ -84,7 +85,21 @@
     "cookie:pulse",
     "bearer"
   ],
+  "app_switcher": {
+    "contract": "blastoinc/branding/contracts/app-switcher-v1.json",
+    "implementation": ["src/switcher.ts", "src/ui.switcher.ts", "src/icons.json", "src/repo-icons/*.svg"],
+    "tests": ["test/switcher.test.js", "test/switcher-browser.test.js", "test/runtime.test.js", "test/sso.test.js"],
+    "current_app": "pulse",
+    "order": ["command-center", "core", "vibe", "pulse", "bots", "admin"],
+    "origins": ["COMMAND_CENTER_URL", "CORE_URL", "CORE_SSO_URL", "VIBE_URL", "PULSE_URL", "BOTS_URL", "ADMIN_PUBLIC_URL"],
+    "resolution": "Signed instance_urls take precedence. Require HTTPS origins except HTTP localhost or 127.0.0.1 in BLASTO_LOCAL_MODE=true. Omit placeholders and invalid or absent destinations.",
+    "authorization": "Intersect signed active or grace product grants with session product_scopes. Admin independently requires one of the Core permissions admin:read, admin:operate or admin:admin. Tenant mismatch collapses. The runtime returns 402 LICENSE_SUSPENDED before serving suspended requests.",
+    "revision": "Unsigned 32-bit FNV-1a over ordered public current_app and entitled_apps. Compare for inequality.",
+    "web": "48px header with static Pulse branding for zero or one app. Otherwise provide a keyboard menu and Cmd/Ctrl+K local search dialog. Refresh at sign-in, foreground after 60 seconds and entitlements-changed. Discard on logout, error or suspension.",
+    "icons": "GET /repo-icons/{id}.svg serves the six unchanged branding files as image/svg+xml from the bundle."
+  },
   "core_sso": {
+    "switcher": "Use /introspect product_scopes, optional tenant_id and at least one of admin:read, admin:operate or admin:admin on the current session. Pulse ownership alone never grants Admin.",
     "enabled_by": "CORE_SSO_URL",
     "settings": { "CORE_SSO_URL": "Core issuer origin", "CORE_SSO_CLIENT_ID": "pulse", "CORE_SSO_CLIENT_SECRET": "Worker secret" },
     "service_binding": "CORE (optional)",
@@ -130,6 +145,7 @@
     "invite_only_signup",
     "waitlist",
     "waitlist_enabled",
+    "app_switcher",
     "workspace_isolation",
     "project_sharing",
     "password_reset",
@@ -327,6 +343,15 @@
       "authenticated": false,
       "produces": "application/json",
       "core_sso": "Revokes the Core session and returns logout_url for the browser"
+    },
+    {
+      "method": "GET",
+      "path": "/api/app-switcher",
+      "authenticated": true,
+      "produces": "application/json",
+      "fields": ["api_version", "switcher"],
+      "switcher": ["current_app", "revision", "entitled_apps"],
+      "entitled_app": ["id", "name", "icon_key", "web_url", "uri_scheme", "sso_handoff"]
     },
     {
       "method": "GET",

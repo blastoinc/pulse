@@ -1,3 +1,4 @@
+import { switcherStyle, switcherUI } from "./ui.switcher.ts";
 import { trustUI } from "./ui.trust.ts";
 import { catalogs, messageFor, translate } from "./i18n/catalog.ts";
 import { normalizeLanguage, type Language } from "./i18n/languages.ts";
@@ -64,19 +65,6 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         align-items: center;
         gap: 12px;
         flex-wrap: wrap;
-      }
-      header .wrap {
-        min-height: 78px;
-        justify-content: space-between;
-        padding-block: 14px;
-      }
-      .brand {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        font-size: 21px;
-        font-weight: 740;
-        letter-spacing: -0.9px;
       }
       svg {
         background: var(--accent);
@@ -334,32 +322,22 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           padding: 18px;
         }
       }
+      ${switcherStyle}
     </style>
   </head>
   <body>
     <header>
-      <div class="wrap row">
-        <div class="brand">
-          <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
-            <path
-              stroke="currentColor"
-              stroke-width="2.5"
-              stroke-linejoin="round"
-              fill="none"
-              d="M4 19H11L15 8L20 28L24 16L26 19H32"
-            /></svg
-          >Blasto Pulse
-        </div>
-        <nav></nav>
-        <div class="row">
-          <select id="language" aria-label="${t("language")}">
-            <option value="en" lang="en">${t("english")}</option>
-            <option value="es" lang="es" ${lang === "es" ? "selected" : ""}>${t("spanish")}</option>
-          </select>
-          <button id="theme" aria-label="${t("theme")}">◐</button>
-        </div>
+      <div id="switcher"><div class="pill"><img src="/repo-icons/pulse.svg" width="20" height="20" alt=""><span>Blasto Pulse</span></div></div>
+      <div id="switcher-status" role="status"></div>
+      <div class="row">
+        <select id="language" aria-label="${t("language")}">
+          <option value="en" lang="en">${t("english")}</option>
+          <option value="es" lang="es" ${lang === "es" ? "selected" : ""}>${t("spanish")}</option>
+        </select>
+        <button id="theme" aria-label="${t("theme")}">◐</button>
       </div>
     </header>
+    <nav class="wrap"></nav>
     <main></main>
     <div id="message" role="status"></div>
     <footer>${t("footer")}</footer>
@@ -388,7 +366,9 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
       const messageFor = ${messageFor};
       const t = (key, vars) => messageFor(catalogs[lang], key, vars);
       const dateTime = (value) => formatLocalized(value, locales[lang]);
+      ${switcherUI}
       function syncLanguage() {
+        switcher.render();
         document.documentElement.lang = lang;
         document.documentElement.dir = "ltr";
         document.title = t("title");
@@ -455,6 +435,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         loginError = "";
         loginErrorKey = "";
         user = account;
+        switcher.reset(account);
         if (pendingLanguage) {
           await saveLanguage();
           pendingLanguage = null;
@@ -621,7 +602,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
         if (download && response.ok) return response.blob();
         const result = await response.json();
         if (!response.ok) {
-          if (response.status === 402 && result.code === "LICENSE_SUSPENDED") location.reload();
+          if (response.status === 402 && result.code === "LICENSE_SUSPENDED") { switcher.reset(); location.reload(); }
           if (response.status === 401 && !result.code && !path.startsWith("auth/")) auth("login");
           throw Object.assign(new Error(result.error), result);
         }
@@ -679,6 +660,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
       function auth(mode) {
         leaveHealth();
         trustFlags = null;
+        switcher.reset();
         user = null;
         loadChat();
         if (ssoLogin) mode = "login";
@@ -1331,6 +1313,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
           }[action]);
         }
         if (action === "logout") {
+          switcher.reset();
           const { logout_url } = await api("auth/logout", {});
           auth("login");
           // Blasto Core ends the session in every app and returns here.

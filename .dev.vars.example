@@ -1,3 +1,7 @@
+# Optional switcher origins. Use HTTPS without a path.
+COMMAND_CENTER_URL=""
+PULSE_URL=""
+BOTS_URL=""
 CORE_URL=""
 CORE_API_TOKEN=""
 # Optional shared sign-in with Blasto Core. Leave CORE_SSO_URL empty for local accounts.
@@ -10,7 +14,8 @@ EMAIL_FROM="pulse@blasto.dev"
 BLASTO_LICENSE_KEY=""
 LICENSE_TENANT_ID=""
 LICENSE_ED25519_PUBLIC_KEY=""
-ADMIN_PUBLIC_URL="https://admin.blasto.dev"
+# Set explicitly to show Admin to Core operators. Licensing has its own default.
+ADMIN_PUBLIC_URL=""
 LICENSE_OFFLINE_GRACE_HOURS="72"
 BLASTO_LOCAL_MODE="true"
 # Optional Cloudflare Turnstile. Leave both keys empty to disable bot checks.

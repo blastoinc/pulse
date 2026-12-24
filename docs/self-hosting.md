@@ -35,3 +35,22 @@ Percent-encode special characters in the URL. The connection verifies TLS certif
 SQLite uses SQLITE_PATH. PostgreSQL needs psql on PATH (included in Docker), a dedicated database and CREATE TABLE privileges. Set STORAGE_BACKEND=postgres and DATABASE_URL to a percent-encoded PostgreSQL URL including username, password, host and database. Supported options are sslmode (default prefer, use verify-full for remote databases) and sslrootcert. The adapter loads a single JSON snapshot from pulse_state and saves changed state with a revision check before responding. It serializes requests, holds the dataset in memory and has a 64 MiB client read limit. Use small installations with one writer. A write conflict reloads the persisted snapshot and returns HTTP 409. Back up the database and object volume together before upgrades. Switching backends does not migrate data.
 
 Object storage is reserved for attachments. Use a private directory or configure path-style S3/MinIO with an endpoint origin, bucket, region and dedicated access keys. Use HTTPS outside a trusted local network. For mail configure implicit TLS with SMTP_SECURE=true and AUTH PLAIN, or use an unauthenticated private SMTP relay with SMTP_SECURE=false. STARTTLS is unsupported. See .env.example for all variables and SETUP.md for optional Core and Vibe connections.
+
+## Cross-app switcher
+
+Set public web origins in the Worker variables or server environment. Use
+`COMMAND_CENTER_URL`, `CORE_URL` (falls back to `CORE_SSO_URL`), `VIBE_URL`,
+`PULSE_URL`, `BOTS_URL` and `ADMIN_PUBLIC_URL`. Include the Pulse origin
+for the current-app row. A signed license manifest can supply tenant
+`instance_urls` by app ID to override these settings. Use HTTPS origins
+without paths, credentials, queries or fragments. With `BLASTO_LOCAL_MODE=true`,
+HTTP also works on localhost and 127.0.0.1.
+
+The authenticated `GET /api/app-switcher` lists only licensed apps allowed by
+the session's product scopes. Admin requires its own configured origin
+and one of the Core permissions `admin:read`, `admin:operate` or `admin:admin`.
+The header stays static with fewer than two destinations.
+Otherwise use the menu or Cmd/Ctrl + K to search.
+Sign-in, foreground refresh and the browser event `entitlements-changed`
+reload the list. Switching opens the configured origin and leaves authentication
+to the destination's Core sign-in flow.

@@ -1,6 +1,11 @@
 import type { Language } from "./i18n/languages.ts";
 
 export interface Config {
+  ADMIN_PUBLIC_URL?: string;
+  COMMAND_CENTER_URL?: string;
+  PULSE_URL?: string;
+  BOTS_URL?: string;
+  verifiedManifest?: () => import("./licensing.ts").Manifest | undefined;
   ADMIN_API_URL?: string;
   BLASTO_ADMIN_URL?: string;
   /** @deprecated Use ADMIN_API_URL for license status checks. */
@@ -36,7 +41,6 @@ export interface Env extends Config {
   PULSE: DurableObjectNamespace;
   EMAIL?: SendEmail;
   ADMIN?: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> };
-  ADMIN_PUBLIC_URL?: string;
   BLASTO_LICENSE_KEY?: string;
   LICENSE_TENANT_ID?: string;
   LICENSE_ED25519_PUBLIC_KEY?: string;
@@ -73,6 +77,8 @@ export interface Session {
   core_sid?: string;
   checked_at?: number;
   permissions?: string[];
+  product_scopes?: string[];
+  tenant_id?: string;
   app_role?: string;
 }
 export interface EmailNotice {

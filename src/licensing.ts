@@ -6,7 +6,8 @@ import { billing } from "./ui.ts";
 import { cors } from "./local.ts";
 
 type Settings = Config & Partial<Env>;
-type Manifest = {
+export type Manifest = {
+  instance_urls?: Record<string, string>;
   license_id: string; tenant_id: string;
   access: string; state: string;
   issuedAt: string; nextCheckInAt: string; expires_at: string | null;
@@ -47,6 +48,7 @@ export async function verify(signed: string, env: Settings): Promise<Manifest> {
 }
 
 export class License {
+  manifest?: Manifest;
   private checking?: Promise<boolean>;
   private next = 0;
   expiresAt: string | null = null;
@@ -113,6 +115,7 @@ export class License {
         (m.state !== "active" && m.state !== "grace") ||
         Date.parse(m.issuedAt) > now || now >= deadline) return false;
     if (!offline) this.db.put(key, { binding, signed });
+    this.manifest = m;
     this.expiresAt = m.expires_at;
     this.due = due;
     this.next = Math.min(deadline, now + (offline ? 30000 : 60000), now < due ? due : Infinity);
@@ -122,6 +125,7 @@ export class License {
   private async allowed(refresh: boolean) {
     if (!refresh && !this.checking && Date.now() < this.next) return true;
     this.next = 0;
+    this.manifest = undefined;
     return this.checking ??= this.check().catch(() => false)
       .finally(() => { this.checking = undefined; });
   }

@@ -28,6 +28,7 @@ import {
   required,
   value,
   type Config,
+  type Session,
   type User,
   type Opportunity,
   type ResearchRun,
@@ -51,6 +52,7 @@ import {
 } from "./i18n/languages.ts";
 import { translate } from "./i18n/catalog.ts";
 import { reportIncident, trustRoute, TrustFailure, type CoreLink } from "./trust.ts";
+import { appSwitcher, appIcon } from "./switcher.ts";
 import { html } from "./ui.ts";
 import { databaseSetup } from "./storage_options.ts";
 import {
@@ -233,6 +235,7 @@ export class PulseApp {
       get = m === "GET",
       post = m === "POST",
       db = this.db;
+    if (get && p.startsWith("/repo-icons/")) return appIcon(p);
     if (get && p === "/") return this.page(req, lang);
     if (get && p === "/api/health")
       return json({
@@ -356,8 +359,14 @@ export class PulseApp {
     const trust = p.startsWith("/api/trust/");
     // A different tab may have replaced the session cookie since sign-in.
     const expected = req.headers.get("X-Pulse-User");
-    if (expected && expected !== u.id && (trust || p === "/api/help/ask" || p === "/api/settings"))
+    if (expected && expected !== u.id && (trust || p === "/api/app-switcher" || p === "/api/help/ask" || p === "/api/settings"))
       throw new Failure(401, "Sign in required");
+    if (get && p === "/api/app-switcher") {
+      const session = db.get<Session>(await Auth.key(req));
+      if (!session || session.email !== u.email || session.revision !== u.revision)
+        throw new Failure(401, "Sign in required");
+      return json({ switcher: appSwitcher(this.client.env, session, sso) });
+    }
     // Viewers may read, ask Help and choose their own language.
     const personal = p === "/api/help/ask" || (p === "/api/settings" &&
       Object.keys(b).every((k) => k === "preferred_language" || k === "locale"));
