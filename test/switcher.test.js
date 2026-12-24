@@ -87,6 +87,21 @@ test("blasto.dev hosts fall back to sibling origins after configured URLs", () =
   assert.deepEqual(visible(operator, env, true, "https://host.test/"), []);
 });
 
+test("an unsafe address falls through to the next one and lookalike hosts get no siblings", () => {
+  const pulse = (signed, configured, requestUrl) => appSwitcher({
+    verifiedManifest: () => ({ ...manifest, instance_urls: { pulse: signed } }), PULSE_URL: configured,
+  }, operator, true, requestUrl).entitled_apps.find(app => app.id === "pulse")?.web_url;
+  const hosted = "https://pulse.dev.blasto.dev/";
+  for (const unsafe of ["javascript:alert(1)", "https://u:p@a.test", "https://example.com", "", null, 1, ["https://a.test"]]) {
+    assert.equal(pulse(unsafe, "https://configured.test", hosted), "https://configured.test");
+    assert.equal(pulse(unsafe, "https://a.test/path", hosted), "https://pulse.dev.blasto.dev");
+    assert.equal(pulse(unsafe, undefined), undefined);
+  }
+  for (const host of ["evilblasto.dev", "pulse.blasto.dev.evil.test", "blasto.dev.evil.test", "pulse.blasto.dev."])
+    assert.equal(pulse(undefined, undefined, "https://" + host + "/"), undefined, host);
+  assert.equal(pulse(undefined, undefined, "not a url"), undefined);
+});
+
 test("authenticated Pulse API, account boundary and byte-identical public icons", async () => {
   const app = new PulseApp(new KV(), { ...config, BLASTO_INVITE_CODES: "TEST" });
   const get = (path, headers) => app.fetch(new Request("https://host.test" + path, { headers }));

@@ -1,110 +1,40 @@
-import { invoke } from "./blasto-runtime.ts";
-import { translate, type catalogs } from "./i18n/catalog.ts";
+import {
+  ask, constant, copy, list, mapOf, maybe, num, object, oneOf, pack, str,
+} from "./blasto-runtime.ts";
+import { render } from "./i18n/catalog.ts";
 import type { Language } from "./i18n/languages.ts";
 import {
-  Failure,
   id,
-  required,
-  strings,
-  value,
-  record,
   type Body,
   type Opportunity,
   type ScoreBreakdown,
   type ResearchInput,
+  type ResearchRun,
   type StressTest,
   type PlanningWorksheet,
-  type ClarifyingPrompt,
   type VibeHandoffBundle,
-  type Decisions,
 } from "./types.ts";
 
-const profiles: { lens: string; signals: number[] }[] = JSON.parse(invoke("profiles"));
-export const lenses = profiles.map(profile => profile.lens);
+export const section = object({
+  id: str, label: str, type: oneOf("dropdown", "checkboxes"), options: list(str), defaults: list(str), custom_notes: str,
+});
+const decisions = { selections: mapOf(list(str)), notes: mapOf(str) };
+const points = object({
+  pain_severity: num, frequency: num, willingness_to_pay: num, market_gap: num, build_feasibility: num, pulse_score: num,
+});
+const project = object({
+  id: str, workspace_id: str, run_id: maybe(str), title: str, problem: str, target_customer: str, tags: list(str),
+  evidence: list(str), mvp_scope: list(str), architecture: str, score: points,
+});
+const vars = mapOf(copy);
 
-function prompt(
-  id: string,
-  label: string,
-  options: string[],
-  multiple = false,
-): ClarifyingPrompt {
-  return {
-    id,
-    label,
-    options,
-    type: multiple ? "checkboxes" : "dropdown",
-    defaults: [options[0]],
-    custom_notes: "",
-  };
-}
-export const prompts = [
-  prompt("buyer", "Who approves a purchase?", [
-    "Team lead",
-    "Founder",
-    "Procurement",
-  ]),
-  prompt(
-    "signals",
-    "What evidence can you collect?",
-    ["Interviews", "Support tickets", "Time logs", "Paid pilots"],
-    true,
-  ),
-];
-export function decisions(
-  b: Body,
-  sections: ClarifyingPrompt[],
-  previous?: Decisions,
-): Decisions {
-  const selections = { ...previous?.selections },
-    notes = { ...previous?.notes };
-  for (const [key, v] of Object.entries(record(b.selections ?? {}))) {
-    const section = sections.find((s) => s.id === key);
-    const choices = strings(typeof v === "string" ? [v] : v);
-    if (
-      !section ||
-      choices.some((x) => !section.options.includes(x)) ||
-      (section.type === "dropdown" && choices.length > 1)
-    )
-      throw new Failure(400, "Invalid selection");
-    selections[key] = [...new Set(choices)];
-  }
-  for (const [key, v] of Object.entries(record(b.notes ?? {}))) {
-    if (!sections.some((s) => s.id === key))
-      throw new Failure(400, "Unknown section");
-    notes[key] = value(v);
-  }
-  return { selections, notes };
-}
 export function input(b: Body): ResearchInput {
-  const selected = strings(b.lenses, lenses);
-  if (!selected.length || selected.some((l) => !lenses.includes(l)))
-    throw new Failure(400, "Select a research lens");
-  return {
-    industry: required(b.industry),
-    persona: required(b.persona),
-    workflow: required(b.workflow),
-    model: value(b.model, "auto"),
-    lenses: [...new Set(selected)],
-    ...decisions(b, prompts),
-  };
+  return ask("research.input", b, object({
+    industry: str, persona: str, workflow: str, lenses: list(str), model: str, ...decisions,
+  }));
 }
 export function score(b: Body): ScoreBreakdown {
-  function signal(key: string) {
-    const n = b[key] === undefined ? 50 : b[key];
-    if (typeof n !== "number" || !Number.isFinite(n))
-      throw new Failure(400, "Signals must be between 0 and 100");
-    return n;
-  }
-  const pain_severity = signal("pain_severity"),
-    frequency = signal("frequency"),
-    willingness_to_pay = signal("willingness_to_pay"),
-    market_gap = signal("market_gap"),
-    build_feasibility = signal("build_feasibility");
-  const pulse_score = Number(invoke("score", JSON.stringify([
-    pain_severity, frequency, willingness_to_pay, market_gap, build_feasibility,
-  ])));
-  if (pulse_score < 0) throw new Failure(400, "Signals must be between 0 and 100");
-  return { pain_severity, frequency, willingness_to_pay, market_gap, build_feasibility, pulse_score };
+  return ask("research.score", { score: b }, points);
 }
 export function opportunity(
   b: Body,
@@ -112,141 +42,58 @@ export function opportunity(
   old?: Opportunity,
   lang: Language = "en",
 ): Opportunity {
-  const t = (key: string) => translate(lang, key);
-  if (Array.isArray(b.mvp_scope) && !b.mvp_scope.length)
-    throw new Failure(400, "Include at least one MVP feature");
-  return {
-    id: old?.id ?? id(),
-    workspace_id,
-    run_id: old?.run_id,
-    title: required(b.title ?? old?.title),
-    problem: required(b.problem ?? old?.problem),
-    target_customer: required(
-      b.target_customer ?? old?.target_customer ?? t("Workflow owner"),
-    ),
-    tags: strings(b.tags, old?.tags),
-    evidence: strings(
-      b.evidence,
-      old?.evidence ?? [t("Unverified hypothesis")],
-    ),
-    mvp_scope: strings(
-      b.mvp_scope,
-      old?.mvp_scope ?? [
-        t("Import a sample"),
-        t("Flag one exception"),
-        t("Record resolution"),
-      ],
-    ),
-    architecture: required(
-      b.architecture ??
-        old?.architecture ??
-        t("Cloudflare Worker API, isolated SQLite storage and a review queue"),
-    ),
-    score: score({ ...old?.score, ...record(b.score ?? {}) }),
+  const { target_customer, architecture, evidence, mvp_scope } = constant("research.defaults", object({
+    target_customer: copy, architecture: copy, evidence: list(copy), mvp_scope: list(copy),
+  }));
+  const defaults = {
+    target_customer: render(lang, target_customer), architecture: render(lang, architecture),
+    evidence: evidence.map(item => render(lang, item)), mvp_scope: mvp_scope.map(item => render(lang, item)),
   };
+  return ask("research.project", {
+    b: pack(b), old: pack(old), defaults: pack(defaults), id: id(), workspace_id,
+  }, project);
 }
-type MessageKey = keyof typeof catalogs.en;
-const patterns = [
-  [
-    "Recovery queue",
-    "missing details trigger repeated follow-ups",
-    "count reopened cases",
-    "Check required fields",
-  ],
-  [
-    "Cost tracker",
-    "manual corrections hide the cost of delays",
-    "compare payroll hours with delay costs",
-    "Estimate cost per delay",
-  ],
-  [
-    "Exception inbox",
-    "rigid suite templates push exceptions into spreadsheets",
-    "compare shadow sheets with system records",
-    "Import exceptions from CSV",
-  ],
-  [
-    "Handoff monitor",
-    "unclear ownership leaves work waiting between teams",
-    "measure idle time between approvals",
-    "Assign the next reviewer",
-  ],
-  [
-    "Policy change log",
-    "new requirements invalidate old checklists",
-    "review recent changes with a compliance lead",
-    "Version checklists and capture sign-off",
-  ],
-] as const satisfies readonly (readonly [
-  MessageKey,
-  MessageKey,
-  MessageKey,
-  MessageKey,
-])[];
 export function generate(
   r: ResearchInput,
   workspace: string,
   lang: Language = "en",
 ) {
-  const label = (key: string) => translate(lang, key);
-  const domain = r.industry + " " + r.workflow;
-  const artifact = invoke("artifact", domain.toLowerCase().replaceAll("\0", " "));
-  const buyer = r.selections.buyer?.[0] ?? "Team lead";
-  return r.lenses.map((l) => {
-    const index = lenses.indexOf(l);
-    const [title, pain, metric, feature] = patterns[index];
-    const [a, b, c, d, e] = profiles[index].signals;
-    const vars = {
-      workflow: r.workflow,
-      persona: r.persona,
-      industry: r.industry,
-      title: label(title),
-      pain: label(pain),
-      artifact: label(artifact),
-      metric: label(metric),
-      buyer: label(buyer),
-      signals: (r.selections.signals ?? ["Interviews"]).map(label).join(", "),
-    };
-    const t = (key: string) => translate(lang, key, vars);
-    return opportunity(
-      {
-        title: t("projectTitle"),
-        problem: t("problem"),
-        target_customer: r.persona,
-        tags: [r.industry, l],
-        evidence: [
-          t("sample"),
-          t("ask"),
-          ...Object.values(r.notes).filter(Boolean),
-        ],
-        mvp_scope: [label(feature), t("flagged"), t("weekly")],
-        score: {
-          pain_severity: a,
-          frequency: b,
-          willingness_to_pay: c,
-          market_gap: d,
-          build_feasibility: e,
-        },
-      },
-      workspace,
-      undefined,
-      lang,
-    );
+  const ideas = ask("research.drafts", {
+    r: pack(r), domain: (r.industry + " " + r.workflow).toLowerCase(),
+  }, list(object({
+    vars,
+    body: object({
+      title: copy, problem: copy, target_customer: str, tags: list(str), evidence: list(copy), mvp_scope: list(copy),
+      score: mapOf(num),
+    }),
+  })));
+  return ideas.map(({ vars, body }) => {
+    const labels = Object.entries(vars).map(([name, item]) => [name, render(lang, item)]);
+    const all = { workflow: r.workflow, persona: r.persona, industry: r.industry, ...Object.fromEntries(labels) };
+    return opportunity({
+      ...body, title: render(lang, body.title, all), problem: render(lang, body.problem, all),
+      evidence: body.evidence.map(item => render(lang, item, all)),
+      mvp_scope: body.mvp_scope.map(item => render(lang, item, all)),
+    }, workspace, undefined, lang);
   });
 }
 export function stress(o: Opportunity, lang: Language = "en"): StressTest {
-  const t = (key: string) =>
-    translate(lang, key, {
-      title: o.title,
-      customer: o.target_customer,
-      feature: o.mvp_scope[0],
-    });
+  const found = ask("research.stress", o, object({
+    vars,
+    body: object({
+      failure_modes: list(copy), distribution_hurdles: list(copy), why_unsolved: copy, validation_experiments: list(copy),
+      verdict: copy,
+    }),
+  }));
+  const all = found.vars as Record<string, string>;
+  const t = (item: Parameters<typeof render>[1]) => render(lang, item, all);
+  const { failure_modes, distribution_hurdles, why_unsolved, validation_experiments, verdict } = found.body;
   return {
-    failure_modes: [t("workaround"), t("alerts")],
-    distribution_hurdles: [t("reach"), t("approval")],
-    why_unsolved: t("unsolved"),
-    validation_experiments: [t("days12"), t("days35"), t("days67")],
-    verdict: t(invoke("verdict", String(o.score.pulse_score))),
+    failure_modes: failure_modes.map(t),
+    distribution_hurdles: distribution_hurdles.map(t),
+    why_unsolved: t(why_unsolved),
+    validation_experiments: validation_experiments.map(t),
+    verdict: t(verdict),
   };
 }
 export function worksheet(
@@ -254,52 +101,15 @@ export function worksheet(
   b: Body,
   old?: PlanningWorksheet,
 ): PlanningWorksheet {
-  const sections = old?.sections ?? [
-    ...prompts,
-    prompt("scope", "First release", o.mvp_scope, true),
-    prompt("decision", "Success threshold", [
-      "Two paid pilots",
-      "25% time saved",
-      "Three weekly incidents",
-    ]),
-  ];
-  const data = decisions(b, sections, old);
-  return {
-    id: old?.id ?? id(),
-    workspace_id: o.workspace_id,
-    opportunity_id: o.id,
-    sections,
-    ...data,
-    completion_pct: Number(invoke("completion", JSON.stringify(
-      sections.map(s => !!(data.selections[s.id]?.length || data.notes[s.id])),
-    ))),
-  };
+  const { id: key, workspace_id, mvp_scope } = o;
+  return ask("research.worksheet", {
+    o: pack({ id: key, workspace_id, mvp_scope }), b: pack(b), old: pack(old), id: id(),
+  }, object({
+    id: str, workspace_id: str, opportunity_id: str, sections: list(section), completion_pct: num, ...decisions,
+  }));
 }
 export function markdown(w: PlanningWorksheet, lang: Language = "en") {
-  const t = (key: string) => translate(lang, key);
-  return (
-    "## " +
-    t("planningSheet") +
-    " (" +
-    w.completion_pct +
-    "%)\n\n" +
-    w.sections
-      .map(
-        (s) =>
-          "### " +
-          t(s.label) +
-          "\n" +
-          (w.selections[s.id]
-            ?.map((x) => (s.id === "scope" ? x : t(x)))
-            .join(", ") ||
-            t("suggested") +
-              ": " +
-              s.defaults.map((x) => (s.id === "scope" ? x : t(x))).join(", ")) +
-          "\n" +
-          (w.notes[s.id] ?? ""),
-      )
-      .join("\n\n")
-  );
+  return render(lang, ask("research.markdown", w, copy));
 }
 export function bundle(
   o: Opportunity,
@@ -311,19 +121,18 @@ export function bundle(
     api_version: "1",
     project: { ...o, worksheets, research },
     markdown: [
-      "# " + o.title,
-      "## " + translate(lang, "problemHeading"),
-      o.problem,
-      "## " + translate(lang, "customer"),
-      o.target_customer,
-      "## " + translate(lang, "proof"),
-      ...o.evidence,
-      "## " + translate(lang, "mvp"),
-      ...o.mvp_scope.map((x) => "- " + x),
-      "## " + translate(lang, "architecture"),
-      o.architecture,
-      translate(lang, "score") + " " + o.score.pulse_score,
+      render(lang, ask("research.brief", o, copy)),
       ...worksheets.map((w) => markdown(w, lang)),
     ].join("\n\n"),
   };
+}
+export function researchRun(
+  data: ResearchInput, workspace_id: string, source: "offline" | "core", opportunity_ids: string[],
+): ResearchRun {
+  return ask("research.run", {
+    data: pack(data), id: id(), workspace_id, source, opportunity_ids, created_at: Date.now(),
+  }, object({
+    id: str, workspace_id: str, created_at: num, source: oneOf("offline", "core"), opportunity_ids: list(str),
+    prompts: list(section), industry: str, persona: str, workflow: str, lenses: list(str), model: str, ...decisions,
+  }));
 }

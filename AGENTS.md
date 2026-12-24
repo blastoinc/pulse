@@ -12,7 +12,7 @@ Every PR must localize all user-facing copy in both en and es under src/i18n/loc
 
 ## Help and documentation
 
-Ship the six articles in both locale catalogs with matching IDs. Update the release stamp in src/help.ts and spec/service.blastospec together. Keep retrieval local and use only the signed-in user's origin-bound Blasto Core token for Help. Never include credentials in snapshots, chat storage or responses. Exercise both Help views in each language and theme in CI.
+Ship the six articles in both locale catalogs with matching IDs. Update the release stamp in blasto/help.blasto and spec/service.blastospec together. Keep retrieval local and use only the signed-in user's origin-bound Blasto Core token for Help. Never include credentials in snapshots, chat storage or responses. Exercise both Help views in each language and theme in CI.
 
 ## Deployment
 
@@ -38,11 +38,16 @@ Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Adm
 
 ## Shared sign-in with Blasto Core
 
-Keep the Core OpenID Connect client in src/core-sso.ts and match cloudflare/src/idp.ts in blastoinc/core. CORE_SSO_URL turns it on. Without it, local accounts must work unchanged. Core decides access and permissions, so check sessions with /introspect and fail closed when Core is unreachable. Never log or return the client secret, passwords or Core session IDs. Reject Core access tokens issued for other apps. Keep new mutating routes behind the viewer check in src/app.ts. Update core_sso in spec/service.blastospec with any change and cover it with a mocked Core in test/sso.test.js.
+Keep the Core OpenID Connect rules in blasto/sso.blasto and their I/O in src/core-sso.ts, and match cloudflare/src/idp.ts in blastoinc/core. CORE_SSO_URL turns it on. Without it, local accounts must work unchanged. Core decides access and permissions, so check sessions with /introspect and fail closed when Core is unreachable. Never log or return the client secret, passwords or Core session IDs. Reject Core access tokens issued for other apps. Keep new mutating routes behind the viewer check in blasto/routes.blasto. Update core_sso in spec/service.blastospec with any change and cover it with a mocked Core in test/sso.test.js.
 
 ## Core safety
 
 Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. It screens research prompts, including those from scheduled runs.
 
 ## Language Requirement (Blasto Only)
-All Cloudflare Worker application logic in this repository must stay written in the **Blasto programming language** (`.blasto` source files compiled to `program.wasm`). Do not rewrite or regress Worker business logic back into TypeScript or JavaScript; keep TypeScript/JavaScript strictly limited to the minimal Cloudflare Worker / WASI runtime bridge and build/test tooling.
+
+All Cloudflare Worker business logic in this repository must stay written in the **Blasto programming language**: `blasto/*.blasto`, compiled to `generated/blasto/program.wasm`. This covers routing, sign-in and session rules, Core token claims, licensing and grace periods, research scoring and planning, Trust and Guardrails, bot checks, request and response shapes, error codes and security headers. Never move or rewrite these rules into TypeScript or JavaScript, and write new rules in Blasto.
+
+TypeScript and JavaScript are limited to thin host shims (WebCrypto, `fetch`, URL and date parsing, Unicode case folding, storage adapters and migrations), UI templates, locale catalogs, the WASI bridge in `src/blasto-runtime.ts` and build or test tooling. Call rules through `ask` with an exact answer shape. A trap, invalid JSON or unexpected answer must refuse the request: 503 for app routes and 402 for license checks. Never add a fallback that allows it.
+
+After changing a rule, run `npm run build:blasto` and `npm run test:blasto`, commit `program.wasm` and `SHA256SUMS` with the source, and keep the `blasto` section of `spec/service.blastospec` current. `test/rules.test.js` covers the fail-closed behavior.

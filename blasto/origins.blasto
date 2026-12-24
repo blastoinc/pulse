@@ -1,0 +1,95 @@
+import { fault, failed, flag, object, packed, pair, quote, raw, text, textOf, yes } from "./json.blasto";
+import { clean, only, value } from "./text.blasto";
+
+// The host parses each URL. These rules decide what the parts allow.
+
+export function loopback(url: Map<string, string>): boolean {
+    const host = text(url, "hostname").toLowerCase();
+    if (!["http:", "https:"].includes(text(url, "protocol"))) return false;
+    if (["localhost", "127.0.0.1", "[::1]"].includes(host)) return true;
+    if (!host.endsWith(".localhost")) return false;
+    if (const labels: string[] = host.split(".")) {
+        return labels.every(label => label !== "" && only(label, "abcdefghijklmnopqrstuvwxyz0123456789-"));
+    } else {
+        return false;
+    }
+}
+
+export function localRequest(mode: string, url: Map<string, string>): boolean {
+    return mode === "true" && loopback(url);
+}
+
+// The origin that browsers use. A proxy may terminate HTTPS before the Node server.
+export function publicOrigin(url: Map<string, string>): string {
+    const origin = text(url, "origin");
+    return !loopback(url) && origin.startsWith("http:") ? "https:" + origin.stripPrefix("http:") : origin;
+}
+
+export function localCors(a: Map<string, string>): string {
+    const url = packed(raw(a, "url"));
+    const parsed = packed(raw(a, "parsed"));
+    const origin = raw(a, "origin");
+    if (text(a, "origin") === "" || !localRequest(text(a, "local"), url) || origin !== raw(parsed, "origin")
+        || !loopback(parsed)) return "null";
+    return object([pair("Access-Control-Allow-Origin", origin),
+        pair("Access-Control-Allow-Credentials", quote("true")),
+        pair("Access-Control-Allow-Headers", quote("Authorization, Content-Type, X-Pulse-User, X-API-Version")),
+        pair("Access-Control-Allow-Methods", quote("GET, POST, PUT, PATCH, DELETE, OPTIONS"))]);
+}
+
+// Session cookies are Strict. Lax lets the browser send sign-in cookies after the redirect back from Core.
+export function cookieText(a: Map<string, string>): string {
+    const url = packed(raw(a, "url"));
+    const open = localRequest(text(a, "local"), url) && text(url, "protocol") === "http:";
+    return quote(text(a, "name") + "=" + text(a, "value") + "; Path=/; HttpOnly; SameSite="
+        + (yes(a, "lax") ? "Lax" : "Strict") + "; Max-Age=" + raw(a, "age") + (open ? "" : "; Secure"));
+}
+
+// A service address is an HTTPS origin, or a loopback one for development.
+export function serviceOrigin(input: string, url: Map<string, string>): string {
+    const given = value(input, "");
+    if (failed(given) || given === "\"\"") return given;
+    const origin = text(url, "origin");
+    if (origin === "") return fault(400, "Invalid service URL");
+    const protocol = text(url, "protocol");
+    if (textOf(given).stripSuffix("/") !== origin || !(protocol === "https:"
+        || (protocol === "http:" && ["localhost", "127.0.0.1"].includes(text(url, "hostname")))))
+        return fault(400, "Use an HTTPS origin");
+    return quote(origin);
+}
+
+// Which setting holds the Admin address. Signup has a default. License status is local without one.
+export function adminAddress(a: Map<string, string>): string {
+    const last = text(a, "use") === "signup" ? "https://admin.blasto.dev" : text(a, "legacy");
+    return quote([text(a, "api"), text(a, "admin"), last].find(address => address !== "") ?? "");
+}
+
+// A request to a Blasto service. A deployment token only goes to its own configured origin.
+export function serviceCall(a: Map<string, string>): string {
+    const origin = serviceOrigin(raw(a, "base"), packed(raw(a, "parsed")));
+    if (failed(origin)) return origin;
+    if (origin === "\"\"") return fault(400, "Invalid service URL");
+    const home = raw(a, "home");
+    // Trim the configured address like the destination, so both forms of one origin match.
+    const own = home === "" || clean(text(a, "home")).stripSuffix("/") === textOf(origin);
+    const token = own ? text(a, "token") : "";
+    const pulse = yes(a, "pulse");
+    return object([pair("url", quote(textOf(origin) + text(a, "path"))),
+        pair("method", quote(yes(a, "payload") ? "POST" : "GET")), pair("timeout", pulse ? "5000" : "10000"),
+        pair("headers", object([pair("Content-Type", quote("application/json")),
+            pair("X-Blasto-Surface", pulse ? quote("pulse") : ""),
+            pair("Authorization", token === "" ? "" : quote("Bearer " + token))]))]);
+}
+
+export function originOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "origin.local" => flag(localRequest(text(a, "local"), packed(raw(a, "url")))),
+        "origin.public" => quote(publicOrigin(packed(raw(a, "url")))),
+        "origin.cors" => localCors(a),
+        "origin.cookie" => cookieText(a),
+        "origin.service" => serviceOrigin(raw(a, "input"), packed(raw(a, "parsed"))),
+        "origin.admin" => adminAddress(a),
+        "origin.call" => serviceCall(a),
+        _ => ""
+    };
+}

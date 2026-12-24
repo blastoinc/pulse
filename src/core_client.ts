@@ -1,9 +1,13 @@
+import {
+  ask, bool, dict, either, errorStatus, copy, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts, yes,
+} from "./blasto-runtime.ts";
+import { RulesFailure } from "./failure.ts";
 import type { HelpRequest } from "./help.ts";
+import { render } from "./i18n/catalog.ts";
 import type { Language } from "./i18n/languages.ts";
 import {
   Failure,
-  record,
-  value,
+  type Body,
   type Config,
   type EmailNotice,
   type LicenseStatus,
@@ -13,55 +17,67 @@ import {
 } from "./types.ts";
 import { generate, opportunity } from "./research.ts";
 
+const origins = new Map<unknown, string>();
+/** An allowed service origin, or an empty string when none is given. */
 export function endpoint(input: unknown) {
-  const url = value(input);
-  if (!url) return "";
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    throw new Failure(400, "Invalid service URL");
+  let origin = origins.get(input);
+  if (origin === undefined) {
+    origin = ask("origin.service", { input, parsed: urlFacts(input) }, str);
+    if (origins.size >= 50) origins.clear();
+    if (typeof input !== "object") origins.set(input, origin);
   }
-  if (
-    parsed.origin !== url.replace(/\/$/, "") ||
-    !(
-      parsed.protocol === "https:" ||
-      (["localhost", "127.0.0.1"].includes(parsed.hostname) &&
-        parsed.protocol === "http:")
-    )
-  )
-    throw new Failure(400, "Use an HTTPS origin");
-  return parsed.origin;
+  return origin;
 }
+
+const request = object({ url: str, method: oneOf("GET", "POST"), timeout: num, headers: mapOf(str) });
+
+/** Send one request to a Blasto service. With home set, the token only goes to that origin. */
 export async function serviceRequest(
   base: string,
   path: string,
   token?: string,
   payload?: unknown,
   pulse = false,
+  home?: string,
 ) {
-  return fetch(endpoint(base) + path, {
-    method: payload ? "POST" : "GET",
+  const { url, method, timeout, headers } = ask("origin.call", {
+    base, parsed: urlFacts(base), path, token, home, pulse, payload: !!payload,
+  }, request);
+  return fetch(url, {
+    method,
     redirect: "error",
-    signal: AbortSignal.timeout(pulse ? 5000 : 10000),
-    headers: {
-      "Content-Type": "application/json",
-      ...(pulse ? { "X-Blasto-Surface": "pulse" } : {}),
-      ...(token ? { Authorization: "Bearer " + token } : {}),
-    },
+    signal: AbortSignal.timeout(timeout),
+    headers,
     body: payload ? JSON.stringify(payload) : undefined,
   });
 }
-async function call(base: string, path: string, token?: string, payload?: unknown) {
-  const response = await serviceRequest(base, path, token, payload);
-  if (!response.ok) throw new Error("Service unavailable");
-  return response;
+
+/** A reply as JSON, or undefined when the service failed or sent something else. */
+async function reply(task: Promise<Response>): Promise<any> {
+  try {
+    const response = await task;
+    return response.ok ? await response.json() : undefined;
+  } catch (error) {
+    if (error instanceof RulesFailure) throw error;
+  }
 }
 let warnedInviteOverride = false;
 
 export class SignupError extends Failure {
   retryAfter?: string;
 }
+const signupError = object({ error: object({ status: errorStatus, code: str, retry: maybe(str) }) });
+function refuse({ error }: { error: { status: number; code: string; retry?: string } }): never {
+  const failure = new SignupError(error.status, error.code);
+  failure.retryAfter = error.retry;
+  throw failure;
+}
+const task = object({
+  api_version: oneOf("1"), task: oneOf("pulse.research"), locale: oneOf("en", "es"), model: str, input: dict,
+});
+const done = object({ done: yes });
+const pending = object({ request: object({ id: str, status: oneOf("pending") }) });
+
 export class Client {
   env: Config;
   outbox: EmailNotice[] = [];
@@ -72,18 +88,19 @@ export class Client {
       console.warn("BLASTO_INVITE_CODES enables offline/CI override mode. Pulse skips Admin invite redemption.");
     }
   }
-  private async signup(path: "invites/redeem" | "waitlist", payload: object) {
+  private admin(use: "signup" | "status") {
+    const { ADMIN_API_URL: api, BLASTO_ADMIN_URL: admin, ADMIN_URL: legacy } = this.env;
+    return ask("origin.admin", { use, api, admin, legacy }, str);
+  }
+  /** Post to Admin once. A redemption is never retried because each success consumes a use. */
+  private async signup(path: "invites/redeem" | "waitlist", payload: object, secret?: string) {
     const headers = new Headers({ "Content-Type": "application/json" });
-    const unavailable = path === "invites/redeem"
-      ? new SignupError(503, "INVITE_SERVICE_UNAVAILABLE")
-      : new Failure(503, "signupUnavailable");
+    if (secret) headers.set("X-Blasto-Service-Secret", secret);
+    let status = 0;
+    let retry: string | null = null;
+    let body: any;
     try {
-      if (path === "invites/redeem") {
-        const secret = this.env.BLASTO_INVITE_SERVICE_SECRET?.trim();
-        if (!secret) throw unavailable;
-        headers.set("X-Blasto-Service-Secret", secret);
-      }
-      const origin = endpoint(this.env.ADMIN_API_URL || this.env.BLASTO_ADMIN_URL || "https://admin.blasto.dev");
+      const origin = endpoint(this.admin("signup"));
       const response = await fetch(origin + "/api/v1/" + path, {
         method: "POST",
         redirect: "manual",
@@ -91,158 +108,97 @@ export class Client {
         headers,
         body: JSON.stringify(payload),
       });
-      if (response.status === 429) {
-        const error = new SignupError(429, "RATE_LIMITED");
-        const seconds = response.headers.get("Retry-After");
-        if (seconds && /^\d+$/.test(seconds)) error.retryAfter = seconds;
-        throw error;
-      }
-      if (response.status === 401 || response.status === 503) throw unavailable;
-      const body = record(await response.json());
-      if (response.status === 200 && body.ok === true) return record(body.data);
-      if (path === "invites/redeem" && typeof body.error === "string") {
-        const statuses = new Map([
-          ["INVITE_REQUIRED", 400], ["INVITE_INVALID", 404],
-          ["INVITE_REVOKED", 410], ["INVITE_EXPIRED", 410], ["INVITE_EXHAUSTED", 410],
-        ]);
-        if (statuses.get(body.error) === response.status)
-          throw new SignupError(response.status, body.error);
-      }
+      status = response.status;
+      retry = response.headers.get("Retry-After");
+      body = await response.json();
     } catch (error) {
-      if (error instanceof SignupError) throw error;
+      if (error instanceof RulesFailure) throw error;
     }
-    throw unavailable;
+    return {
+      path, status, retry, body: pack(body), data: pack(body?.data), request: pack(body?.data?.request),
+    };
   }
   async redeem(input: unknown, email: string) {
-    const code = typeof input === "string" ? input.trim().toUpperCase() : "";
-    if (!code) throw new SignupError(400, "INVITE_REQUIRED");
-    const override = this.env.BLASTO_INVITE_CODES;
-    if (override?.trim()) {
-      if (!override.split(",").some((item) => item.trim().toUpperCase() === code))
-        throw new SignupError(404, "INVITE_INVALID");
-      return;
-    }
-    const data = await this.signup("invites/redeem", { code, email, product: "pulse" });
-    if (data.redeemed !== true) throw new SignupError(503, "INVITE_SERVICE_UNAVAILABLE");
+    const plan = ask("auth.invite", {
+      email, code: typeof input === "string" ? input.toUpperCase() : undefined,
+      override: this.env.BLASTO_INVITE_CODES?.toUpperCase(), secret: this.env.BLASTO_INVITE_SERVICE_SECRET,
+    }, either(done, either(signupError, object({ payload: mapOf(str), secret: str }))));
+    if ("error" in plan) refuse(plan);
+    if ("done" in plan) return;
+    const answer = await this.signup("invites/redeem", plan.payload, plan.secret);
+    const result = ask("client.signup", answer, either(done, signupError));
+    if ("error" in result) refuse(result);
   }
-  async waitlist(payload: object) {
-    const { request } = await this.signup("waitlist", payload);
-    if (request && typeof request === "object" && "id" in request &&
-        typeof request.id === "string" && request.id &&
-        "status" in request && request.status === "pending")
-      return { request: { id: request.id, status: request.status } };
-    throw new Failure(503, "signupUnavailable");
+  async waitlist(b: Body, lang: Language) {
+    const form = ask("client.waitlist", { b: pack(b), lang }, mapOf(str));
+    const result = ask("client.signup", await this.signup("waitlist", form), either(pending, signupError));
+    if ("error" in result) refuse(result);
+    return result;
   }
   async askHelp(origin: string, token: string, request: HelpRequest) {
-    try {
-      const response = await call(origin, "/api/help/ask", token, request);
-      const body = record(await response.json());
-      if (body.ok === false || body.ai_configured !== true ||
-          typeof body.answer !== "string" || !body.answer.trim()) return null;
-      const result = {
-        answer: body.answer.trim(),
-        ai_configured: true,
-        provider: value(body.provider ?? "") || null,
-        model: value(body.model ?? "") || null,
-      };
-      if ([result.answer, result.provider, result.model].some((v) => v?.includes(token)))
-        return null;
-      return result;
-    } catch {
-      return null;
-    }
+    const body = await reply(serviceRequest(origin, "/api/help/ask", token, request));
+    return ask("client.help", { body: pack(body), token }, nullable(object({
+      answer: str, ai_configured: yes, provider: nullable(str), model: nullable(str),
+    })));
   }
-  async research(
-    r: ResearchInput,
-    workspace: string,
-    s: Settings,
-    lang: Language,
-  ) {
+  async research(r: ResearchInput, workspace: string, s: Settings, lang: Language) {
     let incident: "error" | "invariant" | undefined;
-    if (s.core_url)
+    if (s.core_url) {
+      let status = 0;
+      let body: any;
       try {
-        incident = "error";
-        const res = await serviceRequest(
-          s.core_url,
-          "/api/v1/ai/route",
-          s.core_url === endpoint(this.env.CORE_URL)
-            ? this.env.CORE_API_TOKEN
-            : undefined,
-          {
-            api_version: "1",
-            task: "pulse.research",
-            locale: lang,
-            model: r.model,
-            input: r,
-          },
-        );
-        // A rejected request (including a Core stop or cap) is not a bot failure.
-        if (!res.ok) {
-          if (res.status < 500) incident = undefined;
-          throw new Error();
-        }
-        incident = "invariant";
-        const body = record(await res.json());
-        const items = record(body.result ?? body).opportunities;
-        if (Array.isArray(items) && items.length && items.length <= 20)
+        const payload = ask("client.task", { data: pack(r), input: r, lang }, task);
+        const response = await serviceRequest(
+          s.core_url, "/api/v1/ai/route", this.env.CORE_API_TOKEN, payload, false, this.env.CORE_URL ?? "");
+        status = response.status;
+        if (response.ok) body = await response.json();
+      } catch (error) {
+        if (error instanceof RulesFailure) throw error;
+      }
+      const items = (body?.result ?? body)?.opportunities;
+      const plan = ask("client.research", {
+        status, ok: status >= 200 && status < 300, count: Array.isArray(items) ? items.length : 0,
+      }, object({ use: bool, incident: maybe(oneOf("error", "invariant")) }));
+      if (plan.use) {
+        try {
           return {
             source: "core" as const, incident: undefined,
-            items: items.map((item) =>
-              opportunity(record(item), workspace, undefined, lang),
-            ),
+            items: items.map((item: Body) => opportunity(item, workspace, undefined, lang)),
           };
-      } catch {
-        console.warn("Blasto Core unavailable. Using offline research.");
+        } catch (error) {
+          if (error instanceof RulesFailure) throw error;
+        }
       }
+      incident = plan.incident;
+      console.warn("Blasto Core unavailable. Using offline research.");
+    }
     return { source: "offline" as const, incident, items: generate(r, workspace, lang) };
   }
   async send(bundle: VibeHandoffBundle, s: Settings) {
-    if (!s.vibe_url) return { sent: false, bundle };
+    if (!ask("workspace.vibe", { settings: pack(s) }, bool)) return { sent: false, bundle };
+    let response: Response | undefined;
     try {
-      const response = await call(
-        s.vibe_url,
-        "/api/projects/import",
-        s.vibe_url === endpoint(this.env.VIBE_URL)
-          ? this.env.VIBE_API_TOKEN
-          : undefined,
-        bundle,
-      );
-      return {
-        sent: true,
-        bundle,
-        result: await response.json().catch(() => null),
-      };
-    } catch {
-      throw new Failure(502, "Blasto Vibe import failed");
+      response = await serviceRequest(
+        s.vibe_url, "/api/projects/import", this.env.VIBE_API_TOKEN, bundle, false, this.env.VIBE_URL ?? "");
+    } catch (error) {
+      if (error instanceof RulesFailure) throw error;
     }
+    ask("client.vibe", { ok: response?.ok }, yes);
+    return { sent: true, bundle, result: await response!.json().catch(() => null) };
   }
   async license(created: number): Promise<LicenseStatus> {
     if (this.env.licenseStatus) return this.env.licenseStatus();
-    const adminUrl = this.env.ADMIN_API_URL || this.env.BLASTO_ADMIN_URL || this.env.ADMIN_URL;
-    if (!adminUrl) {
-      const end = created + 14 * 86400000;
-      return {
-        source: "local",
-        status: end > Date.now() ? "trial" : "expired",
-        expires_at: new Date(end).toISOString(),
-      };
-    }
-    try {
-      const res = await call(
-        adminUrl,
-        "/api/license/status?service=blasto-pulse",
-        this.env.ADMIN_API_TOKEN,
-      );
-      const body = record(await res.json());
-      const license = record(body.license ?? body);
-      if (typeof license.status === "string")
-        return {
-          source: "admin",
-          status: license.status,
-          expires_at: value(license.expires_at ?? "") || null,
-        };
-    } catch {}
-    return { source: "unavailable", status: "unknown", expires_at: null };
+    const admin = this.admin("status");
+    const body = admin && await reply(serviceRequest(
+      admin, "/api/license/status?service=blasto-pulse", this.env.ADMIN_API_TOKEN));
+    return ask("client.license", {
+      local: !admin, created, now: Date.now(), license: pack(body?.license ?? body),
+    }, object({ source: oneOf("local", "admin", "unavailable"), status: str, expires_at: nullable(str) }));
+  }
+  /** Tell the person who started a research run that it is ready. */
+  async notify(to: string, count: number, lang: Language) {
+    const { subject, text } = ask("client.notice", { count }, object({ subject: copy, text: copy }));
+    await this.mail({ to, subject: render(lang, subject), text: render(lang, text) });
   }
   async mail(n: EmailNotice) {
     if (!this.env.MAIL) {
@@ -250,16 +206,7 @@ export class Client {
       if (this.outbox.length > 100) this.outbox.shift();
       return;
     }
-    const from = this.env.EMAIL_FROM ?? "pulse@blasto.dev";
-    const raw = [
-      "From: Blasto Pulse <" + from + ">",
-      "To: " + n.to,
-      "Subject: " + n.subject,
-      "MIME-Version: 1.0",
-      "Content-Type: text/plain; charset=UTF-8",
-      "",
-      n.text,
-    ].join("\r\n");
+    const { from, raw } = ask("client.mail", { from: this.env.EMAIL_FROM, ...n }, object({ from: str, raw: str }));
     await this.env.MAIL(from, n.to, raw);
   }
 }

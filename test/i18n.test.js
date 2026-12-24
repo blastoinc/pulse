@@ -19,14 +19,16 @@ import {
   formatDateTime,
   formatRelativeTime,
 } from "../src/i18n/datetime.ts";
+import { ask, list, str } from "../src/blasto-runtime.ts";
 import {
-  prompts,
-  lenses,
+  section,
   stress,
   worksheet,
   opportunity,
 } from "../src/research.ts";
 
+const prompts = ask("research.prompts", {}, list(section));
+const lenses = ask("research.lenses", {}, list(str));
 const { en, es } = catalogs;
 const placeholders = (value) => value.match(/{{?[^{}]+}}?/g)?.sort() ?? [];
 test("complete bilingual catalogs with matching placeholders", () => {

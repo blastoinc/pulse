@@ -1,3 +1,10 @@
+import {
+    Items, copy, failed, fault, flag, list, members, merge, nullish, object, packed, pair, quote, raw, text, textOf, whole, yes
+} from "./json.blasto";
+import { clean, longer, required } from "./text.blasto";
+import { lensNames, promptList } from "./research.blasto";
+import { pageCsp } from "./turnstile.blasto";
+
 export function route(path: string): string {
     if (path === "/api/waitlist" || path === "/api/v1/waitlist") return "waitlist";
     if (path.startsWith("/api/migrations/") || path.startsWith("/api/recovery/")) return "system";
@@ -68,4 +75,301 @@ export function features(): string {
         waitlist_enabled: true
     };
     return JSON.stringify(flags);
+}
+
+// Every request resolves here to one action. The host only performs its I/O.
+export interface Target {
+    kind: string;
+    action: string;
+    key: string;
+    sub: string;
+    body: boolean;
+    write: boolean;
+    report: boolean;
+}
+
+export interface Place { name: string; key: string; sub: string; }
+
+export function place(path: string): Place {
+    const none: Place = { name: "", key: "", sub: "" };
+    for (const name of ["research/runs", "opportunities", "worksheets", "projects"]) {
+        const root = "/api/" + name;
+        if (path === root) return { name: name, key: "", sub: "" };
+        if (path.startsWith(root + "/")) {
+            if (const parts: string[] = path.stripPrefix(root + "/").split("/")) {
+                if (parts.length > 2 || parts.some(part => part === "")) return none;
+                return { name: name, key: parts[0], sub: parts.length === 2 ? parts[1] : "" };
+            } else {
+                return none;
+            }
+        }
+    }
+    return none;
+}
+
+export function resourceAction(method: string, at: Place): string {
+    const get = method === "GET";
+    const post = method === "POST";
+    if (at.name === "research/runs") {
+        if (at.key === "") return get ? "runs.list" : post ? "runs.create" : "missing";
+        if (at.sub === "stress-test" && post) return "run.stress";
+        return at.sub === "" && get ? "run.read" : "run.missing";
+    }
+    if (at.name === "projects") {
+        if (at.sub !== "shares") return "missing";
+        return get ? "shares.list" : post ? "shares.create" : "shares.missing";
+    }
+    if (at.name === "opportunities") {
+        if (at.key === "") return get ? "opps.list" : post ? "opps.create" : "missing";
+        if (post && at.sub === "send-to-vibe") return "opp.send";
+        if (post && at.sub === "stress-test") return "opp.stress";
+        if (at.sub !== "") return "opp.missing";
+        return get ? "opp.read" : method === "PATCH" ? "opp.update" : method === "DELETE" ? "opp.delete" : "opp.missing";
+    }
+    if (at.name === "worksheets") {
+        if (at.key === "") return get ? "sheets.list" : post ? "sheets.create" : "missing";
+        if (at.sub === "export" && get) return "sheet.export";
+        if (at.sub !== "") return "sheet.missing";
+        return get ? "sheet.read" : method === "PATCH" ? "sheet.update" : "sheet.missing";
+    }
+    return "missing";
+}
+
+export function themePath(): string {
+    return "/api/profile/theme";
+}
+
+export function actionFor(method: string, path: string, kind: string, at: Place): string {
+    const get = method === "GET";
+    const post = method === "POST";
+    if (kind === "waitlist" && method === "OPTIONS") return "preflight";
+    if (get && path.startsWith("/repo-icons/")) return "icon";
+    if (get && path === "/") return "page";
+    if (get && (kind === "health" || kind === "capabilities")) return kind;
+    if (path.startsWith("/api/auth/sso/")) {
+        const step = method + " " + path.stripPrefix("/api/auth/sso/");
+        return step === "GET login" ? "sso.login" : step === "GET callback" ? "sso.callback"
+            : step === "POST backchannel-logout" ? "sso.logout" : "sso.missing";
+    }
+    if (post && kind === "waitlist") return "waitlist";
+    if (post && path.startsWith("/api/auth/")) {
+        const name = path.stripPrefix("/api/auth/");
+        if (["setup", "register", "login", "logout", "forgot-password", "reset-password"].includes(name)) return "auth." + name;
+    }
+    if (get && path === "/api/auth/session") return "session";
+    if (get && kind === "switcher") return "switcher";
+    if (path === themePath()) return get ? "theme.read" : method === "PUT" ? "theme.save" : "theme.missing";
+    if (kind === "trust") return "trust";
+    if (kind === "system") {
+        if (get && path === "/api/migrations/status") return "recovery.status";
+        if (get && path === "/api/recovery/snapshots") return "recovery.list";
+        if (!post) return "recovery.missing";
+        return path === "/api/migrations/run" ? "recovery.run"
+            : path === "/api/recovery/snapshots" ? "recovery.snapshot"
+            : path === "/api/recovery/rollback" ? "recovery.rollback"
+            : path === "/api/recovery/crash-report" ? "recovery.report" : "recovery.missing";
+    }
+    if (get && path === "/api/auth/me") return "me";
+    if (get && path === "/api/help/docs") return "docs";
+    if (post && kind === "help") return "help";
+    if (kind === "settings") return get ? "settings.read" : method === "PATCH" ? "settings.save" : "missing";
+    if (get && path === "/api/license/status") return "license";
+    if (get && path === "/api/setup/walkthrough") return "walkthrough";
+    return resourceAction(method, at);
+}
+
+export function dispatch(a: Map<string, string>): string {
+    const method = text(a, "method");
+    const path = text(a, "path");
+    const kind = route(path);
+    const at = place(path);
+    const action = actionFor(method, path, kind, at);
+    const reads = method === "GET";
+    const target: Target = {
+        kind: kind, action: action, key: at.key, sub: at.sub,
+        body: ["POST", "PATCH", "PUT"].includes(method) && !action.startsWith("sso."),
+        // Remote Core controls must remain reachable during local recovery.
+        write: !reads && !["system", "trust", "session"].includes(kind) && path !== themePath(),
+        report: !reads && kind !== "trust"
+    };
+    return JSON.stringify(target);
+}
+
+// Checks before the request body is read.
+export function admit(a: Map<string, string>): string {
+    if (!no(a, "write") && !(no(a, "safe") && no(a, "locked"))) return fault(503, "Writes paused for recovery");
+    const origin = raw(a, "origin");
+    const action = text(a, "action");
+    if (text(a, "method") !== "GET" && action !== "waitlist" && !action.startsWith("sso.") && !nullish(origin)
+        && origin !== raw(a, "self") && !yes(a, "trusted")) return fault(403, "Access denied");
+    return "true";
+}
+
+export function bodyCheck(a: Map<string, string>): string {
+    // Allow JSON escaping of 24 full messages and the page context.
+    const limit: i64 = text(a, "kind") === "help" ? 610000 : 64000;
+    if (whole(a, "length") > limit) return fault(413, "Request too large");
+    if (!yes(a, "valid")) return fault(400, "Invalid JSON");
+    return whole(a, "fields") > 1000 ? fault(413, "Request too large") : "true";
+}
+
+// Who may take this action. Order matters: identity, then role, then existence.
+export function gate(a: Map<string, string>): string {
+    const action = text(a, "action");
+    const kind = text(a, "kind");
+    const user = packed(raw(a, "user"));
+    const id = text(user, "id");
+    const sso = yes(a, "sso");
+    const system = kind === "system";
+    if (id === "") {
+        if (system) return fault(401, "Sign in required");
+        return `{"signed":false,"setup_required":${!sso && nullish(raw(a, "owner"))}}`;
+    }
+    const theme = action.startsWith("theme.");
+    // A different tab may have replaced the session cookie since sign-in.
+    const expected = text(a, "expected");
+    if (expected !== "" && expected !== id && (theme || ["trust", "switcher", "help", "settings"].includes(kind)))
+        return fault(401, "Sign in required");
+    if (action === "switcher") {
+        const session = packed(raw(a, "session"));
+        if (text(session, "email") === "" || raw(session, "email") !== raw(user, "email")
+            || raw(session, "revision") !== raw(user, "revision")) return fault(401, "Sign in required");
+        return `{"signed":true}`;
+    }
+    // Viewers may read, ask Help and choose their own language and theme. So may unknown roles.
+    if (!["owner", "member"].includes(text(user, "role")) && !yes(a, "reads")) {
+        let personal = theme || kind === "help";
+        if (kind === "settings") {
+            if (const fields: string[] = JSON.parse(raw(a, "fields"))) {
+                personal = fields.every(k => k === "preferred_language" || k === "locale");
+            } else {
+                personal = false;
+            }
+        }
+        if (!personal) return fault(403, "readOnly");
+    }
+    if (system) {
+        // With shared sign-in, Core decides who holds pulse:admin.
+        if (text(user, "role") !== "owner" || (!sso && text(a, "owner") !== id)) return fault(403, "Access denied");
+        if (text(a, "method") === "POST" && whole(a, "writing") > 0) return fault(409, "Workspace update in progress");
+    }
+    if (["missing", "theme.missing", "recovery.missing"].includes(action)) return fault(404, "Not found");
+    return `{"signed":true}`;
+}
+
+export function recoveryInput(a: Map<string, string>): string {
+    const b = packed(raw(a, "b"));
+    const action = text(a, "action");
+    if (action === "recovery.run") {
+        const dry = raw(b, "dry_run");
+        if (!["", "true", "false"].includes(dry)) return fault(400, "Expected boolean");
+        return object([pair("dry_run", flag(dry === "true"))]);
+    }
+    if (action === "recovery.snapshot") {
+        const label = raw(b, "label") === "" ? quote("Manual snapshot") : required(raw(b, "label"));
+        if (failed(label)) return label;
+        if (longer(textOf(label), 100)) return fault(400, "Snapshot label too long");
+        return object([pair("label", label)]);
+    }
+    const chosen = raw(b, "snapshot_id") === "" ? "null" : required(raw(b, "snapshot_id"));
+    return failed(chosen) ? chosen : object([pair("snapshot_id", chosen)]);
+}
+
+// Fixed response headers. The host adds nothing to them.
+export function policy(): string {
+    return object([
+        pair("api_version", quote("1")),
+        pair("headers", object([pair("Cache-Control", quote("no-store"))])),
+        pair("cors", object([
+            pair("Access-Control-Allow-Origin", quote("*")),
+            pair("Access-Control-Allow-Methods", quote("POST, OPTIONS")),
+            pair("Access-Control-Allow-Headers", quote("Content-Type"))])),
+        pair("markdown", object([
+            pair("Content-Type", quote("text/markdown; charset=utf-8")),
+            pair("Content-Disposition", quote("attachment; filename=\"pulse.md\""))])),
+        pair("login_path", quote("/api/auth/sso/login")),
+        pair("theme_path", quote(themePath()))]);
+}
+
+// The error envelope for each family of routes.
+export function problem(a: Map<string, string>): string {
+    const kind = text(a, "kind");
+    const source = text(a, "source");
+    const known = source !== "unknown";
+    const status = known ? whole(a, "status") : 500;
+    const message = known ? text(a, "message") : "Internal error";
+    const code = pair("error", quote(message));
+    if (kind === "waitlist" || source === "signup") {
+        return object([pair("status", `${status}`), pair("cors", flag(kind === "waitlist")),
+            pair("retry", source === "signup" ? raw(a, "retry") : ""), pair("body", object([pair("ok", "false"),
+                pair("locale", raw(a, "lang")), pair("message", copy(message)),
+                source === "signup" ? code : pair("error", copy(message))]))]);
+    }
+    const said = pair("error", copy(message));
+    if (source === "trust" || (kind === "trust" && known && status === 400)) {
+        const named = source === "trust" ? raw(a, "code") : quote("invalid_request");
+        return object([pair("status", `${status}`), pair("body", object([pair("ok", "false"), pair("code", named), said]))]);
+    }
+    return object([pair("status", `${status}`), pair("system", flag(kind === "system")), pair("body", object([said]))]);
+}
+
+export function storageProblem(conflict: boolean): string {
+    return object([pair("status", conflict ? "409" : "503"), pair("body", object([
+        pair("api_version", quote("1")),
+        pair("code", quote(conflict ? "STORAGE_CONFLICT" : "STORAGE_UNAVAILABLE")),
+        pair("error", copy(conflict ? "storageConflict" : "storageUnavailable"))]))]);
+}
+
+export function healthView(a: Map<string, string>): string {
+    const recovery = raw(a, "recovery_version");
+    const own = packed(raw(a, "discovery"));
+    const asked = raw(a, "asked") === recovery;
+    let view = merge(own, packed(raw(a, "engine")));
+    let changes = new Map<string, string>();
+    changes.set("recovery_api_version", recovery);
+    changes.set("api_version", asked ? recovery : raw(own, "api_version"));
+    return merge(members(view), changes);
+}
+
+export function capabilitiesView(extra: Items): string {
+    const all: string[] = [pair("lenses", lensNames()), pair("prompts", promptList())];
+    const flags = members(features());
+    for (const [name, item] of flags) all.push(pair(name, item));
+    for (const name of extra.all) all.push(pair(name, "true"));
+    return object([pair("service", quote("blasto-pulse")), pair("capabilities", object(all))]);
+}
+
+export function pageView(a: Map<string, string>): string {
+    const site = clean(text(a, "site"));
+    return object([pair("site_key", quote(site)), pair("headers", object([
+        pair("Cache-Control", quote("private, no-store")),
+        pair("Content-Language", raw(a, "lang")),
+        pair("Vary", quote("Accept-Language, Cookie, Authorization")),
+        pair("Content-Type", quote("text/html; charset=utf-8")),
+        pair("Content-Security-Policy", quote(pageCsp(site)))]))]);
+}
+
+export function no(a: Map<string, string>, name: string): boolean {
+    return raw(a, name) === "false";
+}
+
+export function routeOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "route.dispatch" => dispatch(a),
+        "route.admit" => admit(a),
+        "route.body" => bodyCheck(a),
+        "route.gate" => gate(a),
+        "route.recovery" => recoveryInput(a),
+        "route.policy" => policy(),
+        "route.problem" => problem(a),
+        "route.storage" => storageProblem(yes(a, "conflict")),
+        "route.health" => healthView(a),
+        "route.capabilities" => capabilitiesView(list(raw(a, "extra"))),
+        "route.page" => pageView(a),
+        "route.discovery" => health("1"),
+        "route.recovery_status" => quote(recovery(!no(a, "safe"), !no(a, "locked"))),
+        "route.migration_status" => quote(migration(yes(a, "valid"), !no(a, "pending"))),
+        "route.live" => quote(text(a, "method") === "GET" && text(a, "path") === "/healthz" ? "live" : "app"),
+        _ => ""
+    };
 }

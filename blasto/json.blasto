@@ -1,0 +1,206 @@
+// Values cross the host boundary as JSON text. The host packs one level of an
+// object into a map from each key to the compact JSON of its value, so a
+// missing key reads as "" and null reads as "null". Answers use the same text.
+// A failed check answers "!status message", which no JSON value starts with.
+
+export interface Items { all: string[]; }
+
+export function cut(data: bytes, start: u32, end: u32): string {
+    return Bytes.toString(data.slice(start, end)) ?? "";
+}
+
+// Split one object or array into its direct parts. An object gives key, value,
+// key, value. Anything else gives no parts.
+export function parts(doc: string): Items {
+    const all: string[] = [];
+    if (!doc.startsWith("{") && !doc.startsWith("[")) return { all: all };
+    const data = Bytes.fromString(doc);
+    let depth: u32 = 0;
+    let quoted = false;
+    let escaped = false;
+    let start: u32 = 1;
+    let i: u32 = 0;
+    for (const b of data) {
+        if (quoted) {
+            if (escaped) {
+                escaped = false;
+            } else if (b === 92) {
+                escaped = true;
+            } else if (b === 34) {
+                quoted = false;
+            }
+        } else if (b === 34) {
+            quoted = true;
+        } else if (b === 123 || b === 91) {
+            depth += 1;
+        } else if (b === 125 || b === 93) {
+            depth -= 1;
+            if (depth === 0 && i > start) all.push(cut(data, start, i));
+        } else if (depth === 1 && (b === 44 || b === 58)) {
+            all.push(cut(data, start, i));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    return { all: all };
+}
+
+// Whether an object or array has more direct members than the limit. Unlike
+// parts, this works for any size, so check input from users with it first.
+export function crowded(doc: string, limit: u32): boolean {
+    let depth: u32 = 0;
+    let quoted = false;
+    let escaped = false;
+    let commas: u32 = 0;
+    for (const b of Bytes.fromString(doc)) {
+        if (quoted) {
+            if (escaped) {
+                escaped = false;
+            } else if (b === 92) {
+                escaped = true;
+            } else if (b === 34) {
+                quoted = false;
+            }
+        } else if (b === 34) {
+            quoted = true;
+        } else if (b === 123 || b === 91) {
+            depth += 1;
+        } else if (b === 125 || b === 93) {
+            depth -= 1;
+        } else if (b === 44 && depth === 1) {
+            commas += 1;
+        }
+    }
+    return commas >= limit;
+}
+
+export function isText(raw: string): boolean {
+    return raw.startsWith("\"");
+}
+
+// Half of a surrogate pair is not valid Unicode, so such text cannot be read.
+export function readable(raw: string): boolean {
+    if (!isText(raw)) return false;
+    if (const one: string[] = JSON.parse(`[${raw}]`)) { return one.length === 1; } else { return false; }
+}
+
+export function textOf(raw: string): string {
+    if (!isText(raw)) return "";
+    if (const one: string[] = JSON.parse(`[${raw}]`)) { return one[0]; } else { return ""; }
+}
+
+export function quote(text: string): string {
+    return JSON.stringify(text);
+}
+
+// The direct members of ordinary JSON as raw text.
+export function members(doc: string): Map<string, string> {
+    const found = new Map<string, string>();
+    if (!doc.startsWith("{")) return found;
+    const list = parts(doc);
+    const all = list.all;
+    for (let i: u32 = 0; i + 1 < all.length; i += 2) found.set(textOf(all[i]), all[i + 1]);
+    return found;
+}
+
+// A nested object that the host packed. Any other value gives an empty map.
+export function packed(raw: string): Map<string, string> {
+    if (const found: Map<string, string> = JSON.parse(raw)) { return found; } else { return new Map<string, string>(); }
+}
+
+export function raw(a: Map<string, string>, name: string): string {
+    return a.get(name) ?? "";
+}
+
+export function text(a: Map<string, string>, name: string): string {
+    return textOf(a.get(name) ?? "");
+}
+
+export function yes(a: Map<string, string>, name: string): boolean {
+    return (a.get(name) ?? "") === "true";
+}
+
+// Times and counts are whole numbers.
+export function whole(a: Map<string, string>, name: string): i64 {
+    if (const n = i64(a.get(name) ?? "")) { return n; } else { return 0; }
+}
+
+// The time for expiry checks. Without a readable time, everything has expired.
+export function clock(a: Map<string, string>): i64 {
+    const now = whole(a, "now");
+    return now > 0 ? now : 9000000000000000;
+}
+
+// Undefined or null, as in the JavaScript ?? operator.
+export function nullish(value: string): boolean {
+    return value === "" || value === "null";
+}
+
+export function either(first: string, second: string): string {
+    return nullish(first) ? second : first;
+}
+
+export function list(raw: string): Items {
+    if (const all: string[] = JSON.parse(raw)) {
+        return { all: all };
+    } else {
+        const none: string[] = [];
+        return { all: none };
+    }
+}
+
+export function pair(name: string, value: string): string {
+    return value === "" ? "" : quote(name) + ":" + value;
+}
+
+// Leave out pairs without a value, like undefined fields in JSON.stringify.
+export function object(pairs: string[]): string {
+    return "{" + pairs.filter(p => p !== "").join(",") + "}";
+}
+
+export function array(items: string[]): string {
+    return "[" + items.join(",") + "]";
+}
+
+export function texts(items: string[]): string {
+    return "[" + items.map(quote).join(",") + "]";
+}
+
+export function merge(old: Map<string, string>, changes: Map<string, string>): string {
+    const all: string[] = [];
+    for (const [name, value] of old) {
+        if (!changes.has(name)) all.push(pair(name, value));
+    }
+    for (const [name, value] of changes) all.push(pair(name, value));
+    return object(all);
+}
+
+export function flag(value: boolean): string {
+    return value ? "true" : "false";
+}
+
+export function fault(status: u32, message: string): string {
+    return `!${status} ${message}`;
+}
+
+export function failed(answer: string): boolean {
+    return answer.startsWith("!");
+}
+
+// The first failure in evaluation order, or "" when every check passed.
+export function firstFault(answers: string[]): string {
+    return answers.find(answer => answer.startsWith("!")) ?? "";
+}
+
+// Copy that the host renders from the locale catalogs in the reader's language.
+export function copy(key: string): string {
+    return `{"$t":${quote(key)}}`;
+}
+
+export function copyWith(key: string, vars: string[]): string {
+    return `{"$t":${quote(key)},"vars":${object(vars)}}`;
+}
+
+export function joined(pieces: string[]): string {
+    return `{"$join":${array(pieces)}}`;
+}

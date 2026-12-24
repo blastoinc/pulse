@@ -1,0 +1,185 @@
+import { crowded, cut, fault, failed, isText, list, parts, quote, readable, textOf, texts } from "./json.blasto";
+
+// API limits count UTF-16 units. Characters outside the BMP use two.
+export function longer(text: string, limit: i64): boolean {
+    if (text.bytes() <= limit) return false;
+    let units = i64(text.length);
+    if (units > limit) return true;
+    for (const b of Bytes.fromString(text)) {
+        if (b >= 240) units += 1;
+    }
+    return units > limit;
+}
+
+export interface Blanks { codes: string[]; }
+
+export function blanks(): Blanks {
+    return { codes: ["09", "0a", "0b", "0c", "0d", "20", "c2a0", "e19a80", "e28080", "e28081", "e28082", "e28083",
+        "e28084", "e28085", "e28086", "e28087", "e28088", "e28089", "e2808a", "e280a8", "e280a9", "e280af",
+        "e2819f", "e38080", "efbbbf"] };
+}
+
+export function blank(letter: string): boolean {
+    const list = blanks();
+    return list.codes.includes(Bytes.toHex(Bytes.fromString(letter)));
+}
+
+// Trim the same whitespace as JavaScript in one pass.
+export function clean(text: string): string {
+    if (text === "") return "";
+    if (!blank(text.charAt(0) ?? "") && !blank(text.slice(-1, i64(text.length)))) return text;
+    const data = Bytes.fromString(text);
+    let first: u32 = 0;
+    let last: u32 = 0;
+    let started = false;
+    let start: u32 = 0;
+    let i: u32 = 0;
+    for (const b of data) {
+        // A byte that continues a character belongs to the one before it.
+        if (b < 128 || b >= 192) start = i;
+        i += 1;
+        const size: u32 = b < 128 ? 1 : i - start;
+        const lead = data[start];
+        const full: u32 = lead < 128 ? 1 : lead < 224 ? 2 : lead < 240 ? 3 : 4;
+        if (size === full && !(full !== 4 && blank(cut(data, start, i)))) {
+            if (!started) first = start;
+            started = true;
+            last = i;
+        }
+    }
+    return started ? cut(data, first, last) : "";
+}
+
+// Short trimmed text. The fallback applies only to a missing value.
+export function value(raw: string, fallback: string): string {
+    if (raw === "") return quote(fallback);
+    if (!readable(raw)) return fault(400, "Expected short text");
+    const text = textOf(raw);
+    return longer(text, 4000) ? fault(400, "Expected short text") : quote(clean(text));
+}
+
+export function required(raw: string): string {
+    const found = value(raw, "");
+    return found === "\"\"" ? fault(400, "Missing required field") : found;
+}
+
+export function strings(raw: string, fallback: string): string {
+    if (raw === "") return fallback;
+    if (!raw.startsWith("[") || crowded(raw, 40)) return fault(400, "Expected a list");
+    let checked: string[] = [];
+    if (const plain: string[] = JSON.parse(raw)) {
+        checked = plain.map(quote);
+    } else (const tooBig) {
+        if (tooBig) return fault(400, "Expected a list");
+        const found = parts(raw);
+        checked = found.all;
+    }
+    if (checked.length > 40) return fault(400, "Expected a list");
+    const all: string[] = [];
+    for (const item of checked) {
+        const text = required(item);
+        if (failed(text)) return text;
+        all.push(textOf(text));
+    }
+    return texts(all);
+}
+
+export function record(raw: string): string {
+    if (!raw.startsWith("{")) return fault(400, "Expected an object");
+    return crowded(raw, 500) ? fault(413, "Request too large") : raw;
+}
+
+export function only(text: string, allowed: string): boolean {
+    for (let i: u32 = 0; i < text.length; i++) {
+        if (!allowed.includes(text.charAt(i) ?? " ")) return false;
+    }
+    return true;
+}
+
+export function digits(text: string): boolean {
+    return text !== "" && only(text, "0123456789");
+}
+
+// The encoding of encodeURIComponent.
+export function uriText(text: string): string {
+    const allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()";
+    let out = "";
+    for (const b of Bytes.fromString(text)) {
+        const one = Bytes.from([b]);
+        const letter = b < 128 ? Bytes.toString(one) ?? "" : "";
+        out += letter !== "" && allowed.includes(letter) ? letter : "%" + Bytes.toHex(one).toUpperCase();
+    }
+    return out;
+}
+
+// Decode %XX escapes. Broken escapes and text that is not UTF-8 give "".
+export function uriDecoded(text: string): string {
+    let hex = "";
+    let wanted: u32 = 0;
+    for (const b of Bytes.fromString(text)) {
+        const code = Bytes.toHex(Bytes.from([b]));
+        if (wanted > 0) {
+            const digit = b < 128 ? Bytes.toString(Bytes.from([b])) ?? "" : "";
+            if (digit === "" || !"0123456789abcdefABCDEF".includes(digit)) return "";
+            hex += digit;
+            wanted -= 1;
+        } else if (b === 37) {
+            wanted = 2;
+        } else {
+            hex += code;
+        }
+    }
+    if (wanted > 0) return "";
+    const data = Bytes.fromHex(hex.toLowerCase()) ?? Bytes.fromString("");
+    return Bytes.toString(data) ?? "";
+}
+
+// The first nonempty cookie with this name.
+export function cookie(header: string, name: string): string {
+    if (const all: string[] = header.split(";")) {
+        const prefix = name + "=";
+        for (const item of all) {
+            const found = clean(item + ".").stripSuffix(".");
+            if (found.startsWith(prefix) && found.length > prefix.length) return found.stripPrefix(prefix);
+        }
+    }
+    else { return ""; }
+    return "";
+}
+
+// Any whitespace that JavaScript matches with \s.
+export function spaced(text: string): boolean {
+    const list = blanks();
+    return list.codes.some(code => text.includes(Bytes.toString(Bytes.fromHex(code) ?? Bytes.fromString("")) ?? " "));
+}
+
+// A finite JSON number, or a number written as text.
+export function number(raw: string, fallback: float): float {
+    let written = clean(isText(raw) ? textOf(raw) : raw);
+    if (written === "") return raw === "" ? fallback : 0.0;
+    if (written.startsWith(".")) written = "0" + written;
+    return float(written.stripSuffix(".")) ?? fallback;
+}
+
+export function pad(n: i64, size: u32): string {
+    let out = `${n}`;
+    while (out.length < size) out = "0" + out;
+    return out;
+}
+
+// Milliseconds since 1970 as the text of Date.toISOString.
+export function iso(ms: i64): string {
+    const day = ms / 86400000;
+    const rest = ms % 86400000;
+    const shifted = day + 719468;
+    const era = shifted / 146097;
+    const doe = shifted % 146097;
+    const yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const mp = (5 * doy + 2) / 153;
+    const date = doy - (153 * mp + 2) / 5 + 1;
+    const month = mp < 10 ? mp + 3 : mp - 9;
+    const year = yoe + era * 400 + (month <= 2 ? 1 : 0);
+    return pad(year, 4) + "-" + pad(month, 2) + "-" + pad(date, 2) + "T" + pad(rest / 3600000, 2) + ":"
+        + pad(rest / 60000 % 60, 2) + ":" + pad(rest / 1000 % 60, 2) + "." + pad(rest % 1000, 3) + "Z";
+}

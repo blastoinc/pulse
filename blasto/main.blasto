@@ -1,5 +1,19 @@
-import { route, recovery, migration, health, features } from "./routes.blasto";
-import { locale, slug, Access, entitled, switcherApps, siblingEnv } from "./validation.blasto";
+import { route, recovery, migration, health, features, routeOps } from "./routes.blasto";
+import { locale, slug, Access, entitled, languageOps, preferredLocale, switcherApps, siblingEnv } from "./validation.blasto";
+import { authOps } from "./auth.blasto";
+import { clientOps } from "./client.blasto";
+import { helpOps } from "./help.blasto";
+import { licenseOps } from "./licensing.blasto";
+import { originOps } from "./origins.blasto";
+import { researchOps } from "./research.blasto";
+import { ssoOps } from "./sso.blasto";
+import { appIds, fingerprint, switcherOps } from "./switcher.blasto";
+import { crowded } from "./json.blasto";
+import { iso } from "./text.blasto";
+import { themeOps } from "./theme.blasto";
+import { credentialName, trustOps } from "./trust.blasto";
+import { turnstileOps } from "./turnstile.blasto";
+import { workspaceOps } from "./workspace.blasto";
 import { profiles, score, verdict, completion, rank, artifact } from "./scoring.blasto";
 
 test(score([0.0, 0.0, 0.0, 0.0, 0.0]) === 0.0);
@@ -58,14 +72,129 @@ test(slug("-team") === false);
 test(slug("team-") === false);
 test(slug("a/b") === false);
 test(slug("") === false);
+test(answer("route.admit", "{\"write\":\"true\",\"safe\":\"true\"}") === "!503 Writes paused for recovery");
+test(answer("route.admit", "{\"method\":\"\\\"POST\\\"\",\"action\":\"\\\"me\\\"\",\"safe\":\"false\",\"locked\":\"false\",\"origin\":\"\\\"https://x.dev\\\"\",\"self\":\"\\\"https://y.dev\\\"\"}") === "!403 Access denied");
+test(answer("route.admit", "{\"method\":\"\\\"POST\\\"\",\"action\":\"\\\"me\\\"\",\"safe\":\"false\",\"locked\":\"false\",\"origin\":\"\\\"https://y.dev\\\"\",\"self\":\"\\\"https://y.dev\\\"\"}") === "true");
+test(answer("route.body", "{\"kind\":\"\\\"standard\\\"\",\"length\":\"64001\",\"valid\":\"true\"}") === "!413 Request too large");
+test(answer("route.body", "{\"kind\":\"\\\"help\\\"\",\"length\":\"64001\",\"valid\":\"true\"}") === "true");
+test(answer("route.body", "{\"kind\":\"\\\"help\\\"\",\"length\":\"2\",\"valid\":\"false\"}") === "!400 Invalid JSON");
+test(answer("route.gate", "{\"action\":\"\\\"recovery.run\\\"\",\"kind\":\"\\\"system\\\"\"}") === "!401 Sign in required");
+test(answer("route.gate", "{\"action\":\"\\\"me\\\"\",\"kind\":\"\\\"standard\\\"\",\"sso\":\"false\"}") === "{\"signed\":false,\"setup_required\":true}");
+test(answer("route.gate", "{\"action\":\"\\\"opps.create\\\"\",\"kind\":\"\\\"standard\\\"\",\"user\":\"{\\\"id\\\":\\\"\\\\\\\"u\\\\\\\"\\\",\\\"role\\\":\\\"\\\\\\\"viewer\\\\\\\"\\\"}\"}") === "!403 readOnly");
+test(answer("route.gate", "{\"action\":\"\\\"settings.save\\\"\",\"kind\":\"\\\"settings\\\"\",\"fields\":\"[\\\"locale\\\"]\",\"user\":\"{\\\"id\\\":\\\"\\\\\\\"u\\\\\\\"\\\",\\\"role\\\":\\\"\\\\\\\"viewer\\\\\\\"\\\"}\"}") === "{\"signed\":true}");
+test(answer("route.gate", "{\"action\":\"\\\"settings.save\\\"\",\"kind\":\"\\\"settings\\\"\",\"fields\":\"[\\\"locale\\\",\\\"core_url\\\"]\",\"user\":\"{\\\"id\\\":\\\"\\\\\\\"u\\\\\\\"\\\",\\\"role\\\":\\\"\\\\\\\"viewer\\\\\\\"\\\"}\"}") === "!403 readOnly");
+test(answer("route.gate", "{\"action\":\"\\\"recovery.run\\\"\",\"kind\":\"\\\"system\\\"\",\"method\":\"\\\"POST\\\"\",\"reads\":\"false\",\"owner\":\"\\\"v\\\"\",\"user\":\"{\\\"id\\\":\\\"\\\\\\\"u\\\\\\\"\\\",\\\"role\\\":\\\"\\\\\\\"owner\\\\\\\"\\\"}\"}") === "!403 Access denied");
+test(answer("route.gate", "{\"action\":\"\\\"trust\\\"\",\"kind\":\"\\\"trust\\\"\",\"reads\":\"true\",\"expected\":\"\\\"v\\\"\",\"user\":\"{\\\"id\\\":\\\"\\\\\\\"u\\\\\\\"\\\",\\\"role\\\":\\\"\\\\\\\"owner\\\\\\\"\\\"}\"}") === "!401 Sign in required");
+test(answer("auth.credential", "{\"authorization\":\"\\\"bearer abc\\\"\",\"cookie\":\"\\\"pulse=z\\\"\"}") === "\"abc\"");
+test(answer("auth.credential", "{\"cookie\":\"\\\"a=1; pulse=z\\\"\"}") === "\"z\"");
+test(answer("auth.start", "{\"action\":\"\\\"register\\\"\",\"sso\":\"true\"}") === "!403 ssoManaged");
+test(answer("auth.start", "{\"action\":\"\\\"register\\\"\",\"b\":\"{\\\"email\\\":\\\"\\\\\\\"a@b.co\\\\\\\"\\\"}\",\"password_size\":\"7\"}") === "!400 Use 8-512 password characters");
+test(answer("auth.start", "{\"action\":\"\\\"login\\\"\",\"b\":\"{\\\"email\\\":\\\"\\\\\\\"A@b.co\\\\\\\"\\\"}\",\"password_size\":\"8\"}") === "{\"step\":\"login\",\"email\":\"a@b.co\"}");
+test(answer("auth.live", "{\"now\":\"99\",\"session\":\"{\\\"email\\\":\\\"\\\\\\\"a@b.co\\\\\\\"\\\",\\\"expires\\\":\\\"100\\\",\\\"revision\\\":\\\"2\\\"}\",\"user\":\"{\\\"revision\\\":\\\"2\\\"}\"}") === "true");
+test(answer("auth.live", "{\"now\":\"100\",\"session\":\"{\\\"email\\\":\\\"\\\\\\\"a@b.co\\\\\\\"\\\",\\\"expires\\\":\\\"100\\\",\\\"revision\\\":\\\"2\\\"}\",\"user\":\"{\\\"revision\\\":\\\"2\\\"}\"}") === "false");
+test(answer("auth.live", "{\"now\":\"1\",\"session\":\"{\\\"email\\\":\\\"\\\\\\\"a@b.co\\\\\\\"\\\",\\\"expires\\\":\\\"100\\\",\\\"revision\\\":\\\"2\\\"}\",\"user\":\"{\\\"revision\\\":\\\"3\\\"}\"}") === "false");
+test(answer("auth.live", "{}") === "false");
+test(answer("auth.login", "{\"hash\":\"\\\"\\\"\",\"user\":\"{\\\"hash\\\":\\\"\\\\\\\"\\\\\\\"\\\",\\\"revision\\\":\\\"0\\\"}\",\"current\":\"0\"}") === "!401 Invalid credentials");
+test(answer("auth.available", "{\"action\":\"\\\"setup\\\"\",\"owned\":\"true\"}") === "!409 Account unavailable or setup state changed");
+test(answer("auth.invite", "{\"code\":\"\\\"A\\\"\"}") === "{\"error\":{\"status\":503,\"code\":\"INVITE_SERVICE_UNAVAILABLE\"}}");
+test(answer("sso.access", "{\"status\":\"200\",\"body\":\"{\\\"active\\\":\\\"true\\\",\\\"sub\\\":\\\"\\\\\\\"s\\\\\\\"\\\",\\\"sid\\\":\\\"\\\\\\\"i\\\\\\\"\\\",\\\"permissions\\\":\\\"[\\\\\\\"vibe:read\\\\\\\"]\\\"}\"}") === "null");
+test(answer("sso.access", "{\"status\":\"500\",\"body\":\"{}\"}") === "!503 ssoUnavailable");
+test(answer("sso.audience", "{\"parts\":\"3\",\"claims\":\"{\\\"app\\\":\\\"\\\\\\\"vibe\\\\\\\"\\\"}\"}") === "false");
+test(answer("sso.account", "{\"access\":\"{\\\"sub\\\":\\\"\\\\\\\"s\\\\\\\"\\\",\\\"email\\\":\\\"\\\\\\\"a@b.co\\\\\\\"\\\",\\\"permissions\\\":\\\"[]\\\"}\",\"holder\":\"{\\\"id\\\":\\\"\\\\\\\"u\\\\\\\"\\\",\\\"core_sub\\\":\\\"\\\\\\\"other\\\\\\\"\\\"}\"}") === "!409 ssoConflict");
+test(answer("sso.state", "{\"session\":\"{\\\"core_sid\\\":\\\"\\\\\\\"i\\\\\\\"\\\",\\\"expires\\\":\\\"100000\\\",\\\"checked_at\\\":\\\"1\\\"}\",\"now\":\"15000\"}") === "\"keep\"");
+test(answer("sso.state", "{\"session\":\"{\\\"core_sid\\\":\\\"\\\\\\\"i\\\\\\\"\\\",\\\"expires\\\":\\\"100000\\\",\\\"checked_at\\\":\\\"1\\\"}\",\"now\":\"15001\"}") === "\"check\"");
+test(answer("sso.state", "{\"session\":\"{\\\"core_sid\\\":\\\"\\\\\\\"i\\\\\\\"\\\",\\\"expires\\\":\\\"100000\\\"}\",\"now\":\"1\",\"revoked\":\"true\"}") === "\"drop\"");
+test(answer("license.config", "{\"has_key\":\"true\",\"has_public_key\":\"true\",\"grace_hours\":\"\\\"abc\\\"\",\"url\":\"\\\"https://a.dev\\\"\",\"parsed\":\"{\\\"protocol\\\":\\\"\\\\\\\"https:\\\\\\\"\\\",\\\"origin\\\":\\\"\\\\\\\"https://a.dev\\\\\\\"\\\"}\"}") === "{\"origin\":\"https://a.dev\",\"ready\":false,\"grace\":0}");
+test(answer("license.checkin", "{\"status\":\"0\",\"grace\":\"1\",\"binding\":\"\\\"x\\\"\"}") === "{\"offline\":true,\"allowed\":false}");
+test(answer("license.checkin", "{\"status\":\"302\",\"grace\":\"1\",\"binding\":\"\\\"x\\\"\",\"cached\":\"{\\\"binding\\\":\\\"\\\\\\\"x\\\\\\\"\\\"}\"}") === "{\"offline\":true,\"allowed\":true}");
+test(answer("license.checkin", "{\"status\":\"403\",\"grace\":\"1\",\"binding\":\"\\\"x\\\"\",\"cached\":\"{\\\"binding\\\":\\\"\\\\\\\"x\\\\\\\"\\\"}\"}") === "{\"offline\":false,\"allowed\":false}");
+test(answer("license.grant", "{\"status\":\"200\"}") === "{\"allowed\":false}");
+test(answer("trust.plan", "{\"method\":\"\\\"GET\\\"\",\"path\":\"\\\"/api/trust/caps\\\"\"}") === "{\"error\":{\"status\":503,\"code\":\"unavailable\"}}");
+test(answer("trust.plan", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/api/trust/dry-run\\\"\",\"flags\":\"{\\\"scoped_leases\\\":\\\"true\\\",\\\"dry_run\\\":\\\"true\\\",\\\"secret_redaction\\\":\\\"true\\\",\\\"kill_switch\\\":\\\"true\\\",\\\"risk_tiers\\\":\\\"true\\\"}\",\"b\":\"{\\\"action\\\":\\\"\\\\\\\"mail.send\\\\\\\"\\\",\\\"lease_token\\\":\\\"\\\\\\\"t\\\\\\\"\\\"}\"}") === "{\"error\":{\"status\":400,\"code\":\"invalid_request\"}}");
+test(answer("trust.plan", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/api/trust/kill-switch/resume\\\"\",\"flags\":\"{\\\"scoped_leases\\\":\\\"true\\\",\\\"dry_run\\\":\\\"true\\\",\\\"secret_redaction\\\":\\\"true\\\",\\\"kill_switch\\\":\\\"true\\\",\\\"risk_tiers\\\":\\\"true\\\"}\",\"b\":\"{\\\"scope\\\":\\\"\\\\\\\"user\\\\\\\"\\\"}\"}") === "{\"error\":{\"status\":400,\"code\":\"invalid_request\"}}");
+test(answer("trust.reply", "{\"status\":\"200\",\"api_version\":\"\\\"v1\\\"\",\"ok\":\"true\",\"rule\":\"\\\"valid\\\"\"}") === "{\"error\":{\"status\":403,\"code\":\"invalid_lease\"}}");
+test(answer("turnstile.plan", "{\"action\":\"\\\"login\\\"\",\"site\":\"\\\"s\\\"\"}") === "!403 Bot check failed");
+test(answer("turnstile.plan", "{\"action\":\"\\\"login\\\"\"}") === "{\"check\":false}");
+test(answer("turnstile.reply", "{\"ok\":\"true\",\"success\":\"true\",\"action\":\"\\\"login\\\"\",\"expected\":\"\\\"setup\\\"\",\"hostname\":\"\\\"a\\\"\",\"host\":\"\\\"a\\\"\"}") === "!403 Bot check failed");
+test(answer("workspace.access", "{\"need\":\"\\\"read\\\"\",\"workspace\":\"\\\"w\\\"\",\"owner\":\"\\\"o\\\"\"}") === "!404 Not found");
+test(answer("workspace.access", "{\"need\":\"\\\"edit\\\"\",\"workspace\":\"\\\"w\\\"\",\"owner\":\"\\\"o\\\"\",\"role\":\"\\\"viewer\\\"\"}") === "!403 Access denied");
+test(answer("workspace.access", "{\"need\":\"\\\"own\\\"\",\"workspace\":\"\\\"w\\\"\",\"owner\":\"\\\"o\\\"\",\"role\":\"\\\"editor\\\"\"}") === "!403 Access denied");
+test(answer("workspace.access", "{\"need\":\"\\\"edit\\\"\",\"workspace\":\"\\\"w\\\"\",\"owner\":\"\\\"o\\\"\",\"role\":\"\\\"editor\\\"\"}") === "true");
+test(answer("workspace.settings", "{\"b\":\"{\\\"core_url\\\":\\\"\\\\\\\"https://c.dev\\\\\\\"\\\"}\",\"core_url\":\"{\\\"origin\\\":\\\"\\\\\\\"https://c.dev\\\\\\\"\\\",\\\"protocol\\\":\\\"\\\\\\\"https:\\\\\\\"\\\"}\",\"link\":\"{\\\"origin\\\":\\\"\\\\\\\"https://c.dev\\\\\\\"\\\",\\\"token\\\":\\\"\\\\\\\"t\\\\\\\"\\\"}\"}").includes("\"token\":\"t\"") === true);
+test(answer("workspace.linked", "{}") === "false");
+test(answer("workspace.access", "{\"need\":\"\\\"read\\\"\",\"workspace\":\"\\\"w\\\"\",\"owner\":\"\\\"o\\\"\",\"role\":\"\\\"revoked\\\"\"}") === "!404 Not found");
+test(answer("workspace.order", "{\"values\":\"[2,1766000000000,99]\"}") === "[1766000000000,99,2]");
+test(answer("workspace.order", "{\"values\":\"[1.5]\"}") === "!503 rulesUnavailable");
+test(answer("auth.live", "{\"session\":\"{\\\"expires\\\":\\\"100\\\",\\\"revision\\\":\\\"2\\\"}\",\"user\":\"{\\\"revision\\\":\\\"2\\\"}\"}") === "false");
+test(answer("license.fresh", "{\"next\":\"100\"}") === "\"check\"");
+test(answer("license.config", "{\"has_key\":\"true\",\"has_public_key\":\"true\"}").endsWith("\"ready\":true,\"grace\":259200000}") === true);
+test(answer("license.config", "{\"url\":\"\\\"nonsense\\\"\",\"parsed\":\"null\",\"has_key\":\"true\",\"has_public_key\":\"true\"}").includes("\"ready\":false") === true);
+test(answer("route.gate", "{\"action\":\"\\\"opps.create\\\"\",\"kind\":\"\\\"standard\\\"\",\"user\":\"{\\\"id\\\":\\\"\\\\\\\"u\\\\\\\"\\\",\\\"role\\\":\\\"\\\\\\\"guest\\\\\\\"\\\"}\"}") === "!403 readOnly");
+test(answer("route.recovery_status", "{}") === "\"safe_mode\"");
+test(answer("route.migration_status", "{}") === "\"checksum_mismatch\"");
+test(answer("turnstile.plan", "{\"action\":\"\\\"new\\\"\",\"site\":\"\\\"s\\\"\"}") === "!403 Bot check failed");
+test(answer("turnstile.plan", "{\"action\":\"\\\"logout\\\"\",\"site\":\"\\\"s\\\"\"}") === "{\"check\":false}");
+test(answer("origin.admin", "{\"use\":\"\\\"signup\\\"\"}").endsWith("admin.blasto.dev\"") === true);
+test(answer("origin.admin", "{\"use\":\"\\\"status\\\"\"}") === "\"\"");
+test(answer("origin.admin", "{\"use\":\"\\\"status\\\"\",\"admin\":\"\\\"b\\\"\",\"legacy\":\"\\\"c\\\"\"}") === "\"b\"");
+test(answer("trust.latest", "{\"ids\":\"[\\\"a\\\",\\\"b\\\",\\\"a\\\"]\"}") === "[2,1]");
+test(answer("trust.latest", "{\"ids\":\"[]\"}") === "[]");
+test(answer("origin.call", "{\"base\":\"\\\" https://core.blasto.dev/ \\\"\",\"home\":\"\\\" https://core.blasto.dev/ \\\"\",\"token\":\"\\\"t\\\"\",\"path\":\"\\\"/x\\\"\",\"parsed\":\"{\\\"origin\\\": \\\"\\\\\\\"https://core.blasto.dev\\\\\\\"\\\", \\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\"}\"}").includes("Bearer t") === true);
+test(answer("origin.call", "{\"base\":\"\\\" https://core.blasto.dev/ \\\"\",\"home\":\"\\\"https://core.blasto.dev\\\"\",\"token\":\"\\\"t\\\"\",\"path\":\"\\\"/x\\\"\",\"parsed\":\"{\\\"origin\\\": \\\"\\\\\\\"https://core.blasto.dev\\\\\\\"\\\", \\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\"}\"}").includes("Bearer t") === true);
+test(answer("origin.call", "{\"base\":\"\\\" https://core.blasto.dev/ \\\"\",\"home\":\"\\\" \\\"\",\"token\":\"\\\"t\\\"\",\"path\":\"\\\"/x\\\"\",\"parsed\":\"{\\\"origin\\\": \\\"\\\\\\\"https://core.blasto.dev\\\\\\\"\\\", \\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\"}\"}").includes("Bearer t") === false);
+test(answer("origin.call", "{\"base\":\"\\\" https://core.blasto.dev/ \\\"\",\"home\":\"\\\" https://core.blasto.dev.evil.example/ \\\"\",\"token\":\"\\\"t\\\"\",\"path\":\"\\\"/x\\\"\",\"parsed\":\"{\\\"origin\\\": \\\"\\\\\\\"https://core.blasto.dev\\\\\\\"\\\", \\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\"}\"}").includes("Bearer t") === false);
+test(["accessToken", "X-Auth-Token", "client_secret", "Set-Cookie", "refresh_token", "api-key"].every(credentialName) === true);
+test(["max_tokens", "tokens", "secretary", "note"].some(credentialName) === false);
+test(crowded("[1,[2,3],\"4,5\"]", 2) === true);
+test(crowded("[1,[2,3],\"4,5\"]", 3) === false);
+test(answer("auth.unknown", "{}") === "");
+test(answer("auth.live", "[") === "");
+test(preferredLocale("fr, es;q=0.8, en;q=.5") === "es");
+test(iso(951782400000) === "2000-02-29T00:00:00.000Z");
+test(fingerprint("") === 2166136261);
+test(fingerprint("a") === 3826002220);
 test(switcherApps() === "[\"command-center\",\"core\",\"vibe\",\"pulse\",\"bots\",\"admin\"]");
+test(appIds() === switcherApps());
 test(siblingEnv("pulse.dev.blasto.dev") === ".dev.blasto.dev");
 test(siblingEnv("dev.blasto.dev") === ".dev.blasto.dev");
 test(siblingEnv("pulse.blasto.dev") === ".blasto.dev");
 test(siblingEnv("blasto.dev") === ".blasto.dev");
 test(siblingEnv("localhost") === "");
 test(siblingEnv("pulse.example.org") === "");
+test(siblingEnv("evilblasto.dev") === "");
+test(siblingEnv("pulse.blasto.dev.evil.test") === "");
+test(answer("license.exempt", "{\"method\":\"\\\"GET\\\"\",\"path\":\"\\\"/repo-icons/pulse.svg\\\"\"}") === "\"exempt\"");
+test(answer("license.exempt", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/api/auth/logout\\\"\"}") === "\"exempt\"");
+test(answer("license.exempt", "{\"method\":\"\\\"GET\\\"\",\"path\":\"\\\"/api/auth/logout\\\"\"}") === "\"licensed\"");
+test(answer("license.exempt", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/repo-icons/pulse.svg\\\"\"}") === "\"licensed\"");
+test(answer("license.exempt", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/api/auth/login\\\"\"}") === "\"licensed\"");
+test(answer("license.exempt", "{}") === "\"licensed\"");
 
+// Operations with a dot take packed facts. See src/blasto-runtime.ts.
+function answer(op: string, input: string): string {
+    const family = op.slice(0, i64(op.indexOf(".") ?? 0));
+    if (const a: Map<string, string> = JSON.parse(input)) {
+        return match (family) {
+            "auth" => authOps(op, a),
+            "client" => clientOps(op, a),
+            "help" => helpOps(op, a),
+            "language" => languageOps(op, a),
+            "license" => licenseOps(op, a),
+            "origin" => originOps(op, a),
+            "research" => researchOps(op, a),
+            "route" => routeOps(op, a),
+            "sso" => ssoOps(op, a),
+            "switcher" => switcherOps(op, a),
+            "theme" => themeOps(op, a),
+            "trust" => trustOps(op, a),
+            "turnstile" => turnstileOps(op, a),
+            "workspace" => workspaceOps(op, a),
+            _ => ""
+        };
+    } else (const tooBig) {
+        return tooBig ? "!413 Request too large" : "";
+    }
+}
 
 function main(op: string, input: string): void {
     if (op === "profiles") console.log(profiles());
@@ -84,7 +213,6 @@ function main(op: string, input: string): void {
     }
     if (op === "artifact") console.log(artifact(input));
     if (op === "route") console.log(route(input));
-    if (op === "health") console.log(health(input));
     if (op === "features") console.log(features());
     if (op === "locale") console.log(locale(input));
     if (op === "hostname") console.log(input.split(".").every(slug));
@@ -94,8 +222,9 @@ function main(op: string, input: string): void {
     }
     if (op === "switcher") console.log(switcherApps());
     if (op === "sibling") console.log(siblingEnv(input));
-    if (op === "recovery" || op === "migration") {
-        const flags: boolean[] = JSON.parse(input);
-        console.log(op === "recovery" ? recovery(flags[0], flags[1]) : migration(flags[0], flags[1]));
+    if (op.includes(".")) {
+        // An unknown operation prints nothing, which the host treats as a failure.
+        const result = answer(op, input);
+        if (result !== "") console.log(result);
     }
 }

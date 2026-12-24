@@ -4,7 +4,8 @@ import { trustUI } from "./ui.trust.ts";
 // Generated from src/blasto-ui by scripts/sync-ui.js.
 import ui from "./blasto-ui.json" with { type: "json" };
 import { catalogs, messageFor, translate } from "./i18n/catalog.ts";
-import { normalizeLanguage, type Language } from "./i18n/languages.ts";
+import type { Language } from "./i18n/languages.ts";
+import { normalizeLanguage } from "./ui.locale.ts";
 import { INTL_LOCALES } from "./i18n/locale-format.ts";
 import { formatLocalized } from "./i18n/datetime.ts";
 

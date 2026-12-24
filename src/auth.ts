@@ -1,24 +1,23 @@
-import { local, publicOrigin } from "./local.ts";
+import { ask, bool, copy, either, maybe, num, object, oneOf, pack, str, yes } from "./blasto-runtime.ts";
+import { sessionCookie } from "./local.ts";
 import {
   acceptBearer,
   coreOrigin,
   passwordLogin,
   revokeAndLogout,
-  setCookie,
   validateSession,
 } from "./core-sso.ts";
 import {
+  account as accountRecord,
   digest,
-  Failure,
   hex,
   id,
-  required,
   type User,
   type Workspace,
   type Session,
   type Body,
 } from "./types.ts";
-import { translate } from "./i18n/catalog.ts";
+import { render } from "./i18n/catalog.ts";
 import type { Language } from "./i18n/languages.ts";
 import type { Client } from "./core_client.ts";
 const encode = (s: string) => new TextEncoder().encode(s);
@@ -43,24 +42,29 @@ async function derive(password: string, salt: string) {
     ),
   );
 }
+/** Report the length of a password to the rules, never the password. */
+export const passwordSize = (b: Body) =>
+  typeof b.password === "string" ? b.password.length : undefined;
+
 export function address(input: unknown) {
-  const email = required(input).toLowerCase();
-  if (
-    !/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email) ||
-    email.length > 254
-  )
-    throw new Failure(400, "Invalid email");
-  return email;
+  return ask("auth.address", { input }, str);
 }
-export function profile({
-  id,
-  email,
-  role,
-  workspace_id,
-  preferred_language,
-}: User) {
-  return { id, email, role, workspace_id, preferred_language };
+export const publicUser = object({
+  id: str, email: str, role: oneOf("owner", "member", "viewer"), workspace_id: str,
+  preferred_language: maybe(oneOf("en", "es")),
+});
+export function profile(user: User) {
+  const { id, email, role, workspace_id, preferred_language } = user;
+  return ask("auth.profile", { id, email, role, workspace_id, preferred_language }, publicUser);
 }
+const session = object({ email: str, expires: num, revision: num });
+const start = either(
+  object({ step: oneOf("sso.logout", "sso.login", "logout") }),
+  either(object({ step: oneOf("reset"), token: str }), object({ step: oneOf("forgot", "login", "create"), email: str })),
+);
+// A Request never changes its credentials, so read and hash them once.
+const keys = new WeakMap<Request, Promise<string>>();
+
 export class Auth {
   db: SyncKvStorage;
   client: Client;
@@ -69,168 +73,126 @@ export class Auth {
     this.client = client;
   }
   static token(req: Request) {
-    return (
-      req.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1] ??
-      req.headers.get("cookie")?.match(/(?:^|;\s*)pulse=([^;]+)/)?.[1]
-    );
+    return ask("auth.credential", {
+      authorization: req.headers.get("authorization"), cookie: req.headers.get("cookie"),
+    }, str);
   }
   static async key(req: Request) {
-    const token = this.token(req);
-    return token ? "session:" + (await digest(token)) : "";
+    let key = keys.get(req);
+    if (!key) {
+      const token = this.token(req);
+      key = token ? digest(token).then(hash => "session:" + hash) : Promise.resolve("");
+      keys.set(req, key);
+    }
+    return key;
   }
   static async lookup(db: SyncKvStorage, req: Request, cleanup = false) {
     const key = await this.key(req);
     const s = key && db.get<Session>(key);
-    if (s && s.expires > Date.now()) {
-      const u = db.get<User>("user:" + s.email);
-      if (u?.revision === s.revision) return u;
-    }
-    if (cleanup && s) db.delete(key);
+    if (!s) return;
+    const u = db.get<User>("user:" + s.email);
+    if (ask("auth.live", {
+      now: Date.now(), session: pack(s), user: u && pack({ revision: u.revision }),
+    }, bool)) return u;
+    if (cleanup) db.delete(key);
   }
   async current(req: Request) {
     const env = this.client.env,
-      key = await Auth.key(req);
-    if (coreOrigin(env)) {
-      if (!key) return;
-      const valid = this.db.get(key)
-        ? await validateSession(this.db, key, env)
-        : await acceptBearer(this.db, key, Auth.token(req)!, env);
-      if (!valid) return;
-    } else if (key && this.db.get<Session>(key)?.core_sid) {
-      // Without Core there is no way to check this session.
-      this.db.delete(key);
-    }
+      key = await Auth.key(req),
+      stored = key ? this.db.get<Session>(key) : undefined;
+    const plan = ask("auth.current", {
+      sso: !!coreOrigin(env), keyed: !!key, session: pack(stored),
+    }, oneOf("none", "validate", "bearer", "drop", "lookup"));
+    if (plan === "none") return;
+    if (plan === "drop") this.db.delete(key);
+    if (plan === "validate" && !await validateSession(this.db, key, env)) return;
+    if (plan === "bearer" && !await acceptBearer(this.db, key, Auth.token(req), env)) return;
     return Auth.lookup(this.db, req, true);
   }
   async action(action: string, b: Body, req: Request, lang: Language) {
-    const env = this.client.env;
-    if (coreOrigin(env)) {
-      if (action === "logout") {
+    const env = this.client.env, db = this.db;
+    const step = ask("auth.start", {
+      action, sso: !!coreOrigin(env), password_size: passwordSize(b),
+      b: pack({ email: b.email, token: b.token }),
+    }, start);
+    const password = b.password as string, email = "email" in step ? step.email : "", account = "user:" + email;
+    switch (step.step) {
+      case "sso.logout": {
         const key = await Auth.key(req);
         // Resolve an unseen Core access token to the session it belongs to.
-        if (key && !this.db.get(key)) await this.current(req).catch(() => undefined);
-        const { ok, logout_url } = await revokeAndLogout(this.db, key, env, publicOrigin(req));
-        return { cookie: setCookie(req, env, "pulse", "", 0), ok, logout_url };
+        if (key && !db.get(key)) await this.current(req).catch(() => undefined);
+        const { ok, logout_url } = await revokeAndLogout(db, key, env, req);
+        return { cookie: sessionCookie(req, env, "pulse", "", 0, true), ok, logout_url };
       }
-      if (action !== "login") throw new Failure(403, "ssoManaged");
-      const { token, user } = await passwordLogin(this.db, env, b);
-      return {
-        cookie: setCookie(req, env, "pulse", token, 86400),
-        ok: true,
-        user: profile(user),
-        token,
-      };
-    }
-    const secure = local(req, env) && req.url.startsWith("http:") ? "" : "; Secure";
-    const cookie = (token: string, age: number) =>
-      "pulse=" +
-      token +
-      "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" +
-      age +
-      secure;
-    if (action === "logout") {
-      const k = await Auth.key(req);
-      if (k) this.db.delete(k);
-      return { cookie: cookie("", 0), ok: true };
-    }
-    if (action === "reset-password") {
-      const k = "reset:" + (await digest(required(b.token)));
-      const salt = id();
-      const hash = await derive(password(b), salt);
-      const s = this.db.get<Session>(k);
-      const user = s && this.db.get<User>("user:" + s.email);
-      if (
-        !s ||
-        !user ||
-        s.expires <= Date.now() ||
-        s.revision !== user.revision
-      )
-        throw new Failure(400, "Invalid or expired link");
-      this.db.delete(k);
-      this.db.put("user:" + user.email, {
-        ...user,
-        salt,
-        hash,
-        revision: user.revision + 1,
-      });
-      return { ok: true };
-    }
-    const email = address(b.email),
-      k = "user:" + email;
-    let user = this.db.get<User>(k);
-    if (action === "forgot-password") {
-      if (user) {
-        const token = id() + id();
-        this.db.put<Session>("reset:" + (await digest(token)), {
-          email,
-          expires: Date.now() + 1800000,
-          revision: user.revision,
-        });
-        await this.client
-          .mail({
-            to: email,
-            subject: translate(user.preferred_language ?? lang, "resetSubject"),
-            text: translate(user.preferred_language ?? lang, "resetBody", {
-              url: "https://pulse.blasto.dev/#reset=" + token,
-            }),
-          })
-          .catch(() => console.error("Password email failed"));
+      case "sso.login": {
+        const { token, user } = await passwordLogin(db, env, b);
+        return {
+          cookie: sessionCookie(req, env, "pulse", token, 86400, true),
+          ok: true,
+          user: profile(user),
+          token,
+        };
       }
-      return { ok: true };
+      case "logout": {
+        const key = await Auth.key(req);
+        if (key) db.delete(key);
+        return { cookie: sessionCookie(req, env, "pulse", "", 0), ok: true };
+      }
+      case "reset": {
+        const key = "reset:" + (await digest(step.token));
+        const salt = id();
+        const hash = await derive(password, salt);
+        const s = db.get<Session>(key);
+        const user = s && db.get<User>("user:" + s.email);
+        const updated = ask("auth.reset", {
+          now: Date.now(), session: pack(s), user: pack(user), salt, hash,
+        }, accountRecord);
+        db.delete(key);
+        db.put("user:" + user!.email, updated);
+        return { ok: true };
+      }
+      case "forgot": {
+        const user = db.get<User>(account);
+        if (user) {
+          const token = id() + id();
+          const { record, subject, text } = ask("auth.forgot", {
+            email, token, now: Date.now(), revision: user.revision,
+          }, object({ record: session, subject: copy, text: copy }));
+          db.put<Session>("reset:" + (await digest(token)), record);
+          const language = user.preferred_language ?? lang;
+          await this.client
+            .mail({ to: email, subject: render(language, subject), text: render(language, text) })
+            .catch(() => console.error("Password email failed"));
+        }
+        return { ok: true };
+      }
     }
-    const pass = password(b);
+    let user = db.get<User>(account);
     const token = id() + id(),
-      session = "session:" + (await digest(token));
-    if (action === "login") {
-      const hash = await derive(pass, user?.salt ?? id());
-      if (
-        !user ||
-        hash !== user.hash ||
-        this.db.get<User>(k)?.revision !== user.revision
-      )
-        throw new Failure(401, "Invalid credentials");
+      key = "session:" + (await digest(token));
+    if (step.step === "login") {
+      const hash = await derive(password, user?.salt ?? id());
+      // The account may have changed while the hash was derived.
+      ask("auth.login", { hash, user: pack(user), current: db.get<User>(account)?.revision }, yes);
     } else {
       const salt = id(),
-        hash = await derive(pass, salt);
-      const owner = action === "setup";
-      const checkAvailable = () => {
-        if (owner === !!this.db.get("owner") || this.db.get(k))
-          throw new Failure(409, "Account unavailable or setup state changed");
-      };
+        hash = await derive(password, salt);
+      const checkAvailable = () => ask("auth.available", {
+        action, owned: !!db.get("owner"), taken: !!db.get(account),
+      }, yes);
       checkAvailable();
       await this.client.redeem(b.invite_code ?? b.inviteCode, email);
+      // Everything from here to the last write is synchronous.
       checkAvailable();
-      user = {
-        id: id(),
-        email,
-        salt,
-        hash,
-        revision: 0,
-        workspace_id: id(),
-        role: owner ? "owner" : "member",
-      };
-      this.db.put(k, user);
-      if (owner) this.db.put("owner", user.id);
-      this.db.put<Workspace>("workspace:" + user.workspace_id, {
-        id: user.workspace_id,
-        owner_id: user.id,
-        created_at: Date.now(),
-      });
+      const created = ask("auth.account", {
+        action, email, salt, hash, id: id(), workspace_id: id(), now: Date.now(),
+      }, object({ owner: bool, user: accountRecord, workspace: object({ id: str, owner_id: str, created_at: num }) }));
+      user = created.user;
+      db.put(account, user);
+      if (created.owner) db.put("owner", user.id);
+      db.put<Workspace>("workspace:" + user.workspace_id, created.workspace);
     }
-    this.db.put<Session>(session, {
-      email,
-      expires: Date.now() + 86400000,
-      revision: user.revision,
-    });
-    return { cookie: cookie(token, 86400), user: profile(user), token };
+    db.put<Session>(key, ask("auth.session", { email, now: Date.now(), revision: user!.revision }, session));
+    return { cookie: sessionCookie(req, env, "pulse", token, 86400), user: profile(user!), token };
   }
-}
-function password(b: Body) {
-  if (
-    typeof b.password !== "string" ||
-    b.password.length < 8 ||
-    b.password.length > 512
-  )
-    throw new Failure(400, "Use 8-512 password characters");
-  return b.password;
 }

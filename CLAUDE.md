@@ -1,6 +1,6 @@
 # Blasto Pulse
 
-Read AGENTS.md for repository conventions and docs/SETUP.md for integration assumptions. The entry point is src/index.ts. Worker application logic (including the routing, account, planning and validation rules already ported to blasto/*.blasto) belongs in the Blasto language, as described under Language Requirement below; src/app.ts, src/core_client.ts, src/auth.ts and src/research.ts remain the host modules that call it and handle I/O. The self-contained UI in src/ui.ts is served directly by PulseApp.
+Read AGENTS.md for repository conventions and docs/SETUP.md for integration assumptions. The entry point is src/index.ts. All Worker business logic belongs in blasto/*.blasto, as described under Language Requirement below. src/app.ts, src/core_client.ts, src/auth.ts, src/research.ts and the other src modules are host shims that call it and handle I/O. The self-contained UI in src/ui.ts is served directly by PulseApp.
 
 Use test/pulse.test.js for offline regression coverage. Mock external calls and keep production credentials out of fixtures.
 
@@ -26,7 +26,7 @@ Offer D1 and Hyperdrive with MySQL at setup and recommend Hyperdrive with MySQL.
 
 ## Trust and Guardrails
 
-Read spec/service.blastospec and the Core v1 Trust and Guardrails contract before changing src/trust.ts. Keep Pulse API 1 separate from Core discovery and v1 envelopes. Preserve the per-account Core connection, explicit bot mapping and exact task scope verification. Keep credentials out of URLs, exports, snapshots and browser storage. Test with mocked Core responses including partial capabilities, failures and redacted data.
+Read spec/service.blastospec and the Core v1 Trust and Guardrails contract before changing blasto/trust.blasto or src/trust.ts. Keep Pulse API 1 separate from Core discovery and v1 envelopes. Preserve the per-account Core connection, explicit bot mapping and exact task scope verification. Keep credentials out of URLs, exports, snapshots and browser storage. Test with mocked Core responses including partial capabilities, failures and redacted data.
 
 ## Signup and waitlist
 
@@ -36,11 +36,16 @@ Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Adm
 
 ## Shared sign-in with Blasto Core
 
-Keep the Core OpenID Connect client in src/core-sso.ts and match cloudflare/src/idp.ts in blastoinc/core. CORE_SSO_URL turns it on. Without it, local accounts must work unchanged. Core decides access and permissions, so check sessions with /introspect and fail closed when Core is unreachable. Never log or return the client secret, passwords or Core session IDs. Reject Core access tokens issued for other apps. Keep new mutating routes behind the viewer check in src/app.ts. Update core_sso in spec/service.blastospec with any change and cover it with a mocked Core in test/sso.test.js.
+Keep the Core OpenID Connect rules in blasto/sso.blasto and their I/O in src/core-sso.ts, and match cloudflare/src/idp.ts in blastoinc/core. CORE_SSO_URL turns it on. Without it, local accounts must work unchanged. Core decides access and permissions, so check sessions with /introspect and fail closed when Core is unreachable. Never log or return the client secret, passwords or Core session IDs. Reject Core access tokens issued for other apps. Keep new mutating routes behind the viewer check in blasto/routes.blasto. Update core_sso in spec/service.blastospec with any change and cover it with a mocked Core in test/sso.test.js.
 
 ## Core safety
 
 Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. It screens research prompts, including those from scheduled runs.
 
 ## Language Requirement (Blasto Only)
-All Cloudflare Worker application logic in this repository must stay written in the **Blasto programming language** (`.blasto` source files compiled to `program.wasm`). Do not rewrite or regress Worker business logic back into TypeScript or JavaScript; keep TypeScript/JavaScript strictly limited to the minimal Cloudflare Worker / WASI runtime bridge and build/test tooling.
+
+All Cloudflare Worker business logic in this repository must stay written in the **Blasto programming language**: `blasto/*.blasto`, compiled to `generated/blasto/program.wasm`. This covers routing, sign-in and session rules, Core token claims, licensing and grace periods, research scoring and planning, Trust and Guardrails, bot checks, request and response shapes, error codes and security headers. Never move or rewrite these rules into TypeScript or JavaScript, and write new rules in Blasto.
+
+TypeScript and JavaScript are limited to thin host shims (WebCrypto, `fetch`, URL and date parsing, Unicode case folding, storage adapters and migrations), UI templates, locale catalogs, the WASI bridge in `src/blasto-runtime.ts` and build or test tooling. Call rules through `ask` with an exact answer shape. A trap, invalid JSON or unexpected answer must refuse the request: 503 for app routes and 402 for license checks. Never add a fallback that allows it.
+
+After changing a rule, run `npm run build:blasto` and `npm run test:blasto`, commit `program.wasm` and `SHA256SUMS` with the source, and keep the `blasto` section of `spec/service.blastospec` current. `test/rules.test.js` covers the fail-closed behavior.

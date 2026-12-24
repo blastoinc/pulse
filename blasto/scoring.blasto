@@ -1,6 +1,8 @@
 export interface Profile { lens: string; signals: u32[]; }
 
-export function profiles(): string {
+export interface Profiles { items: Profile[]; }
+
+export function lensProfiles(): Profiles {
     const items: Profile[] = [
         { lens: "pain_mining", signals: [90, 85, 68, 64, 89] },
         { lens: "willingness_to_pay", signals: [73, 79, 94, 62, 88] },
@@ -8,7 +10,12 @@ export function profiles(): string {
         { lens: "workflow_bottlenecks", signals: [84, 92, 75, 72, 82] },
         { lens: "regulatory_shifts", signals: [92, 52, 86, 84, 61] }
     ];
-    return JSON.stringify(items);
+    return { items: items };
+}
+
+export function profiles(): string {
+    const all = lensProfiles();
+    return JSON.stringify(all.items);
 }
 
 export function score(values: float[]): float {

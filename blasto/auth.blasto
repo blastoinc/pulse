@@ -1,0 +1,168 @@
+import {
+    clock, copy, copyWith, failed, fault, flag, merge, nullish, object, packed, pair, quote, raw, text, textOf, whole, yes
+} from "./json.blasto";
+import { clean, cookie, only, required } from "./text.blasto";
+
+export function day(): i64 {
+    return 86400000;
+}
+
+// The bearer token, or the pulse session cookie.
+export function credential(a: Map<string, string>): string {
+    const header = text(a, "authorization");
+    if (header.length > 7 && header.slice(0, 7).toLowerCase() === "bearer ") return quote(header.slice(7, i64(header.length)));
+    return quote(cookie(text(a, "cookie"), "pulse"));
+}
+
+export function address(input: string): string {
+    const given = required(input);
+    if (failed(given)) return given;
+    const email = textOf(given).toLowerCase();
+    const invalid = fault(400, "Invalid email");
+    if (email.length > 254) return invalid;
+    if (const halves: string[] = email.split("@")) {
+        if (halves.length !== 2 || halves[0] === "") return invalid;
+        const letters = "abcdefghijklmnopqrstuvwxyz";
+        const domain = halves[1];
+        const labels: string[] = domain.split(".");
+        const top = labels.at(-1) ?? "";
+        const valid = domain.length > top.length + 1 && top.length >= 2 && only(top, letters)
+            && only(domain, letters + "0123456789.-") && only(halves[0], letters + "0123456789._%+-");
+        return valid ? quote(email) : invalid;
+    } else {
+        return invalid;
+    }
+}
+
+// The account fields that clients may read. Salts and hashes stay out.
+export function profile(user: Map<string, string>): string {
+    return object(["id", "email", "role", "workspace_id", "preferred_language"].map(name => pair(name, raw(user, name))));
+}
+
+export function liveSession(session: Map<string, string>, user: Map<string, string>, now: i64): boolean {
+    return whole(session, "expires") > now && raw(user, "revision") !== "" && raw(user, "revision") === raw(session, "revision");
+}
+
+export function currentPlan(a: Map<string, string>): string {
+    const session = packed(raw(a, "session"));
+    const stored = !nullish(raw(a, "session"));
+    if (yes(a, "sso")) return quote(!yes(a, "keyed") ? "none" : stored ? "validate" : "bearer");
+    // Without Core there is no way to check a shared session.
+    return quote(text(session, "core_sid") !== "" ? "drop" : "lookup");
+}
+
+// Validate the form and choose the steps for one sign-in action.
+export function authStart(a: Map<string, string>): string {
+    const action = text(a, "action");
+    const b = packed(raw(a, "b"));
+    if (yes(a, "sso")) {
+        if (action === "logout") return `{"step":"sso.logout"}`;
+        return action === "login" ? `{"step":"sso.login"}` : fault(403, "ssoManaged");
+    }
+    if (action === "logout") return `{"step":"logout"}`;
+    // The host reports only the length of the password.
+    const size = raw(a, "password_size") === "" ? 0 : whole(a, "password_size");
+    const weak = size < 8 || size > 512;
+    if (action === "reset-password") {
+        const token = required(raw(b, "token"));
+        if (failed(token)) return token;
+        return weak ? fault(400, "Use 8-512 password characters") : object([pair("step", quote("reset")), pair("token", token)]);
+    }
+    const email = address(raw(b, "email"));
+    if (failed(email)) return email;
+    if (action === "forgot-password") return object([pair("step", quote("forgot")), pair("email", email)]);
+    if (weak) return fault(400, "Use 8-512 password characters");
+    return object([pair("step", quote(action === "login" ? "login" : "create")), pair("email", email)]);
+}
+
+export function resetPassword(a: Map<string, string>): string {
+    const session = packed(raw(a, "session"));
+    const user = packed(raw(a, "user"));
+    if (!liveSession(session, user, clock(a))) return fault(400, "Invalid or expired link");
+    const changes = new Map<string, string>();
+    changes.set("salt", raw(a, "salt"));
+    changes.set("hash", raw(a, "hash"));
+    changes.set("revision", `${whole(user, "revision") + 1}`);
+    return merge(user, changes);
+}
+
+export function forgotPassword(a: Map<string, string>): string {
+    const token = text(a, "token");
+    return object([
+        pair("record", object([pair("email", raw(a, "email")), pair("expires", `${whole(a, "now") + 1800000}`),
+            pair("revision", raw(a, "revision"))])),
+        pair("subject", copy("resetSubject")),
+        pair("text", copyWith("resetBody", [pair("url", quote("https://pulse.blasto.dev/#reset=" + token))]))]);
+}
+
+export function passwordMatches(a: Map<string, string>): string {
+    const user = packed(raw(a, "user"));
+    const matched = text(user, "hash") !== "" && raw(user, "hash") === raw(a, "hash")
+        && raw(user, "revision") !== "" && raw(user, "revision") === raw(a, "current");
+    return matched ? "true" : fault(401, "Invalid credentials");
+}
+
+// Setup needs an instance without an owner. Registration needs one with an owner.
+export function available(a: Map<string, string>): string {
+    const setup = text(a, "action") === "setup";
+    return setup === yes(a, "owned") || yes(a, "taken") ? fault(409, "Account unavailable or setup state changed") : "true";
+}
+
+export function newAccount(a: Map<string, string>): string {
+    const owner = text(a, "action") === "setup";
+    return object([pair("owner", flag(owner)),
+        pair("user", object([pair("id", raw(a, "id")), pair("email", raw(a, "email")), pair("salt", raw(a, "salt")),
+            pair("hash", raw(a, "hash")), pair("revision", "0"), pair("workspace_id", raw(a, "workspace_id")),
+            pair("role", quote(owner ? "owner" : "member"))])),
+        pair("workspace", object([pair("id", raw(a, "workspace_id")), pair("owner_id", raw(a, "id")),
+            pair("created_at", raw(a, "now"))]))]);
+}
+
+export function newSession(a: Map<string, string>): string {
+    return object([pair("email", raw(a, "email")), pair("expires", `${whole(a, "now") + day()}`),
+        pair("revision", raw(a, "revision"))]);
+}
+
+export function signupError(status: i64, code: string, retry: string): string {
+    return object([pair("error", object([pair("status", `${status}`), pair("code", quote(code)),
+        pair("retry", retry === "" ? "" : quote(retry))]))]);
+}
+
+// Each invitation use is spent once, so nothing here asks for a retry.
+export function invitePlan(a: Map<string, string>): string {
+    const code = clean(text(a, "code"));
+    if (code === "") return signupError(400, "INVITE_REQUIRED", "");
+    const override = text(a, "override");
+    if (clean(override) !== "") {
+        if (const codes: string[] = override.split(",")) {
+            return codes.some(item => clean(item) === code) ? `{"done":true}` : signupError(404, "INVITE_INVALID", "");
+        } else {
+            return signupError(404, "INVITE_INVALID", "");
+        }
+    }
+    if (clean(text(a, "secret")) === "") return signupError(503, "INVITE_SERVICE_UNAVAILABLE", "");
+    return object([pair("payload", object([pair("code", quote(code)), pair("email", raw(a, "email")),
+        pair("product", quote("pulse"))])), pair("secret", quote(clean(text(a, "secret"))))]);
+}
+
+export function authOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "auth.credential" => credential(a),
+        "auth.address" => address(raw(a, "input")),
+        "auth.profile" => profile(a),
+        "auth.live" => flag(liveSession(packed(raw(a, "session")), packed(raw(a, "user")), clock(a))),
+        "auth.current" => currentPlan(a),
+        "auth.start" => authStart(a),
+        "auth.reset" => resetPassword(a),
+        "auth.forgot" => forgotPassword(a),
+        "auth.login" => passwordMatches(a),
+        "auth.available" => available(a),
+        "auth.account" => newAccount(a),
+        "auth.session" => newSession(a),
+        "auth.view" => object([pair("authenticated", flag(!nullish(raw(a, "user")))),
+            pair("user", nullish(raw(a, "user")) ? "null" : profile(packed(raw(a, "user")))),
+            pair("sso_enabled", raw(a, "sso")), pair("sso_login_url", quote("/api/auth/sso/login"))]),
+        "auth.invite" => invitePlan(a),
+        _ => ""
+    };
+}
