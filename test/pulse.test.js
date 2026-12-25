@@ -366,6 +366,101 @@ test("worksheet defaults, partial updates, Markdown and both Vibe modes", async 
   assert.match(bundle.markdown, /Ask ten clinics/);
   assert.equal(bundle.project.worksheets[0].completion_pct, 50);
 });
+/** A signed-in owner with one opportunity, and a Vibe that gives the current reply. */
+async function vibe(t, env = {}) {
+  const found = fixture({ VIBE_API_TOKEN: "vibe-secret", ...env });
+  const token = await found.setup();
+  const { opportunity } = await found.call("opportunities", manual, token, 201);
+  const state = { ...found, token, requests: [], reply: () => Response.json({ ok: true }, { status: 201 }) };
+  state.warnings = t.mock.method(console, "warn", () => {});
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    // Building the headers fails for the same values that a real fetch refuses.
+    state.requests.push({ url, init, headers: new Headers(init.headers) });
+    return state.reply();
+  });
+  state.send = status => found.call("opportunities/" + opportunity.id + "/send-to-vibe", {}, token, status);
+  state.point = vibe_url => found.call("settings", { vibe_url }, token, 200, "PATCH");
+  return state;
+}
+const sender = ({ headers }) =>
+  ["authorization", "x-blasto-user-id", "x-blasto-user-email", "x-blasto-user-name"].map(name => headers.get(name));
+for (const origin of ["https://vibe.blasto.dev", "https://vibe.dev.blasto.dev"]) {
+  test("Send to Vibe names the signed-in user to " + origin, async t => {
+    for (const VIBE_URL of [origin, origin + "/", undefined]) {
+      const { db, token, call, requests, send, point } = await vibe(t, { VIBE_URL });
+      if (!VIBE_URL) await point(origin);
+      const { user } = await call("auth/me", null, token);
+      assert.equal((await send()).sent, true);
+      assert.equal(requests[0].url, origin + "/api/projects/import");
+      assert.equal(requests[0].init.redirect, "manual");
+      assert.deepEqual(sender(requests[0]), ["Bearer vibe-secret", user.id, owner.email, null]);
+      for (const [name, header] of [["Ana Diaz", "Ana Diaz"], ["Ana D\u00edaz \u540d", "Ana%20D%C3%ADaz%20%E5%90%8D"], [" ", null]]) {
+        db.put("user:" + owner.email, { ...db.get("user:" + owner.email), name });
+        await send();
+        assert.deepEqual(sender(requests.at(-1)), ["Bearer vibe-secret", user.id, owner.email, header]);
+      }
+      t.mock.restoreAll();
+    }
+  });
+}
+test("other Vibe origins receive neither the deployment token nor the user identity", async t => {
+  for (const [VIBE_URL, chosen] of [
+    ["https://vibe.blasto.dev", "https://vibe.example.org"],
+    ["https://vibe.blasto.dev", "https://vibe.dev.blasto.dev"],
+    ["https://vibe.dev.blasto.dev", "https://vibe.blasto.dev"],
+    ["https://vibe.blasto.dev", "https://vibe.blasto.dev:8443"],
+    [undefined, "https://vibe.example.org"],
+    [undefined, "https://vibe.blasto.dev.example.org"],
+    [undefined, "http://localhost:4000"],
+    ["", "https://core.blasto.dev"],
+  ]) {
+    const { requests, send, point } = await vibe(t, { VIBE_URL });
+    await point(chosen);
+    assert.equal((await send()).sent, true);
+    assert.equal(requests[0].url, chosen + "/api/projects/import");
+    assert.deepEqual(sender(requests[0]), [null, null, null, null], chosen);
+    t.mock.restoreAll();
+  }
+  // Without the token, Vibe has no reason to trust an identity.
+  const { requests, send } = await vibe(t, { VIBE_URL: "https://vibe.blasto.dev", VIBE_API_TOKEN: "" });
+  await send();
+  assert.deepEqual(sender(requests[0]), [null, null, null, null]);
+});
+test("a failed Vibe import names the upstream status and a safe reason", async t => {
+  const state = await vibe(t, { VIBE_URL: "https://vibe.blasto.dev" });
+  const { warnings, send, call, token } = state;
+  const json = (status, body) => () => Response.json(body, { status });
+  const cases = [
+    [json(401, { error: "Sign in required" }), "(HTTP 401: Sign in required)"],
+    [json(400, { ok: false, message: "Missing user identity" }), "(HTTP 400: Missing user identity)"],
+    [json(403, { error: { code: "READ_ONLY", message: "Read only" } }), "(HTTP 403: Read only)"],
+    [() => new Response(null, { status: 405 }), "(HTTP 405)"],
+    [() => new Response("<h1>Bad gateway</h1>", { status: 502 }), "(HTTP 502)"],
+    [json(500, { error: 7, message: ["no"] }), "(HTTP 500)"],
+    [json(500, null), "(HTTP 500)"],
+    [() => new Response(null, { status: 302, headers: { Location: "https://example.org/login" } }), "(HTTP 302)"],
+    [json(500, { error: "Rejected vibe-secret for you" }), "(HTTP 500)"],
+    [json(500, { error: "one\r\n\u0007 two\u202e {{count}} rulesUnavailable" }), "(HTTP 500: one two {{count}} rulesUnavailable)"],
+    [json(500, { error: "x".repeat(2000000) }), "(HTTP 500: " + "x".repeat(200) + "...)"],
+  ];
+  for (const [reply, reason] of cases) {
+    state.reply = reply;
+    assert.equal((await send(502)).error, "Blasto Vibe import failed " + reason);
+    assert.deepEqual(warnings.mock.calls.at(-1).arguments, ["Blasto Vibe import failed " + reason]);
+  }
+  await call("settings", { locale: "es" }, token, 200, "PATCH");
+  state.reply = cases[0][0];
+  assert.equal((await send(502)).error, "Error al importar en Blasto Vibe (HTTP 401: Sign in required)");
+});
+test("a Vibe that cannot be reached is named in both languages", async t => {
+  const state = await vibe(t, { VIBE_URL: "https://vibe.blasto.dev" });
+  for (const failure of [new TypeError("fetch failed vibe-secret"), new DOMException("late", "TimeoutError")]) {
+    state.reply = () => { throw failure; };
+    assert.equal((await state.send(502)).error, "Blasto Vibe import failed: could not reach Blasto Vibe");
+  }
+  await state.call("settings", { locale: "es" }, state.token, 200, "PATCH");
+  assert.equal((await state.send(502)).error, "Error al importar en Blasto Vibe: no se pudo conectar con Blasto Vibe");
+});
 test("license, walkthrough and settings", async () => {
   const { call, setup } = fixture(),
     token = await setup();

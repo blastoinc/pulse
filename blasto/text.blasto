@@ -153,6 +153,44 @@ export function spaced(text: string): boolean {
     return list.codes.some(code => text.includes(Bytes.toString(Bytes.fromHex(code) ?? Bytes.fromString("")) ?? " "));
 }
 
+// Control, zero-width and text direction characters. They can change how the text around them reads.
+export function unseen(letter: string): boolean {
+    const data = Bytes.fromString(letter);
+    if (data.length === 1) return data[0] < 32 || data[0] === 127;
+    if (data.length === 2) return data[0] === 194 && data[1] < 160;
+    if (data.length !== 3 || data[0] !== 226) return false;
+    return (data[1] === 128 && ((data[2] >= 139 && data[2] <= 143) || (data[2] >= 170 && data[2] <= 174)))
+        || (data[1] === 129 && data[2] >= 160 && data[2] <= 175);
+}
+
+// One plain line of text from another service. Longer text is cut.
+export function oneLine(text: string, limit: u32): string {
+    let line = "";
+    let size: u32 = 0;
+    let gap = false;
+    for (let i: u32 = 0; i < text.length; i++) {
+        const letter = text.charAt(i) ?? "";
+        if (blank(letter) || unseen(letter)) {
+            gap = line !== "";
+        } else {
+            if (size >= limit) return line + "...";
+            line += (gap ? " " : "") + letter;
+            size += gap ? 2 : 1;
+            gap = false;
+        }
+    }
+    return line;
+}
+
+// Text for a request header. Anything except printable ASCII is percent-encoded, because fetch refuses it.
+export function headerText(text: string): string {
+    const line = clean(text);
+    for (const b of Bytes.fromString(line)) {
+        if (b < 32 || b > 126) return uriText(line);
+    }
+    return line;
+}
+
 // A finite JSON number, or a number written as text.
 export function number(raw: string, fallback: float): float {
     let written = clean(isText(raw) ? textOf(raw) : raw);

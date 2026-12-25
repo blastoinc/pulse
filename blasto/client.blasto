@@ -2,7 +2,7 @@ import {
     clock, copy, copyWith, either, failed, fault, firstFault, isText, object, packed, pair, quote, raw, text, textOf, whole, yes
 } from "./json.blasto";
 import { address, signupError } from "./auth.blasto";
-import { clean, digits, iso, required, value } from "./text.blasto";
+import { clean, digits, iso, oneLine, required, value } from "./text.blasto";
 import { locale } from "./validation.blasto";
 
 export function waitlistForm(a: Map<string, string>): string {
@@ -96,6 +96,22 @@ export function mailText(a: Map<string, string>): string {
     return object([pair("from", quote(from)), pair("raw", quote(lines.join("\r\n")))]);
 }
 
+export function vibeFailed(): string {
+    return "Blasto Vibe import failed";
+}
+
+// The result of an import. A refusal names the status and a short reason from Vibe, never the deployment token.
+export function vibeReply(a: Map<string, string>): string {
+    if (yes(a, "ok")) return "true";
+    const status = whole(a, "status");
+    if (status === 0) return fault(502, vibeFailed() + ": could not reach Blasto Vibe");
+    const reason = [text(a, "error"), text(a, "message")].map(clean).find(said => said !== "") ?? "";
+    const token = clean(text(a, "token"));
+    const secret = token !== "" && reason.includes(token);
+    const said = secret ? "" : oneLine(reason, 200);
+    return fault(502, vibeFailed() + ` (HTTP ${status}` + (said === "" ? ")" : ": " + said + ")"));
+}
+
 export function clientOps(op: string, a: Map<string, string>): string {
     return match (op) {
         "client.waitlist" => waitlistForm(a),
@@ -105,7 +121,7 @@ export function clientOps(op: string, a: Map<string, string>): string {
         "client.task" => researchCall(a),
         "client.license" => licenseView(a),
         "client.mail" => mailText(a),
-        "client.vibe" => yes(a, "ok") ? "true" : fault(502, "Blasto Vibe import failed"),
+        "client.vibe" => vibeReply(a),
         "client.notice" => object([pair("subject", copy("readySubject")),
             pair("text", copyWith("readyBody", [pair("count", raw(a, "count"))]))]),
         _ => ""

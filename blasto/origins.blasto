@@ -1,5 +1,5 @@
 import { fault, failed, flag, object, packed, pair, quote, raw, text, textOf, yes } from "./json.blasto";
-import { clean, only, value } from "./text.blasto";
+import { clean, headerText, only, value } from "./text.blasto";
 
 // The host parses each URL. These rules decide what the parts allow.
 
@@ -64,21 +64,40 @@ export function adminAddress(a: Map<string, string>): string {
     return quote([text(a, "api"), text(a, "admin"), last].find(address => address !== "") ?? "");
 }
 
+// Whether an origin may receive the deployment token. Without VIBE_URL, only the Blasto Vibe
+// deployments count as home, never an address that a workspace chose.
+export function ownOrigin(origin: string, a: Map<string, string>): boolean {
+    if (raw(a, "home") === "") return true;
+    // Trim the configured address like the destination, so both forms of one origin match.
+    const home = clean(text(a, "home")).stripSuffix("/");
+    if (home === "" && text(a, "service") === "vibe")
+        return ["https://vibe.blasto.dev", "https://vibe.dev.blasto.dev"].includes(origin);
+    return home === origin;
+}
+
+export function headerPair(header: string, said: string): string {
+    const line = headerText(said);
+    return line === "" ? "" : pair(header, quote(line));
+}
+
 // A request to a Blasto service. A deployment token only goes to its own configured origin.
 export function serviceCall(a: Map<string, string>): string {
     const origin = serviceOrigin(raw(a, "base"), packed(raw(a, "parsed")));
     if (failed(origin)) return origin;
     if (origin === "\"\"") return fault(400, "Invalid service URL");
-    const home = raw(a, "home");
-    // Trim the configured address like the destination, so both forms of one origin match.
-    const own = home === "" || clean(text(a, "home")).stripSuffix("/") === textOf(origin);
-    const token = own ? text(a, "token") : "";
+    const token = ownOrigin(textOf(origin), a) ? text(a, "token") : "";
     const pulse = yes(a, "pulse");
+    const vibe = text(a, "service") === "vibe";
+    // Vibe trusts the sender only together with the deployment token.
+    const user = packed(vibe && token !== "" ? raw(a, "user") : "");
     return object([pair("url", quote(textOf(origin) + text(a, "path"))),
         pair("method", quote(yes(a, "payload") ? "POST" : "GET")), pair("timeout", pulse ? "5000" : "10000"),
-        pair("headers", object([pair("Content-Type", quote("application/json")),
-            pair("X-Blasto-Surface", pulse ? quote("pulse") : ""),
-            pair("Authorization", token === "" ? "" : quote("Bearer " + token))]))]);
+        // Redirects are never followed. A manual one still reports the status that Vibe sent.
+        pair("redirect", quote(vibe ? "manual" : "error")), pair("headers", object([
+            pair("Content-Type", quote("application/json")), pair("X-Blasto-Surface", pulse ? quote("pulse") : ""),
+            pair("Authorization", token === "" ? "" : quote("Bearer " + token)),
+            headerPair("X-Blasto-User-Id", text(user, "id")), headerPair("X-Blasto-User-Email", text(user, "email")),
+            headerPair("X-Blasto-User-Name", text(user, "name"))]))]);
 }
 
 export function originOps(op: string, a: Map<string, string>): string {
