@@ -152,8 +152,12 @@ ${ui.js}
           if (field.type === "checkbox") field.checked = old.checked;
           else field.value = old.value;
         });
-        const form = unsaved && $("#settings, #plan");
-        if (form) BlastoUI.setFormDirty(form, true);
+        if (unsaved) {
+          for (const id of ["#settings", "#plan", "#feeds", "#feedsValidate", "#feedsSheet"]) {
+            const form = $(id);
+            if (form) BlastoUI.setFormDirty(form, true);
+          }
+        }
         if (user && currentTab === 1) cards();
         if (user && currentTab === 4) $('#helpPanel input')?.oninput?.();
       };

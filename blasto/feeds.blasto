@@ -299,22 +299,44 @@ export function citationList(rawList: string): string {
 }
 
 export function feedCollect(a: Map<string, string>): string {
-    const items: string[] = [];
     const notes: string[] = [];
     const seen = new Map<string, string>();
+    const buckets = new Map<string, string>();
+    for (const name of sourceIds().all) buckets.set(name, "[]");
     const batches = parts(either(raw(a, "batches"), "[]"));
     for (const batch of batches.all) {
         const parsed = members(batch);
         const found = parts(citationList(either(raw(parsed, "items"), "[]")));
         for (const item of found.all) {
-            const url = text(members(item), "url");
-            if (url !== "" && !seen.has(url) && items.length < 24) {
-                seen.set(url, item);
-                items.push(item);
-            }
+            const row = members(item);
+            const url = text(row, "url");
+            const source = text(row, "source");
+            if (url === "" || seen.has(url) || !sourceIds().all.includes(source)) continue;
+            seen.set(url, item);
+            const held = parts(either(buckets.get(source) ?? "", "[]"));
+            const next: string[] = [];
+            for (const kept of held.all) next.push(kept);
+            next.push(item);
+            buckets.set(source, array(next));
         }
         const note = raw(parsed, "note");
         if (!nullish(note) && note !== "") notes.push(note);
+    }
+    // Share the 24-item budget so every enabled source with results is represented.
+    const items: string[] = [];
+    let round: u32 = 0;
+    let more = true;
+    while (items.length < 24 && more) {
+        more = false;
+        for (const name of sourceIds().all) {
+            if (items.length >= 24) break;
+            const held = parts(either(buckets.get(name) ?? "", "[]"));
+            if (round < held.all.length) {
+                items.push(held.all[round]);
+                more = true;
+            }
+        }
+        round += 1;
     }
     return object([pair("items", array(items)), pair("notes", array(notes))]);
 }

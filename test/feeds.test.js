@@ -563,6 +563,170 @@ test("draft and stress answers keep Blasto citation arrays without host fallback
   assert.equal(stressed.opportunity.stress_test.citations[0].url, "https://news.ycombinator.com/item?id=11");
 });
 
+function manyHits(source, count) {
+  return Array.from({ length: count }, (_, i) => {
+    const n = i + 1;
+    if (source === "hacker_news") {
+      return {
+        title: "HN " + n,
+        url: "https://news.ycombinator.com/item?id=" + (100 + n),
+        author: "ada",
+        created_at: "2026-01-02T00:00:00.000Z",
+        points: 40 + n,
+        objectID: String(100 + n),
+        story_text: "Dispatchers retype referral packets.",
+      };
+    }
+    if (source === "reddit") {
+      return {
+        data: {
+          title: "Reddit " + n,
+          selftext: "We still fax packets.",
+          author: "clinicops",
+          created_utc: 1767312000 + n,
+          permalink: "/r/healthIT/comments/abc" + n + "/referral/",
+          score: 10 + n,
+        },
+      };
+    }
+    if (source === "github") {
+      return {
+        title: "GitHub " + n,
+        body: "Intake drops required payer data.",
+        html_url: "https://github.com/example/clinic/issues/" + n,
+        created_at: "2026-01-03T00:00:00.000Z",
+        comments: n,
+        user: { login: "sam" },
+      };
+    }
+    return {
+      "im:rating": { label: "2" },
+      title: { label: "Store " + n },
+      content: { label: "Packets vanish after intake." },
+      author: { name: { label: "nursejo" } },
+      updated: { label: "2026-01-04T00:00:00.000Z" },
+      link: { attributes: { href: "https://itunes.apple.com/us/review?id=12345&n=" + n } },
+      id: { label: "https://itunes.apple.com/us/review?id=12345&n=" + n },
+    };
+  });
+}
+
+function citeBatch(source, count) {
+  return {
+    items: Array.from({ length: count }, (_, i) => ({
+      source,
+      title: source + " " + (i + 1),
+      snippet: "Public evidence",
+      author: "ada",
+      timestamp: "2026-01-02T00:00:00.000Z",
+      url: "https://example.com/" + source + "/" + (i + 1),
+      score: i + 1,
+    })),
+    note: null,
+  };
+}
+
+test("collect keeps a citation from every enabled source when the budget is full", async (t) => {
+  const collected = ask("feeds.collect", {
+    batches: [
+      citeBatch("hacker_news", 8),
+      citeBatch("reddit", 8),
+      citeBatch("github", 8),
+      citeBatch("app_store", 8),
+    ],
+  }, object({ items: list(citationShape), notes: list(object({
+    source: oneOf("hacker_news", "reddit", "github", "app_store"),
+    kind: oneOf("timeout", "limited", "tooLarge", "failed", "empty"),
+    text: object({ $t: str }),
+  })) }));
+  assert.equal(collected.items.length, 24);
+  assert.deepEqual([...new Set(collected.items.map((item) => item.source))].sort(), [
+    "app_store", "github", "hacker_news", "reddit",
+  ]);
+  for (const source of ["hacker_news", "reddit", "github", "app_store"]) {
+    assert.equal(collected.items.filter((item) => item.source === source).length, 6);
+  }
+  const leftover = ask("feeds.collect", {
+    batches: [
+      citeBatch("hacker_news", 8),
+      citeBatch("reddit", 8),
+      citeBatch("github", 8),
+      citeBatch("app_store", 1),
+    ],
+  }, object({ items: list(citationShape), notes: list(object({
+    source: oneOf("hacker_news", "reddit", "github", "app_store"),
+    kind: oneOf("timeout", "limited", "tooLarge", "failed", "empty"),
+    text: object({ $t: str }),
+  })) }));
+  assert.equal(leftover.items.length, 24);
+  assert.equal(leftover.items.filter((item) => item.source === "app_store").length, 1);
+
+  const { call, setup } = fixture();
+  const token = await setup();
+  await call("settings", {
+    external_sources_enabled: true,
+    external_sources: { hacker_news: true, reddit: true, github: true, app_store: true },
+  }, token, 200, "PATCH");
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const href = String(url);
+    const host = hostOf(href);
+    if (host === "hn.algolia.com") return Response.json({ hits: manyHits("hacker_news", 8) });
+    if (host === "www.reddit.com") return Response.json({ data: { children: manyHits("reddit", 8) } });
+    if (host === "api.github.com") return Response.json({ items: manyHits("github", 8) });
+    if (host === "itunes.apple.com" && href.includes("/search")) return Response.json(storeSearch);
+    if (host === "itunes.apple.com") return Response.json({ feed: { entry: manyHits("app_store", 8) } });
+    throw new Error("unexpected fetch " + href);
+  });
+  const { run } = await call("research/runs", research, token, 201);
+  assert.equal(run.citations.length, 24);
+  assert.deepEqual([...new Set(run.citations.map((item) => item.source))].sort(), [
+    "app_store", "github", "hacker_news", "reddit",
+  ]);
+});
+
+test("language change restores dirty source-choice forms", async () => {
+  const { app, call, setup } = fixture();
+  const token = await setup();
+  const { context, elements } = await openUi(app, token);
+  await context.page(0);
+  const forms = {
+    "#feeds": { id: "feeds" },
+    "#feedsValidate": { id: "feedsValidate" },
+    "#feedsSheet": { id: "feedsSheet" },
+    "#settings": { id: "settings" },
+    "#plan": { id: "plan" },
+  };
+  const lookup = context.document.querySelector;
+  context.document.querySelector = (key) => {
+    const html = elements.main?.innerHTML || "";
+    if (forms[key]) return html.includes('id="' + forms[key].id + '"') ? forms[key] : null;
+    if (String(key).includes(",")) {
+      for (const part of String(key).split(",")) {
+        const found = context.document.querySelector(part.trim());
+        if (found) return found;
+      }
+      return null;
+    }
+    return lookup(key);
+  };
+  let unsaved = true;
+  const marked = [];
+  context.BlastoUI.hasUnsavedChanges = () => unsaved;
+  context.BlastoUI.setFormDirty = (form, state) => {
+    marked.push({ id: form?.id, state });
+    unsaved = state === true || state === "dirty" || state === "saving" || state === "error";
+  };
+  context.confirm = () => false;
+  await elements["#language"].onchange({ target: { value: "es" } });
+  assert.equal(marked.some((item) => item.id === "feeds" && item.state === true), true);
+  assert.equal(unsaved, true);
+  await context.document.onclick({
+    target: { closest: () => ({ dataset: { action: "tab", key: "1" }, disabled: false }) },
+  });
+  assert.match(elements.main.innerHTML, /id="feeds"/);
+  assert.doesNotMatch(elements.main.innerHTML, /id="feedsValidate"/);
+});
+
 test("Spanish feed notes stay in plain language", async (t) => {
   const { app, call, setup } = fixture();
   const token = await setup();
