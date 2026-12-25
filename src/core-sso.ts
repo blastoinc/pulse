@@ -1,7 +1,7 @@
 // Blasto Core as the OpenID Connect provider. Matches cloudflare/src/idp.ts in blastoinc/core.
 // The rules are in blasto/sso.blasto. This module does the requests, cryptography and storage.
 import {
-  ask, bool, flags, list, mapOf, maybe, nullable, num, object, oneOf, pack, str, yes, type Answer,
+  ask, bool, either, errorStatus, flags, list, mapOf, maybe, nullable, num, object, oneOf, pack, str, yes, type Answer,
 } from "./blasto-runtime.ts";
 import { passwordSize } from "./auth.ts";
 import { endpoint } from "./core_client.ts";
@@ -248,17 +248,20 @@ export async function handleCallback(req: Request, db: SyncKvStorage, env: Confi
   const query = new URL(req.url).searchParams, code = query.get("code");
   const plan = ask("sso.callback", {
     code, error: query.get("error"), state: query.get("state"), cookie: req.headers.get("cookie"),
-  }, object({
-    step: oneOf("exchange", "refuse", "quiet"), silent: bool,
-    nonce: maybe(str), verifier: maybe(str), error: maybe(str), status: maybe(num),
-  }));
+  }, either(
+    object({ step: oneOf("quiet"), silent: bool }),
+    either(
+      object({ step: oneOf("refuse"), silent: bool, status: errorStatus, error: str }),
+      object({ step: oneOf("exchange"), silent: bool, nonce: str, verifier: str }),
+    ),
+  ));
   if (plan.step === "quiet") {
     const headers = new Headers({ Location: "/", "Cache-Control": "no-store" });
     headers.append("Set-Cookie", sessionCookie(req, env, STATE_COOKIE, "", 0, true));
     headers.append("Set-Cookie", skipSignIn(req, env, true));
     return new Response(null, { status: 302, headers });
   }
-  if (plan.step === "refuse") throw new Failure(plan.status ?? 400, plan.error ?? "ssoFailed");
+  if (plan.step === "refuse") throw new Failure(plan.status, plan.error);
   const { status, body } = await call(env, "code", { code: code!, verifier: plan.verifier!, origin: publicOrigin(req) });
   ask("sso.exchange", { status }, yes);
   const claims = await verify(env, String(body.id_token), "JWT");
