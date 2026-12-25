@@ -61,6 +61,8 @@ test("public service and authenticated boundary", async () => {
   assert.match(page, /Blasto Pulse/);
   assert.match(page.split("</header>")[0], /class="blasto-topbar-nav"/);
   assert.match(page.split("</header>")[0], /aria-haspopup="menu"/);
+  assert.match(page.split("</header>")[0], /aria-label="Switch Blasto app"/);
+  assert.match(page.split("</header>")[0], /class="app-grid"/);
   assert.match(page.split("</header>")[0], /<button id="logout" type="button" data-action="logout" class="btn btn-secondary" hidden>Sign out<\/button>/);
   assert.ok(page.split("</header>")[0].lastIndexOf('id="logout"') > page.split("</header>")[0].indexOf("blasto-topbar-nav"));
   assert.ok((await call("auth/me", null, null, 401)).setup_required);

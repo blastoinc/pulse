@@ -16,7 +16,7 @@
     "The vendored UI kit carries its own English and Spanish strings and picks them by html lang. Pass every module-specific pending, success and error label from the catalogs."
   ],
   "api": {
-    "GET /api/app-switcher": "Preserve canonical product names in both languages. Localize the twelve switcher_* strings with branding app-switcher-v1 copy and formal Spanish.",
+    "GET /api/app-switcher": "Preserve canonical product names in both languages. Localize the switcher_* strings, including the short app descriptions, with branding app-switcher-v1 copy and formal Spanish.",
     "GET /api/auth/me": "locale is the effective language. user.preferred_language is optional.",
     "GET /api/settings": "settings.locale is effective. settings.preferred_language is the optional saved account preference.",
     "PATCH /api/settings": "Accept optional preferred_language or locale alias. Normalize supported regional tags and reject unsupported preferences with 400.",

@@ -276,10 +276,8 @@ export const style = String.raw`
       }
       @media (max-width: 479px) {
         .blasto-topbar { gap: 4px; }
-        /* Keep the Pulse icon and accessible name while making room for Sign out. */
-        .blasto-topbar:has(#logout:not([hidden])) #switcher .app-pill span:not(.chevron) {
-          position: absolute; width: 1px; height: 1px; clip-path: inset(50%);
-        }
+        #switcher, #switcher .app-grid { flex: none; }
+        #logout { max-width: 38vw; }
       }
       @media (min-width: 1024px) {
         h1 { font-size: var(--blasto-text-page-title-desktop); }
