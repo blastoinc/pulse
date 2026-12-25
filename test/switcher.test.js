@@ -196,4 +196,9 @@ test("client hostname resolution follows dev, prod and localhost defaults", asyn
   assert.equal(ui.siblingUrl("bots", "localhost"), "https://bots.blasto.dev");
   assert.equal(ui.siblingUrl("admin", "admin.blasto.dev"), "https://admin.blasto.dev");
   assert.equal(ui.siblingUrl("vibe", "evilblasto.dev"), "");
+  context.location.hostname = "pulse.dev.blasto.dev";
+  assert.equal(ui.hostedUrl({ id: "core", web_url: "https://core.blasto.dev" }), "https://core.blasto.dev");
+  assert.equal(ui.hostedUrl({ id: "vibe", web_url: "https://vibe.customer.test" }), "https://vibe.customer.test");
+  assert.equal(ui.hostedUrl({ id: "bots", web_url: "https://bots.dev.blasto.dev" }), "https://bots.dev.blasto.dev");
+  assert.equal(ui.hostedUrl({ id: "admin" }), "https://admin.dev.blasto.dev");
 });

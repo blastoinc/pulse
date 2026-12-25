@@ -53,9 +53,9 @@ canonical order when each destination URL resolves. Signed `instance_urls`
 win, then the environment origins above. On `*.dev.blasto.dev` or
 `*.blasto.dev`, missing origins fall back to the sibling host on that
 same environment. Localhost and other hosts default to the production
-siblings. The page also reads `window.location.hostname` so a development
-host keeps development links. Admin itself still requires one of the Core
-permissions `admin:read`, `admin:operate` or `admin:admin`.
+siblings. The page keeps those server-resolved destinations, including an
+explicit sibling on another environment. Admin itself still requires one
+of the Core permissions `admin:read`, `admin:operate` or `admin:admin`.
 The top-left nine-dot switcher stays in the header on desktop and mobile
 web and always opens this menu. Use Cmd/Ctrl + K to search when two or
 more destinations exist.

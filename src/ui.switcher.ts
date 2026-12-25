@@ -77,16 +77,9 @@ const switcher = (() => {
     return suffix && subdomain ? "https://" + subdomain + suffix : "";
   }
   function hostedUrl(app) {
-    const host = globalThis.location?.hostname || "";
-    const fallback = siblingUrl(app.id, host);
     const url = app.web_url || "";
-    if (!url) return fallback;
-    try {
-      const parsed = new URL(url);
-      const stored = siblingUrl(app.id, parsed.hostname);
-      if (fallback && stored && parsed.origin === stored) return fallback;
-    } catch {}
-    return url;
+    if (url) return url;
+    return siblingUrl(app.id, globalThis.location?.hostname || "");
   }
   function currentState() {
     const apps = (state?.entitled_apps ?? []).map(app => ({ ...app, web_url: hostedUrl(app) })).filter(app => app.web_url);
@@ -294,6 +287,6 @@ const switcher = (() => {
   globalThis.addEventListener?.("focus", () => refresh());
   document.addEventListener?.("visibilitychange", () => { if (!document.hidden) refresh(); });
   globalThis.addEventListener?.("entitlements-changed", () => refresh(true));
-  return { reset, render, switcherSuffix, siblingUrl };
+  return { reset, render, switcherSuffix, siblingUrl, hostedUrl };
 })();
 `;
