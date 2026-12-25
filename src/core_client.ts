@@ -165,7 +165,9 @@ export class Client {
         try {
           return {
             source: "core" as const, incident: undefined,
-            items: items.map((item: Body) => opportunity({ ...item, citations: item.citations ?? evidence }, workspace, undefined, lang)),
+            items: items.map((item: Body) => opportunity(
+              ask("feeds.core", { item: pack(item), evidence }, dict), workspace, undefined, lang,
+            )),
           };
         } catch (error) {
           if (error instanceof RulesFailure) throw error;

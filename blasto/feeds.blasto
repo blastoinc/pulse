@@ -1,5 +1,5 @@
 import {
-    Items, array, copy, either, failed, fault, flag, isText, members, nullish, object, packed, pair, parts,
+    Items, array, compactJson, copy, either, failed, fault, flag, isText, members, nullish, object, packed, pair, parts,
     quote, raw, text, whole
 } from "./json.blasto";
 import { clean, digits, iso, longer, uriText } from "./text.blasto";
@@ -234,7 +234,7 @@ export function feedReviews(a: Map<string, string>): string {
     if (!optedIn(settings) || raw(members(either(raw(settings, "external_sources"), "{}")), "app_store") !== "true")
         return object([pair("fetch", "false"), pair("requests", "[]")]);
     const requests: string[] = [];
-    for (const id of storeIds(text(a, "body")).all) {
+    for (const id of storeIds(compactJson(text(a, "body"))).all) {
         requests.push(requestItem("app_store",
             "https://itunes.apple.com/us/rss/customerreviews/id=" + id + "/sortBy=mostRecent/json"));
     }
@@ -270,7 +270,7 @@ export function feedParse(a: Map<string, string>): string {
     if (!sourceIds().all.includes(source)) return fault(400, "Unknown source");
     const kind = statusKind(a);
     if (kind !== "") return object([pair("items", "[]"), pair("note", noteFor(source, kind))]);
-    const body = text(a, "body");
+    const body = compactJson(text(a, "body"));
     if (body === "" || !(body.startsWith("{") || body.startsWith("[")))
         return object([pair("items", "[]"), pair("note", noteFor(source, "failed"))]);
     const items = match (source) {
@@ -330,6 +330,21 @@ export function feedAttach(a: Map<string, string>): string {
     return object(fields);
 }
 
+// Keep Core citations when Core sent them. Otherwise attach the collected public evidence.
+export function feedCore(a: Map<string, string>): string {
+    const item = packed(raw(a, "item"));
+    const given = raw(item, "citations");
+    const citations = given === "" || given === "null"
+        ? citationList(either(raw(a, "evidence"), "[]"))
+        : citationList(given);
+    const fields: string[] = [];
+    for (const [name, value] of item) {
+        if (name !== "citations") fields.push(pair(name, value));
+    }
+    fields.push(pair("citations", citations));
+    return object(fields);
+}
+
 export function feedNotes(a: Map<string, string>): string {
     const notes = parts(either(raw(a, "notes"), "[]"));
     const all: string[] = [];
@@ -349,6 +364,7 @@ export function feedsOps(op: string, a: Map<string, string>): string {
         "feeds.collect" => feedCollect(a),
         "feeds.citations" => citationList(either(raw(a, "citations"), "[]")),
         "feeds.attach" => feedAttach(a),
+        "feeds.core" => feedCore(a),
         "feeds.notes" => feedNotes(a),
         _ => ""
     };

@@ -262,8 +262,18 @@ ${ui.js}
           check("external_sources_enabled", "yes", prefs.external_sources_enabled, t("enablePublicSources")) +
           "<fieldset><legend>" + t("publicSources") + "</legend>" +
           sourceIds.map((name) => check(name, name, prefs.external_sources[name], t(name))).join("") +
-          "</fieldset><p>" + (prefs.external_sources_enabled ? t("publicSourcesOn") : t("publicSourcesOff")) + "</p>" +
+          "</fieldset><p class=\"feed-status\">" + (prefs.external_sources_enabled ? t("publicSourcesOn") : t("publicSourcesOff")) + "</p>" +
           (canEdit() ? submit(t("saveSources")) : "<p>" + t("readOnly") + "</p>") + "</form>";
+      };
+      const paintFeedForm = (form, settings) => {
+        if (!form) return;
+        const prefs = feedPrefs(settings);
+        for (const box of form.querySelectorAll?.("input[type=checkbox]") ?? []) {
+          if (box.name === "external_sources_enabled") box.checked = prefs.external_sources_enabled;
+          else if (sourceIds.includes(box.name)) box.checked = !!prefs.external_sources[box.name];
+        }
+        const status = form.querySelector?.(".feed-status");
+        if (status) status.textContent = prefs.external_sources_enabled ? t("publicSourcesOn") : t("publicSourcesOff");
       };
       const citationList = (items) =>
         (items || []).map((item) =>
@@ -785,6 +795,8 @@ ${ui.js}
         if (tab === 1) {
           const { runs } = await api("research/runs");
           if (currentTab !== tab) return;
+          const { settings: validateSettings } = await api("settings");
+          if (currentTab !== tab) return;
           main.innerHTML =
             "<small>" +
             t("ranked") +
@@ -803,7 +815,7 @@ ${ui.js}
             runs
               .map((r) => option(r.id, r.workflow, key === r.id))
               .join("") +
-            '</select></label></div>' + feedForm((await api("settings")).settings, "feedsValidate") +
+            '</select></label></div>' + feedForm(validateSettings, "feedsValidate") +
             '<div id="cards"></div>';
           main.oninput = cards;
           cards();
@@ -1272,13 +1284,13 @@ ${ui.js}
           return;
         }
         if (form.id === "feeds" || form.id === "feedsValidate" || form.id === "feedsSheet") {
-          await api("settings", {
+          const { settings } = await api("settings", {
             external_sources_enabled: data.has("external_sources_enabled"),
             external_sources: Object.fromEntries(sourceIds.map((name) => [name, data.has(name)])),
           }, "PATCH");
           notice(t("saved"));
-          await page(currentTab, currentKey);
-          return;
+          paintFeedForm(form, settings);
+          return BlastoUI.setFormDirty(form, "saved");
         }
         if (form.id === "settings") {
           await api(

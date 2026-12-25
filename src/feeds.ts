@@ -32,9 +32,32 @@ type FeedRequest = {
 };
 
 async function readBody(response: Response, max: number) {
-  const buf = await response.arrayBuffer();
-  if (buf.byteLength > max) return { error: "too_large" as const, body: "" };
-  return { error: "", body: new TextDecoder().decode(buf) };
+  if (!response.body) return { error: "", body: "" };
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > max) {
+        await reader.cancel();
+        return { error: "too_large" as const, body: "" };
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    try { await reader.cancel(); } catch { /* The stream already closed. */ }
+    throw error;
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { error: "", body: new TextDecoder().decode(bytes) };
 }
 
 async function fetchOne(item: FeedRequest) {

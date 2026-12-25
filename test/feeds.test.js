@@ -4,7 +4,7 @@ import { KV, runPage } from "./adapter.js";
 
 const { PulseApp } = await import("../src/app.ts");
 const { collectFeeds } = await import("../src/feeds.ts");
-const { ask, bool, object, pack } = await import("../src/blasto-runtime.ts");
+const { ask, bool, dict, list, nullable, num, object, oneOf, pack, str } = await import("../src/blasto-runtime.ts");
 
 const owner = { email: "owner@example.org", password: "correct horse" };
 const research = {
@@ -302,6 +302,236 @@ test("Discover, Validate, Worksheets and Settings show opt-in controls and citat
       lang === "es" ? /Fuentes web públicas/ : /Public web sources/,
     );
   }
+});
+
+const citationShape = object({
+  source: oneOf("hacker_news", "reddit", "github", "app_store"),
+  title: str, snippet: str, author: str, timestamp: str, url: str, score: nullable(num),
+});
+const evidenceHit = {
+  source: "hacker_news",
+  title: "Clinic referrals stall",
+  snippet: "Dispatchers retype referral packets.",
+  author: "ada",
+  timestamp: "2026-01-02T00:00:00.000Z",
+  url: "https://news.ycombinator.com/item?id=11",
+  score: 42,
+};
+const coreCite = {
+  source: "github",
+  title: "Core cite",
+  snippet: "From Core",
+  author: "sam",
+  timestamp: "2026-01-03T00:00:00.000Z",
+  url: "https://github.com/example/clinic/issues/9",
+  score: 4,
+};
+
+function pretty(value) {
+  return "\n  " + JSON.stringify(value, null, 2) + "\n";
+}
+
+async function openUi(app, token) {
+  const base = "https://pulse.blasto.dev";
+  const html = await (await app.fetch(new Request(base))).text();
+  const elements = {};
+  const context = {
+    window: { addEventListener() {} },
+    sessionStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    document: {
+      getElementById() { return null; },
+      querySelector: (key) => (elements[key] ??= { value: "", innerHTML: "" }),
+      documentElement: { classList: { toggle() {} } },
+    },
+    location: { hash: "" },
+    localStorage: { theme: "light" },
+    scrollTo() {},
+    FormData: class {
+      has() { return false; }
+      getAll() { return []; }
+      *[Symbol.iterator]() {}
+    },
+    fetch: (path, options) => app.fetch(new Request(base + path, {
+      ...options, headers: { ...options?.headers, Authorization: "Bearer " + token },
+    })),
+  };
+  await runPage(html, context);
+  return { context, elements, base };
+}
+
+test("Blasto keeps Core citations and otherwise attaches collected evidence", () => {
+  const omitted = ask("feeds.core", {
+    item: pack({ title: "Delay logs", problem: "Too many calls" }),
+    evidence: [evidenceHit],
+  }, dict);
+  assert.equal(omitted.citations.length, 1);
+  assert.equal(omitted.citations[0].title, evidenceHit.title);
+  const kept = ask("feeds.core", {
+    item: pack({ title: "Delay logs", problem: "Too many calls", citations: [coreCite] }),
+    evidence: [evidenceHit],
+  }, dict);
+  assert.equal(kept.citations.length, 1);
+  assert.equal(kept.citations[0].title, "Core cite");
+  const empty = ask("feeds.core", {
+    item: pack({ title: "Delay logs", problem: "Too many calls", citations: [] }),
+    evidence: [evidenceHit],
+  }, dict);
+  assert.deepEqual(empty.citations, []);
+});
+
+test("Core research attaches collected citations only when Core omits them", async (t) => {
+  const { call, setup } = fixture({ CORE_URL: "https://core.blasto.dev", CORE_API_TOKEN: "secret" });
+  const token = await setup();
+  await call("settings", {
+    external_sources_enabled: true,
+    external_sources: { ...off, hacker_news: true },
+  }, token, 200, "PATCH");
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const href = String(url);
+    if (hostOf(href) === "hn.algolia.com") return Response.json(hnHit);
+    if (href === "https://core.blasto.dev/api/v1/ai/route")
+      return Response.json({ result: { opportunities: [{ title: "Delay logs", problem: "Too many calls", tags: ["intake"] }] } });
+    throw new Error("unexpected fetch " + href);
+  });
+  const omitted = await call("research/runs", research, token, 201);
+  assert.equal(omitted.run.source, "core");
+  assert.equal(omitted.opportunities[0].citations[0].title, "Clinic referrals stall");
+  globalThis.fetch.mock.mockImplementation(async (url) => {
+    const href = String(url);
+    if (hostOf(href) === "hn.algolia.com") return Response.json(hnHit);
+    if (href === "https://core.blasto.dev/api/v1/ai/route")
+      return Response.json({ result: { opportunities: [{
+        title: "Delay logs", problem: "Too many calls", tags: ["intake"], citations: [coreCite],
+      }] } });
+    throw new Error("unexpected fetch " + href);
+  });
+  const kept = await call("research/runs", research, token, 201);
+  assert.equal(kept.opportunities[0].citations[0].title, "Core cite");
+});
+
+test("pretty-printed and padded feed JSON still becomes citations", async (t) => {
+  const { call, setup } = fixture();
+  const token = await setup();
+  await call("settings", {
+    external_sources_enabled: true,
+    external_sources: { hacker_news: true, reddit: true, github: true, app_store: true },
+  }, token, 200, "PATCH");
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const href = String(url);
+    const host = hostOf(href);
+    if (host === "hn.algolia.com") return new Response(pretty(hnHit), { status: 200 });
+    if (host === "www.reddit.com") return new Response(pretty(redditHit), { status: 200 });
+    if (host === "api.github.com") return new Response(pretty(githubHit), { status: 200 });
+    if (host === "itunes.apple.com" && href.includes("/search"))
+      return new Response(pretty(storeSearch), { status: 200 });
+    if (host === "itunes.apple.com") return new Response(pretty(storeReviews), { status: 200 });
+    throw new Error("unexpected fetch " + href);
+  });
+  const parsed = ask("feeds.parse", {
+    source: "hacker_news", status: 200, error: "", body: pretty(hnHit),
+  }, object({ items: list(citationShape), note: nullable(object({
+    source: oneOf("hacker_news", "reddit", "github", "app_store"),
+    kind: oneOf("timeout", "limited", "tooLarge", "failed", "empty"),
+    text: object({ $t: str }),
+  })) }));
+  assert.equal(parsed.items.length, 1);
+  assert.equal(parsed.items[0].title, "Clinic referrals stall");
+  const reviews = ask("feeds.reviews", {
+    settings: pack({
+      external_sources_enabled: true,
+      external_sources: { ...off, app_store: true },
+    }),
+    body: pretty(storeSearch),
+  }, object({ fetch: bool, requests: list(object({
+    source: oneOf("hacker_news", "reddit", "github", "app_store"),
+    url: str, timeout: num, max_bytes: num, headers: (value) => value,
+  })) }));
+  assert.equal(reviews.fetch, true);
+  assert.match(reviews.requests[0].url, /id=12345/);
+  const { run } = await call("research/runs", research, token, 201);
+  assert.deepEqual(run.citations.map((item) => item.source).sort(), ["app_store", "github", "hacker_news", "reddit"]);
+});
+
+test("oversize replies cancel the stream before reading the rest", async (t) => {
+  const { call, setup } = fixture();
+  const token = await setup();
+  await call("settings", {
+    external_sources_enabled: true,
+    external_sources: { ...off, hacker_news: true, reddit: true },
+  }, token, 200, "PATCH");
+  let cancelled = false;
+  let pulls = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const host = hostOf(url);
+    if (host === "hn.algolia.com") {
+      const stream = new ReadableStream({
+        pull(controller) {
+          pulls += 1;
+          controller.enqueue(new Uint8Array(65536));
+          if (pulls >= 12) controller.close();
+        },
+        cancel() { cancelled = true; },
+      });
+      return new Response(stream, { status: 200 });
+    }
+    if (host === "www.reddit.com") return Response.json(redditHit);
+    throw new Error("unexpected fetch " + url);
+  });
+  const { run } = await call("research/runs", research, token, 201);
+  assert.equal(run.citations.length, 1);
+  assert.equal(run.citations[0].source, "reddit");
+  assert.equal(run.feed_notes[0].kind, "tooLarge");
+  assert.equal(cancelled, true);
+  assert.ok(pulls < 12, "reader kept pulling after the size cap");
+});
+
+test("saving source choices keeps unsaved Discover and worksheet drafts", async () => {
+  const { app, call, setup } = fixture();
+  const token = await setup();
+  const { opportunities: [o] } = await call("research/runs", research, token, 201);
+  await call("worksheets", { opportunity_id: o.id }, token, 201);
+  const { context, elements } = await openUi(app, token);
+  await context.page(0);
+  elements.main.innerHTML += '<textarea name="workflow">UNSAVED DISCOVER DRAFT</textarea>';
+  await context.save({ id: "feeds", dataset: {} });
+  assert.match(elements.main.innerHTML, /UNSAVED DISCOVER DRAFT/);
+  await context.page(2);
+  elements.main.innerHTML += '<textarea name="note-scope">UNSAVED SHEET DRAFT</textarea>';
+  await context.save({ id: "feedsSheet", dataset: {} });
+  assert.match(elements.main.innerHTML, /UNSAVED SHEET DRAFT/);
+});
+
+test("a delayed Validate settings load does not overwrite the next tab", async () => {
+  const { app, call, setup } = fixture();
+  const token = await setup();
+  const { opportunities: [o] } = await call("research/runs", research, token, 201);
+  await call("worksheets", { opportunity_id: o.id }, token, 201);
+  const { context, elements, base } = await openUi(app, token);
+  let release;
+  let blocked;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const waiting = new Promise((resolve) => { blocked = resolve; });
+  let hold = false;
+  context.fetch = (path, options) => {
+    const method = options?.method ?? "GET";
+    const next = app.fetch(new Request(base + path, {
+      ...options, headers: { ...options?.headers, Authorization: "Bearer " + token },
+    }));
+    if (hold && String(path) === "/api/settings" && method === "GET") {
+      blocked();
+      return gate.then(() => next);
+    }
+    return next;
+  };
+  hold = true;
+  const pending = context.page(1);
+  await waiting;
+  hold = false;
+  await context.page(2);
+  release();
+  await pending;
+  assert.match(elements.main.innerHTML, /id="feedsSheet"/);
+  assert.doesNotMatch(elements.main.innerHTML, /id="feedsValidate"/);
 });
 
 test("Spanish feed notes stay in plain language", async (t) => {
