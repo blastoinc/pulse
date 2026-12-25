@@ -4,6 +4,7 @@ import {
 } from "./json.blasto";
 import { record, required, strings, value } from "./text.blasto";
 import { artifact, completion, lensProfiles, score, verdict } from "./scoring.blasto";
+import { citationList } from "./feeds.blasto";
 
 export interface Prompt {
     id: string;
@@ -177,10 +178,12 @@ export function project(a: Map<string, string>): string {
     fields.push(scoreCard(raw(b, "score"), raw(old, "score")));
     const wrong = firstFault(fields);
     if (wrong !== "") return wrong;
+    const citations = citationList(either(either(raw(b, "citations"), raw(old, "citations")), "[]"));
     return object([pair("id", either(raw(old, "id"), raw(a, "id"))), pair("workspace_id", raw(a, "workspace_id")),
         pair("run_id", raw(old, "run_id")), pair("title", fields[0]), pair("problem", fields[1]),
         pair("target_customer", fields[2]), pair("tags", fields[3]), pair("evidence", fields[4]),
-        pair("mvp_scope", fields[5]), pair("architecture", fields[6]), pair("score", fields[7])]);
+        pair("mvp_scope", fields[5]), pair("architecture", fields[6]), pair("score", fields[7]),
+        pair("citations", citations)]);
 }
 
 export function defined(value: string): string {
@@ -249,6 +252,7 @@ export function drafts(a: Map<string, string>): string {
                 for (let i: u32 = 0; i < 5; i++) points.push(pair(names.all[i], `${profile.signals[i]}`));
             }
         }
+        const citations = citationList(either(raw(a, "citations"), "[]"));
         all.push(object([
             pair("vars", object([pair("title", copy(idea.title)), pair("pain", copy(idea.pain)),
                 pair("artifact", copy(artifact(text(a, "domain")))), pair("metric", copy(idea.metric)),
@@ -257,7 +261,7 @@ export function drafts(a: Map<string, string>): string {
                 pair("target_customer", raw(r, "persona")), pair("tags", array([raw(r, "industry"), quote(lens)])),
                 pair("evidence", array(evidence)),
                 pair("mvp_scope", array([copy(idea.feature), copy("flagged"), copy("weekly")])),
-                pair("score", object(points))]))]));
+                pair("score", object(points)), pair("citations", citations)]))]));
     }
     return array(all);
 }
@@ -265,15 +269,19 @@ export function drafts(a: Map<string, string>): string {
 export function stressTest(o: Map<string, string>): string {
     const features = parts(raw(o, "mvp_scope"));
     const points = membersOf(raw(o, "score"));
+    const citations = parts(citationList(either(raw(o, "citations"), "[]")));
+    const modes: string[] = [copy("workaround"), copy("alerts")];
+    if (citations.all.length > 0) modes.push(copy("publicWebStress"));
     return object([
         pair("vars", object([pair("title", raw(o, "title")), pair("customer", raw(o, "target_customer")),
             pair("feature", features.all.at(0) ?? "")])),
         pair("body", object([
-            pair("failure_modes", array([copy("workaround"), copy("alerts")])),
+            pair("failure_modes", array(modes)),
             pair("distribution_hurdles", array([copy("reach"), copy("approval")])),
             pair("why_unsolved", copy("unsolved")),
             pair("validation_experiments", array([copy("days12"), copy("days35"), copy("days67")])),
-            pair("verdict", copy(verdict(float(raw(points, "pulse_score")) ?? 0.0)))]))]);
+            pair("verdict", copy(verdict(float(raw(points, "pulse_score")) ?? 0.0))),
+            pair("citations", citationList(either(raw(o, "citations"), "[]")))]))]);
 }
 
 export function worksheetPlan(a: Map<string, string>): string {
@@ -373,6 +381,8 @@ export function runRecord(a: Map<string, string>): string {
     const fields = new Map<string, string>();
     for (const name of ["id", "workspace_id", "source", "created_at", "opportunity_ids"]) fields.set(name, raw(a, name));
     fields.set("prompts", promptList());
+    fields.set("citations", citationList(either(raw(a, "citations"), "[]")));
+    fields.set("feed_notes", either(raw(a, "feed_notes"), "[]"));
     return merge(data, fields);
 }
 

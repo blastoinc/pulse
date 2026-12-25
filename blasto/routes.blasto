@@ -335,6 +335,7 @@ export function capabilitiesView(extra: Items): string {
     const all: string[] = [pair("lenses", lensNames()), pair("prompts", promptList())];
     const flags = members(features());
     for (const [name, item] of flags) all.push(pair(name, item));
+    all.push(pair("external_feeds", "true"));
     for (const name of extra.all) all.push(pair(name, "true"));
     return object([pair("service", quote("blasto-pulse")), pair("capabilities", object(all))]);
 }

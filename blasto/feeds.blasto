@@ -1,0 +1,366 @@
+import {
+    Items, array, copy, either, failed, fault, flag, isText, members, nullish, object, packed, pair, parts,
+    quote, raw, text, whole
+} from "./json.blasto";
+import { clean, digits, iso, longer, uriText } from "./text.blasto";
+
+export function sourceIds(): Items {
+    return { all: ["hacker_news", "reddit", "github", "app_store"] };
+}
+
+export function sourceOff(): string {
+    return object([
+        pair("hacker_news", "false"), pair("reddit", "false"),
+        pair("github", "false"), pair("app_store", "false")
+    ]);
+}
+
+export function sourceFlags(rawSources: string): string {
+    const given = members(either(rawSources, "{}"));
+    const fields: string[] = [];
+    for (const name of sourceIds().all) {
+        const value = raw(given, name);
+        if (value !== "" && !["true", "false"].includes(value)) return fault(400, "Expected boolean");
+        fields.push(pair(name, value === "true" ? "true" : "false"));
+    }
+    return object(fields);
+}
+
+// Host facts pack each field as JSON text. Blasto merge writes ordinary JSON.
+export function settingsMap(doc: string): Map<string, string> {
+    if (const found: Map<string, string> = JSON.parse(doc)) {
+        return found;
+    } else {
+        return members(doc);
+    }
+}
+
+// Missing or partial settings stay off. Only an explicit true turns a source on.
+export function feedPrefs(a: Map<string, string>): string {
+    const settings = settingsMap(raw(a, "settings"));
+    const enabled = raw(settings, "external_sources_enabled") === "true";
+    const sources = sourceFlags(either(raw(settings, "external_sources"), sourceOff()));
+    if (failed(sources)) return sources;
+    return object([
+        pair("core_url", either(raw(settings, "core_url"), quote(""))),
+        pair("vibe_url", either(raw(settings, "vibe_url"), quote(""))),
+        pair("email_notifications", raw(settings, "email_notifications") === "true" ? "true" : "false"),
+        pair("external_sources_enabled", flag(enabled)),
+        pair("external_sources", sources)
+    ]);
+}
+
+export function optedIn(settings: Map<string, string>): boolean {
+    if (raw(settings, "external_sources_enabled") !== "true") return false;
+    const sources = members(either(raw(settings, "external_sources"), "{}"));
+    return sourceIds().all.some(name => raw(sources, name) === "true");
+}
+
+export function allowedHost(host: string): boolean {
+    return ["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"].includes(host);
+}
+
+export function allowedUrl(url: string, host: string, protocol: string): boolean {
+    return protocol === "https:" && allowedHost(host) && url.startsWith("https://" + host + "/");
+}
+
+export function feedAllow(a: Map<string, string>): string {
+    const parsed = packed(raw(a, "parsed"));
+    return flag(allowedUrl(text(a, "url"), text(parsed, "hostname"), text(parsed, "protocol")));
+}
+
+export function clip(value: string, limit: u32): string {
+    const text = clean(value);
+    return text.length > limit ? text.slice(0, i64(limit)) : text;
+}
+
+export function plain(value: string): string {
+    if (const bits: string[] = value.split("<")) {
+        let out = bits[0];
+        for (let i: u32 = 1; i < bits.length; i++) {
+            const rest = bits[i];
+            if (const at = rest.indexOf(">")) {
+                out += " " + rest.slice(i64(at) + 1, i64(rest.length));
+            } else {
+                out += " " + rest;
+            }
+        }
+        return clip(out.replaceAll("&amp;", "&").replaceAll("&quot;", "\"").replaceAll("&#39;", "'")
+            .replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&nbsp;", " "), 280);
+    } else {
+        return clip(value, 280);
+    }
+}
+
+export function queryText(a: Map<string, string>): string {
+    return clip(clean(text(a, "industry") + " " + text(a, "persona") + " " + text(a, "workflow")), 180);
+}
+
+export function requestItem(source: string, url: string): string {
+    return object([
+        pair("source", quote(source)), pair("url", quote(url)), pair("timeout", "5000"),
+        pair("max_bytes", "262144"),
+        pair("headers", object([
+            pair("Accept", quote("application/json")),
+            pair("User-Agent", quote("BlastoPulse/1.0 (+https://pulse.blasto.dev)"))
+        ]))
+    ]);
+}
+
+export function feedPlan(a: Map<string, string>): string {
+    const settings = members(feedPrefs(a));
+    if (!optedIn(settings)) return object([pair("fetch", "false"), pair("requests", "[]")]);
+    const sources = members(raw(settings, "external_sources"));
+    const query = uriText(queryText(a));
+    if (query === "") return object([pair("fetch", "false"), pair("requests", "[]")]);
+    const requests: string[] = [];
+    if (raw(sources, "hacker_news") === "true")
+        requests.push(requestItem("hacker_news",
+            "https://hn.algolia.com/api/v1/search?query=" + query + "&tags=story&hitsPerPage=8"));
+    if (raw(sources, "reddit") === "true")
+        requests.push(requestItem("reddit",
+            "https://www.reddit.com/search.json?q=" + query + "&limit=8&sort=relevance&type=link"));
+    if (raw(sources, "github") === "true")
+        requests.push(requestItem("github",
+            "https://api.github.com/search/issues?q=" + query + "&per_page=8"));
+    if (raw(sources, "app_store") === "true")
+        requests.push(requestItem("app_store",
+            "https://itunes.apple.com/search?term=" + query + "&entity=software&limit=3&country=us"));
+    return object([pair("fetch", flag(requests.length > 0)), pair("requests", array(requests))]);
+}
+
+export function httpsUrl(value: string): string {
+    const url = clean(value);
+    if (!url.startsWith("https://") || url.includes(" ") || longer(url, 500)) return "";
+    if (url.includes("@") || url.includes("\\")) return "";
+    return url;
+}
+
+export function citation(source: string, title: string, snippet: string, author: string, timestamp: string,
+    url: string, score: string): string {
+    const link = httpsUrl(url);
+    const heading = clip(title, 200);
+    if (link === "" || heading === "") return "";
+    return object([
+        pair("source", quote(source)), pair("title", quote(heading)), pair("snippet", quote(plain(snippet))),
+        pair("author", quote(clip(author, 80))), pair("timestamp", quote(clip(timestamp, 40))),
+        pair("url", quote(link)), pair("score", score === "" ? "null" : score)
+    ]);
+}
+
+export function noteFor(source: string, kind: string): string {
+    const text = match (kind) {
+        "timeout" => copy("feed.timeout"),
+        "limited" => copy("feed.limited"),
+        "tooLarge" => copy("feed.tooLarge"),
+        "failed" => copy("feed.failed"),
+        _ => copy("feed.empty")
+    };
+    return object([pair("source", quote(source)), pair("kind", quote(kind)), pair("text", text)]);
+}
+
+export function statusKind(a: Map<string, string>): string {
+    if (text(a, "error") === "timeout") return "timeout";
+    if (text(a, "error") === "too_large") return "tooLarge";
+    const status = whole(a, "status");
+    if (status === 429 || status === 403) return "limited";
+    if (status === 0 || text(a, "error") !== "") return "failed";
+    if (status < 200 || status >= 300) return "failed";
+    return "";
+}
+
+export function hnItems(body: string): Items {
+    const hits = parts(either(raw(members(body), "hits"), "[]"));
+    const items: string[] = [];
+    for (const hit of hits.all) {
+        if (items.length >= 8) break;
+        const row = members(hit);
+        const id = text(row, "objectID");
+        const link = either(httpsUrl(text(row, "url")),
+            id === "" ? "" : "https://news.ycombinator.com/item?id=" + id);
+        const item = citation("hacker_news", text(row, "title"),
+            either(text(row, "story_text"), text(row, "comment_text")), text(row, "author"),
+            text(row, "created_at"), link, either(raw(row, "points"), "null"));
+        if (item !== "") items.push(item);
+    }
+    return { all: items };
+}
+
+export function redditItems(body: string): Items {
+    const data = members(either(raw(members(body), "data"), "{}"));
+    const children = parts(either(raw(data, "children"), "[]"));
+    const items: string[] = [];
+    for (const child of children.all) {
+        if (items.length >= 8) break;
+        const row = members(either(raw(members(child), "data"), "{}"));
+        const path = text(row, "permalink");
+        const link = path.startsWith("/") ? "https://www.reddit.com" + path : either(httpsUrl(text(row, "url")), "");
+        const created = raw(row, "created_utc");
+        const stamp = isText(created) ? "" : iso(i64(float(created) ?? 0.0) * 1000);
+        const item = citation("reddit", text(row, "title"), text(row, "selftext"), text(row, "author"),
+            stamp, link, either(raw(row, "score"), "null"));
+        if (item !== "") items.push(item);
+    }
+    return { all: items };
+}
+
+export function githubItems(body: string): Items {
+    const rows = parts(either(raw(members(body), "items"), "[]"));
+    const items: string[] = [];
+    for (const row of rows.all) {
+        if (items.length >= 8) break;
+        const item = members(row);
+        const user = members(either(raw(item, "user"), "{}"));
+        const found = citation("github", text(item, "title"), text(item, "body"), text(user, "login"),
+            text(item, "created_at"), text(item, "html_url"), either(raw(item, "comments"), "null"));
+        if (found !== "") items.push(found);
+    }
+    return { all: items };
+}
+
+export function storeIds(body: string): Items {
+    const rows = parts(either(raw(members(body), "results"), "[]"));
+    const ids: string[] = [];
+    for (const row of rows.all) {
+        if (ids.length >= 3) break;
+        const id = raw(members(row), "trackId");
+        if (digits(id) && !ids.includes(id)) ids.push(id);
+    }
+    return { all: ids };
+}
+
+export function feedReviews(a: Map<string, string>): string {
+    const settings = members(feedPrefs(a));
+    if (!optedIn(settings) || raw(members(either(raw(settings, "external_sources"), "{}")), "app_store") !== "true")
+        return object([pair("fetch", "false"), pair("requests", "[]")]);
+    const requests: string[] = [];
+    for (const id of storeIds(text(a, "body")).all) {
+        requests.push(requestItem("app_store",
+            "https://itunes.apple.com/us/rss/customerreviews/id=" + id + "/sortBy=mostRecent/json"));
+    }
+    return object([pair("fetch", flag(requests.length > 0)), pair("requests", array(requests))]);
+}
+
+export function labelOf(row: Map<string, string>, name: string): string {
+    return text(members(either(raw(row, name), "{}")), "label");
+}
+
+export function storeItems(body: string): Items {
+    const feed = members(either(raw(members(body), "feed"), "{}"));
+    const entries = parts(either(raw(feed, "entry"), "[]"));
+    const items: string[] = [];
+    for (const entry of entries.all) {
+        if (items.length >= 8) break;
+        const row = members(entry);
+        const rating = labelOf(row, "im:rating");
+        if (rating === "") continue;
+        const author = members(either(raw(row, "author"), "{}"));
+        const link = members(either(raw(row, "link"), "{}"));
+        const attrs = members(either(raw(link, "attributes"), "{}"));
+        const href = either(httpsUrl(text(attrs, "href")), httpsUrl(labelOf(row, "id")));
+        const item = citation("app_store", labelOf(row, "title"), labelOf(row, "content"),
+            labelOf(author, "name"), labelOf(row, "updated"), href, rating);
+        if (item !== "") items.push(item);
+    }
+    return { all: items };
+}
+
+export function feedParse(a: Map<string, string>): string {
+    const source = text(a, "source");
+    if (!sourceIds().all.includes(source)) return fault(400, "Unknown source");
+    const kind = statusKind(a);
+    if (kind !== "") return object([pair("items", "[]"), pair("note", noteFor(source, kind))]);
+    const body = text(a, "body");
+    if (body === "" || !(body.startsWith("{") || body.startsWith("[")))
+        return object([pair("items", "[]"), pair("note", noteFor(source, "failed"))]);
+    const items = match (source) {
+        "hacker_news" => hnItems(body).all,
+        "reddit" => redditItems(body).all,
+        "github" => githubItems(body).all,
+        _ => storeItems(body).all
+    };
+    return object([pair("items", array(items)), pair("note", items.length === 0 ? noteFor(source, "empty") : "null")]);
+}
+
+export function citationList(rawList: string): string {
+    if (rawList === "" || rawList === "null") return "[]";
+    if (!rawList.startsWith("[") || rawList.length > 100000) return "[]";
+    const rows = parts(rawList);
+    const items: string[] = [];
+    for (const row of rows.all) {
+        if (items.length >= 24) break;
+        const item = members(row);
+        const found = citation(text(item, "source"), text(item, "title"), text(item, "snippet"),
+            text(item, "author"), text(item, "timestamp"), text(item, "url"),
+            raw(item, "score") === "" || raw(item, "score") === "null" ? "null" : raw(item, "score"));
+        if (found !== "" && sourceIds().all.includes(text(item, "source"))) items.push(found);
+    }
+    return array(items);
+}
+
+export function feedCollect(a: Map<string, string>): string {
+    const items: string[] = [];
+    const notes: string[] = [];
+    const seen = new Map<string, string>();
+    const batches = parts(either(raw(a, "batches"), "[]"));
+    for (const batch of batches.all) {
+        const parsed = members(batch);
+        const found = parts(citationList(either(raw(parsed, "items"), "[]")));
+        for (const item of found.all) {
+            const url = text(members(item), "url");
+            if (url !== "" && !seen.has(url) && items.length < 24) {
+                seen.set(url, item);
+                items.push(item);
+            }
+        }
+        const note = raw(parsed, "note");
+        if (!nullish(note) && note !== "") notes.push(note);
+    }
+    return object([pair("items", array(items)), pair("notes", array(notes))]);
+}
+
+export function feedAttach(a: Map<string, string>): string {
+    const project = packed(raw(a, "project"));
+    const citations = citationList(either(raw(a, "citations"), "[]"));
+    const fields: string[] = [];
+    for (const [name, value] of project) {
+        if (name !== "citations") fields.push(pair(name, value));
+    }
+    fields.push(pair("citations", citations));
+    return object(fields);
+}
+
+export function feedNotes(a: Map<string, string>): string {
+    const notes = parts(either(raw(a, "notes"), "[]"));
+    const all: string[] = [];
+    for (const note of notes.all) all.push(note);
+    return array(all);
+}
+
+export function feedsOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "feeds.prefs" => feedPrefs(a),
+        "feeds.gate" => object([pair("fetch", flag(optedIn(members(feedPrefs(a))))),
+            pair("sources", textsOn(members(feedPrefs(a))))]),
+        "feeds.allow" => feedAllow(a),
+        "feeds.plan" => feedPlan(a),
+        "feeds.reviews" => feedReviews(a),
+        "feeds.parse" => feedParse(a),
+        "feeds.collect" => feedCollect(a),
+        "feeds.citations" => citationList(either(raw(a, "citations"), "[]")),
+        "feeds.attach" => feedAttach(a),
+        "feeds.notes" => feedNotes(a),
+        _ => ""
+    };
+}
+
+export function textsOn(settings: Map<string, string>): string {
+    const sources = members(either(raw(settings, "external_sources"), "{}"));
+    const on: string[] = [];
+    if (optedIn(settings)) {
+        for (const name of sourceIds().all) {
+            if (raw(sources, name) === "true") on.push(quote(name));
+        }
+    }
+    return array(on);
+}

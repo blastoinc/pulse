@@ -1,5 +1,5 @@
 import {
-  ask, constant, copy, list, mapOf, maybe, num, object, oneOf, pack, str,
+  ask, constant, copy, list, mapOf, maybe, nullable, num, object, oneOf, pack, str,
 } from "./blasto-runtime.ts";
 import { render } from "./i18n/catalog.ts";
 import type { Language } from "./i18n/languages.ts";
@@ -12,6 +12,8 @@ import {
   type ResearchRun,
   type StressTest,
   type PlanningWorksheet,
+  type PublicCitation,
+  type FeedNote,
   type VibeHandoffBundle,
 } from "./types.ts";
 
@@ -22,9 +24,13 @@ const decisions = { selections: mapOf(list(str)), notes: mapOf(str) };
 const points = object({
   pain_severity: num, frequency: num, willingness_to_pay: num, market_gap: num, build_feasibility: num, pulse_score: num,
 });
+const citation = object({
+  source: oneOf("hacker_news", "reddit", "github", "app_store"),
+  title: str, snippet: str, author: str, timestamp: str, url: str, score: nullable(num),
+});
 const project = object({
   id: str, workspace_id: str, run_id: maybe(str), title: str, problem: str, target_customer: str, tags: list(str),
-  evidence: list(str), mvp_scope: list(str), architecture: str, score: points,
+  evidence: list(str), mvp_scope: list(str), architecture: str, score: points, citations: maybe(list(citation)),
 });
 const vars = mapOf(copy);
 
@@ -57,14 +63,15 @@ export function generate(
   r: ResearchInput,
   workspace: string,
   lang: Language = "en",
+  citations: PublicCitation[] = [],
 ) {
   const ideas = ask("research.drafts", {
-    r: pack(r), domain: (r.industry + " " + r.workflow).toLowerCase(),
+    r: pack(r), domain: (r.industry + " " + r.workflow).toLowerCase(), citations,
   }, list(object({
     vars,
     body: object({
       title: copy, problem: copy, target_customer: str, tags: list(str), evidence: list(copy), mvp_scope: list(copy),
-      score: mapOf(num),
+      score: mapOf(num), citations: maybe(list(citation)),
     }),
   })));
   return ideas.map(({ vars, body }) => {
@@ -74,6 +81,7 @@ export function generate(
       ...body, title: render(lang, body.title, all), problem: render(lang, body.problem, all),
       evidence: body.evidence.map(item => render(lang, item, all)),
       mvp_scope: body.mvp_scope.map(item => render(lang, item, all)),
+      citations: body.citations ?? citations,
     }, workspace, undefined, lang);
   });
 }
@@ -82,7 +90,7 @@ export function stress(o: Opportunity, lang: Language = "en"): StressTest {
     vars,
     body: object({
       failure_modes: list(copy), distribution_hurdles: list(copy), why_unsolved: copy, validation_experiments: list(copy),
-      verdict: copy,
+      verdict: copy, citations: maybe(list(citation)),
     }),
   }));
   const all = found.vars as Record<string, string>;
@@ -94,6 +102,7 @@ export function stress(o: Opportunity, lang: Language = "en"): StressTest {
     why_unsolved: t(why_unsolved),
     validation_experiments: validation_experiments.map(t),
     verdict: t(verdict),
+    citations: found.body.citations ?? o.citations ?? [],
   };
 }
 export function worksheet(
@@ -128,11 +137,17 @@ export function bundle(
 }
 export function researchRun(
   data: ResearchInput, workspace_id: string, source: "offline" | "core", opportunity_ids: string[],
+  citations: PublicCitation[] = [], feed_notes: FeedNote[] = [],
 ): ResearchRun {
   return ask("research.run", {
     data: pack(data), id: id(), workspace_id, source, opportunity_ids, created_at: Date.now(),
+    citations, feed_notes,
   }, object({
     id: str, workspace_id: str, created_at: num, source: oneOf("offline", "core"), opportunity_ids: list(str),
     prompts: list(section), industry: str, persona: str, workflow: str, lenses: list(str), model: str, ...decisions,
+    citations: maybe(list(citation)), feed_notes: maybe(list(object({
+      source: oneOf("hacker_news", "reddit", "github", "app_store"),
+      kind: oneOf("timeout", "limited", "tooLarge", "failed", "empty"), text: str,
+    }))),
   }));
 }

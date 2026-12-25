@@ -70,8 +70,9 @@ export function researchReply(a: Map<string, string>): string {
 
 export function researchCall(a: Map<string, string>): string {
     const data = packed(raw(a, "data"));
+    const evidence = either(raw(a, "evidence"), "[]");
     return object([pair("api_version", quote("1")), pair("task", quote("pulse.research")), pair("locale", raw(a, "lang")),
-        pair("model", raw(data, "model")), pair("input", raw(a, "input"))]);
+        pair("model", raw(data, "model")), pair("input", raw(a, "input")), pair("public_evidence", evidence)]);
 }
 
 export function licenseView(a: Map<string, string>): string {
