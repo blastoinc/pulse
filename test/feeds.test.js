@@ -534,6 +534,35 @@ test("a delayed Validate settings load does not overwrite the next tab", async (
   assert.doesNotMatch(elements.main.innerHTML, /id="feedsValidate"/);
 });
 
+test("draft and stress answers keep Blasto citation arrays without host fallbacks", async () => {
+  const { call, setup } = fixture();
+  const token = await setup();
+  const empty = await call("research/runs", research, token, 201);
+  assert.deepEqual(empty.opportunities[0].citations, []);
+  const emptyStress = await call("opportunities/" + empty.opportunities[0].id + "/stress-test", {}, token);
+  assert.deepEqual(emptyStress.opportunity.stress_test.citations, []);
+  await call("settings", {
+    external_sources_enabled: true,
+    external_sources: { ...off, hacker_news: true },
+  }, token, 200, "PATCH");
+  const fetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (hostOf(url) === "hn.algolia.com") return Response.json(hnHit);
+    return fetch(url);
+  };
+  let live;
+  try {
+    live = await call("research/runs", research, token, 201);
+  } finally {
+    globalThis.fetch = fetch;
+  }
+  assert.equal(live.opportunities[0].citations.length, 1);
+  assert.equal(live.opportunities[0].citations[0].title, "Clinic referrals stall");
+  const stressed = await call("opportunities/" + live.opportunities[0].id + "/stress-test", {}, token);
+  assert.equal(stressed.opportunity.stress_test.citations.length, 1);
+  assert.equal(stressed.opportunity.stress_test.citations[0].url, "https://news.ycombinator.com/item?id=11");
+});
+
 test("Spanish feed notes stay in plain language", async (t) => {
   const { app, call, setup } = fixture();
   const token = await setup();

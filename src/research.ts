@@ -71,7 +71,7 @@ export function generate(
     vars,
     body: object({
       title: copy, problem: copy, target_customer: str, tags: list(str), evidence: list(copy), mvp_scope: list(copy),
-      score: mapOf(num), citations: maybe(list(citation)),
+      score: mapOf(num), citations: list(citation),
     }),
   })));
   return ideas.map(({ vars, body }) => {
@@ -81,7 +81,7 @@ export function generate(
       ...body, title: render(lang, body.title, all), problem: render(lang, body.problem, all),
       evidence: body.evidence.map(item => render(lang, item, all)),
       mvp_scope: body.mvp_scope.map(item => render(lang, item, all)),
-      citations: body.citations ?? citations,
+      citations: body.citations,
     }, workspace, undefined, lang);
   });
 }
@@ -90,7 +90,7 @@ export function stress(o: Opportunity, lang: Language = "en"): StressTest {
     vars,
     body: object({
       failure_modes: list(copy), distribution_hurdles: list(copy), why_unsolved: copy, validation_experiments: list(copy),
-      verdict: copy, citations: maybe(list(citation)),
+      verdict: copy, citations: list(citation),
     }),
   }));
   const all = found.vars as Record<string, string>;
@@ -102,7 +102,7 @@ export function stress(o: Opportunity, lang: Language = "en"): StressTest {
     why_unsolved: t(why_unsolved),
     validation_experiments: validation_experiments.map(t),
     verdict: t(verdict),
-    citations: found.body.citations ?? o.citations ?? [],
+    citations: found.body.citations,
   };
 }
 export function worksheet(
