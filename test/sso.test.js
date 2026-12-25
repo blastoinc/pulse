@@ -461,8 +461,8 @@ test("switcher uses Core scopes and Admin permissions from the requesting sessio
   const stored = db.list({ prefix: "session:" }).map(([, session]) => session);
   assert.deepEqual(stored.find(s => s.product_scopes?.includes("core"))?.permissions, [...roles.admin, "admin:read"]);
   const ids = async ({ token }) => (await call("app-switcher", { token })).switcher.entitled_apps.map(a => a.id);
-  assert.deepEqual(await ids(first), ["core", "pulse", "admin"]);
-  assert.deepEqual(await ids(second), ["core", "pulse", "admin"]);
+  assert.deepEqual(await ids(first), ["command-center", "core", "vibe", "pulse", "bots", "admin"]);
+  assert.deepEqual(await ids(second), ["command-center", "core", "vibe", "pulse", "bots", "admin"]);
 });
 
 test("theme preference uses the Core session without exposing it", async (t) => {

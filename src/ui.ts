@@ -33,7 +33,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
   </head>
   <body>
     <header class="blasto-topbar">
-      <div id="switcher"><button type="button" class="app-pill" aria-haspopup="menu" aria-expanded="false" aria-label="${t("switcher_aria_label")}"><img src="/repo-icons/pulse.svg" width="20" height="20" alt=""><span>Blasto Pulse</span><span class="chevron" aria-hidden="true">▾</span></button></div>
+      <div id="switcher"><button type="button" class="app-grid" aria-haspopup="menu" aria-expanded="false" aria-label="${t("switcher_aria_label")}"><svg class="grid" viewBox="0 0 18 18" aria-hidden="true"><circle cx="3" cy="3" r="1.6" fill="currentColor"/><circle cx="9" cy="3" r="1.6" fill="currentColor"/><circle cx="15" cy="3" r="1.6" fill="currentColor"/><circle cx="3" cy="9" r="1.6" fill="currentColor"/><circle cx="9" cy="9" r="1.6" fill="currentColor"/><circle cx="15" cy="9" r="1.6" fill="currentColor"/><circle cx="3" cy="15" r="1.6" fill="currentColor"/><circle cx="9" cy="15" r="1.6" fill="currentColor"/><circle cx="15" cy="15" r="1.6" fill="currentColor"/></svg></button></div>
       <div id="switcher-status" role="status"></div>
       <div class="blasto-topbar-nav">
         <span id="pageTitle" class="topbar-title"></span>
@@ -1339,7 +1339,8 @@ ${ui.js}
 }
 
 export function billing(lang: Language, renewUrl: string, nonce: string, preferred?: Language, signedIn = false, switcherPayload: unknown = null) {
-  const labels = (language: Language) => ["title", "billing.lock", "billing.renew", "logout", "switcher_aria_label", "switcher_menu_label"]
+  const labels = (language: Language) => ["title", "billing.lock", "billing.renew", "logout", "switcher_aria_label", "switcher_menu_label",
+    "switcher_desc_command_center", "switcher_desc_core", "switcher_desc_vibe", "switcher_desc_pulse", "switcher_desc_bots", "switcher_desc_admin"]
     .map(key => translate(language, key));
   const copy = JSON.stringify({ en: labels("en"), es: labels("es") }).replaceAll("<", "\\u003c");
   const payload = JSON.stringify(switcherPayload).replaceAll("<", "\\u003c");
@@ -1364,7 +1365,7 @@ p { margin: 0 0 20px; }
 </head>
 <body>
 <header class="blasto-topbar">
-  <div id="switcher"><button type="button" class="app-pill" aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-switcher-menu" aria-label="${translate(lang, "switcher_aria_label")}"><img src="/repo-icons/pulse.svg" width="20" height="20" alt=""><span>Blasto Pulse</span><span class="chevron" aria-hidden="true">▾</span></button></div>
+  <div id="switcher"><button type="button" class="app-grid" aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-switcher-menu" aria-label="${translate(lang, "switcher_aria_label")}"><svg class="grid" viewBox="0 0 18 18" aria-hidden="true"><circle cx="3" cy="3" r="1.6" fill="currentColor"/><circle cx="9" cy="3" r="1.6" fill="currentColor"/><circle cx="15" cy="3" r="1.6" fill="currentColor"/><circle cx="3" cy="9" r="1.6" fill="currentColor"/><circle cx="9" cy="9" r="1.6" fill="currentColor"/><circle cx="15" cy="9" r="1.6" fill="currentColor"/><circle cx="3" cy="15" r="1.6" fill="currentColor"/><circle cx="9" cy="15" r="1.6" fill="currentColor"/><circle cx="15" cy="15" r="1.6" fill="currentColor"/></svg></button></div>
   <div class="blasto-topbar-nav"></div>
   <button id="logout" type="button" class="btn btn-secondary"${signedIn ? "" : " hidden"}>${translate(lang, "logout")}</button>
 </header>
@@ -1382,7 +1383,7 @@ p { margin: 0 0 20px; }
   document.querySelector("a").textContent = labels[2];
   const logout = document.querySelector("#logout");
   logout.textContent = labels[3];
-  const trigger = document.querySelector("#switcher .app-pill");
+  const trigger = document.querySelector("#switcher .app-grid");
   trigger.setAttribute("aria-label", labels[4]);
   const apps = switcher?.entitled_apps ?? [];
   const menu = document.createElement("div");
@@ -1393,9 +1394,10 @@ p { margin: 0 0 20px; }
   menu.querySelector("[role=menu]").setAttribute("aria-label", labels[5]);
   document.querySelector("#switcher").appendChild(menu);
   const rows = menu.querySelector("[role=menu]");
+  const desc = { "command-center": labels[6], core: labels[7], vibe: labels[8], pulse: labels[9], bots: labels[10], admin: labels[11] };
   rows.innerHTML = apps.map(app => '<button type="button" class="app" role="menuitem"' +
     (app.id === "pulse" ? ' aria-current="page"' : "") + '><img src="/repo-icons/' + app.id + '.svg" width="20" height="20" alt="">' +
-    app.name + "</button>").join("");
+    '<span class="copy"><span>' + app.name + "</span><small>" + (desc[app.id] || "") + "</small></span></button>").join("");
   function close() { menu.hidden = true; trigger.setAttribute("aria-expanded", "false"); }
   trigger.onclick = () => {
     menu.hidden = !menu.hidden;

@@ -102,9 +102,19 @@ export function endsWith(value: string, suffix: string): boolean {
     return true;
 }
 
+// True when the host looks like Blasto but is not a real hosted environment.
+export function lookalikeBlasto(host: string): boolean {
+    if (!host.includes("blasto.dev")) return false;
+    if (host === "dev.blasto.dev" || endsWith(host, ".dev.blasto.dev")) return false;
+    if (host === "blasto.dev" || endsWith(host, ".blasto.dev")) return false;
+    return true;
+}
+
 // Shared sibling suffix for hosted Blasto environments. Check .dev first.
+// Localhost and other non-Blasto hosts default to production siblings.
 export function siblingEnv(host: string): string {
     if (host === "dev.blasto.dev" || endsWith(host, ".dev.blasto.dev")) return ".dev.blasto.dev";
     if (host === "blasto.dev" || endsWith(host, ".blasto.dev")) return ".blasto.dev";
-    return "";
+    if (host === "" || lookalikeBlasto(host)) return "";
+    return ".blasto.dev";
 }

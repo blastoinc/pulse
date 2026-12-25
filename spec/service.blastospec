@@ -40,7 +40,7 @@
       "The vendored UI kit carries its own English and Spanish strings and picks them by html lang. Pass every module-specific pending, success and error label from the catalogs."
     ],
     "api": {
-      "GET /api/app-switcher": "Preserve canonical product names in both languages. Localize the twelve switcher_* strings with branding app-switcher-v1 copy and formal Spanish.",
+      "GET /api/app-switcher": "Preserve canonical product names in both languages. Localize the switcher_* strings, including the short app descriptions, with branding app-switcher-v1 copy and formal Spanish.",
       "GET /api/auth/me": "locale is the effective language. user.preferred_language is optional.",
       "GET /api/settings": "settings.locale is effective. settings.preferred_language is the optional saved account preference.",
       "PATCH /api/settings": "Accept optional preferred_language or locale alias. Normalize supported regional tags and reject unsupported preferences with 400.",
@@ -69,7 +69,7 @@
       "blasto/theme.blasto": "Theme values, the shared cookie and the order of Core credentials for src/theme.ts.",
       "blasto/trust.blasto": "Guardrail discovery, operation planning, lease checks, reply validation and credential removal for src/trust.ts.",
       "blasto/turnstile.blasto": "When a bot check is required, its request, its result and the page Content-Security-Policy for src/turnstile.ts.",
-      "blasto/validation.blasto": "Language tags and Accept-Language and hostname labels. entitled remains available for Access checks. switcherApps lists the six canonical app IDs and siblingEnv the shared environment suffix for a Blasto host.",
+      "blasto/validation.blasto": "Language tags and Accept-Language and hostname labels. entitled remains available for Access checks. switcherApps lists the six canonical app IDs and siblingEnv the shared environment suffix for a Blasto host, defaulting localhost and other hosts to production.",
       "blasto/workspace.blasto": "Project access, list filters, shares, settings, the personal Core connection and the setup checklist for src/app.ts."
     },
     "target": "wasm32-wasip1",
@@ -131,10 +131,10 @@
     "current_app": "pulse",
     "order": ["command-center", "core", "vibe", "pulse", "bots", "admin"],
     "origins": ["COMMAND_CENTER_URL", "CORE_URL", "CORE_SSO_URL", "VIBE_URL", "PULSE_URL", "BOTS_URL", "ADMIN_PUBLIC_URL"],
-    "resolution": "Signed instance_urls take precedence, then configured environment origins. Require HTTPS origins except HTTP localhost or 127.0.0.1 in BLASTO_LOCAL_MODE=true. Omit placeholders and invalid destinations. When the request host is *.dev.blasto.dev or *.blasto.dev and an explicit URL is unset, fall back to the sibling origin on that same environment domain.",
+    "resolution": "Signed instance_urls take precedence, then configured environment origins. Require HTTPS origins except HTTP localhost or 127.0.0.1 in BLASTO_LOCAL_MODE=true. Omit placeholders and invalid destinations. When the request host is *.dev.blasto.dev or *.blasto.dev and an explicit URL is unset, fall back to the sibling origin on that same environment domain. Localhost and other hosts default to the production *.blasto.dev siblings. Lookalike hosts that only resemble blasto.dev get no sibling fallback. The browser keeps every server-resolved web_url, including an explicit sibling on another Blasto environment, and fills a missing destination from window.location.hostname.",
     "authorization": "The unified top bar lists resolved apps in canonical order. A verified manifest restricts them to entitlements.products unless it includes *. Destination apps enforce their own Access. The runtime returns 402 LICENSE_SUSPENDED before serving suspended requests, except GET /repo-icons/{id}.svg and POST /api/auth/logout so the lock screen can show the header and sign out.",
     "revision": "Unsigned 32-bit FNV-1a over ordered public current_app and entitled_apps. Compare for inequality.",
-    "web": "Sticky 56px unified top bar on every Pulse page, styled with the Blasto UI tokens. Top-left switcher always shows the Pulse icon, Blasto Pulse and a chevron, and opens a menu of the apps in the server entitled_apps payload, with aria-haspopup=menu, aria-expanded, Escape and outside-click close. Pulse marks the current row with aria-current=page. Product links and actions sit in .blasto-topbar-nav. The mobile nav sheet lists the same apps as links. Provide a keyboard menu and, for two or more apps, a Cmd/Ctrl+K local search dialog. Refresh at sign-in, foreground after 60 seconds and entitlements-changed. Signed-in sessions show a localized Sign out control at the far right of the header on every page. The billing lock screen uses the same payload.",
+    "web": "Sticky 56px unified top bar on every Pulse page, styled with the Blasto UI tokens. Top-left switcher is a compact nine-dot button with aria-label Switch Blasto app, at least 44px on mobile and desktop, and opens a menu of the apps in the server entitled_apps payload with a short description on each row. The control stays in the sticky header on 375px to 430px viewports and is not hidden behind desktop-only navigation. aria-haspopup=menu, aria-expanded, Escape and outside-click close. Pulse marks the current row with aria-current=page. Product links and actions sit in .blasto-topbar-nav. The mobile nav sheet lists the same apps as links. Provide a keyboard menu and, for two or more apps, a Cmd/Ctrl+K local search dialog. Refresh at sign-in, foreground after 60 seconds and entitlements-changed. Signed-in sessions show a localized Sign out control at the far right of the header on every page. The billing lock screen uses the same payload.",
     "icons": "GET /repo-icons/{id}.svg serves the six unchanged branding files as image/svg+xml from the bundle."
   },
   "core_sso": {
@@ -181,7 +181,7 @@
     "implementation": {
       "src/ui.ts": "html and billing load the theme before styles and render the unified top bar from the server switcher payload. syncLanguage updates the header, signedIn shows #logout and auth hides it. renderNav fills the page title and mobile menu.",
       "src/ui.style.ts": "style applies the kit tokens to desktop and mobile controls, including the 56px header, .blasto-topbar-nav and #logoutError.",
-      "src/ui.switcher.ts": "switcherStyle and switcherUI share the header. The switcher stays a dropdown on every page and lists entitled_apps from the server payload. renderSheet lists the same apps in the mobile menu.",
+      "src/ui.switcher.ts": "switcherStyle and switcherUI share the header. The nine-dot switcher stays a dropdown on every page, including mobile web, and lists entitled_apps from the server payload without rewriting configured web_url values. A missing destination can be filled from window.location.hostname. renderSheet lists the same apps in the mobile menu.",
       "src/ui.trust.ts": "trustUI uses trustButton for management actions. refreshHealth preserves pending actions and errors during polling.",
       "src/theme.ts": "blasto/theme.blasto and blasto/routes.blasto hold the rules for the authenticated Core profile proxy. themePreference validates ThemePreference values. profileTheme uses the signed-in account and falls back to the cached browser preference. PulseApp rejects a mismatched X-Pulse-User before forwarding a request."
     },
@@ -716,7 +716,7 @@
         "keywords"
       ],
       "snapshot": "blasto/help.blasto holds the release stamp and article IDs. src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json.",
-      "app_version": "2026-12-24.5"
+      "app_version": "2026-12-25.1"
     },
     {
       "method": "POST",

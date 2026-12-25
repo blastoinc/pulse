@@ -92,7 +92,11 @@ test("blasto.dev hosts fall back to sibling origins after configured URLs", () =
     appSwitcher(config, operator, true, "https://pulse.dev.blasto.dev/").entitled_apps.find(app => app.id === "vibe").web_url,
     urls.vibe,
   );
-  assert.deepEqual(visible(operator, env, true, "https://host.test/"), []);
+  assert.deepEqual(hosted("https://host.test/").map(app => app.web_url), [
+    "https://command.blasto.dev", "https://core.blasto.dev", "https://vibe.blasto.dev",
+    "https://pulse.blasto.dev", "https://bots.blasto.dev", "https://admin.blasto.dev",
+  ]);
+  assert.deepEqual(hosted("http://localhost/").map(app => app.id), ids);
 });
 
 test("an unsafe address falls through to the next one and lookalike hosts get no siblings", () => {
@@ -147,7 +151,7 @@ test("foreground retries failures, logout discards pending results and suspensio
     t: key => key, esc: value => String(value ?? ""),
     addEventListener: (name, fn) => { events[name] = fn; },
     fetch: () => { requests++; return new Promise(resolve => { respond = resolve; }); },
-    location: { reload() { reloads++; }, hostname: "pulse.example.org" },
+    location: { reload() { reloads++; }, hostname: "pulse.example.org", assign() {} },
     initialSwitcher: null,
   };
   const ui = runInNewContext(switcherUI + "\nswitcher", context);
@@ -168,5 +172,33 @@ test("foreground retries failures, logout discards pending results and suspensio
   respond({ status: 402 });
   await tick();
   assert.equal(reloads, 1);
-  assert.equal(mark.innerHTML, "Pulse");
+  assert.match(mark.innerHTML, /app-grid/);
+});
+
+test("client hostname resolution follows dev, prod and localhost defaults", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const { switcherUI } = await import("../src/ui.switcher.ts");
+  const context = {
+    document: { addEventListener() {}, removeEventListener() {} },
+    $: () => ({ innerHTML: "", querySelector() { return { setAttribute() {}, querySelector() { return { querySelector() {} }; } }; } }),
+    t: key => key, esc: value => String(value ?? ""),
+    addEventListener() {},
+    location: { hostname: "localhost", reload() {}, assign() {} },
+    initialSwitcher: null,
+  };
+  const ui = runInNewContext(switcherUI + "\nswitcher", context);
+  assert.equal(ui.switcherSuffix("pulse.dev.blasto.dev"), ".dev.blasto.dev");
+  assert.equal(ui.switcherSuffix("vibe.blasto.dev"), ".blasto.dev");
+  assert.equal(ui.switcherSuffix("localhost"), ".blasto.dev");
+  assert.equal(ui.switcherSuffix("127.0.0.1"), ".blasto.dev");
+  assert.equal(ui.switcherSuffix("evilblasto.dev"), "");
+  assert.equal(ui.siblingUrl("command-center", "pulse.dev.blasto.dev"), "https://command.dev.blasto.dev");
+  assert.equal(ui.siblingUrl("bots", "localhost"), "https://bots.blasto.dev");
+  assert.equal(ui.siblingUrl("admin", "admin.blasto.dev"), "https://admin.blasto.dev");
+  assert.equal(ui.siblingUrl("vibe", "evilblasto.dev"), "");
+  context.location.hostname = "pulse.dev.blasto.dev";
+  assert.equal(ui.hostedUrl({ id: "core", web_url: "https://core.blasto.dev" }), "https://core.blasto.dev");
+  assert.equal(ui.hostedUrl({ id: "vibe", web_url: "https://vibe.customer.test" }), "https://vibe.customer.test");
+  assert.equal(ui.hostedUrl({ id: "bots", web_url: "https://bots.dev.blasto.dev" }), "https://bots.dev.blasto.dev");
+  assert.equal(ui.hostedUrl({ id: "admin" }), "https://admin.dev.blasto.dev");
 });

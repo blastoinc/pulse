@@ -23,6 +23,7 @@ export function appIds(): string {
 
 // The written addresses of each app in order of preference: the signed manifest,
 // the settings, then the sibling host on the same Blasto environment.
+// Localhost and other hosts fall back to the production sibling origins.
 export function appAddresses(a: Map<string, string>): string {
     const signed = packed(raw(a, "signed"));
     const env = packed(raw(a, "env"));
