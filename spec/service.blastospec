@@ -337,6 +337,12 @@
     },
     {
       "method": "GET",
+      "path": "/repo-icons/:id.svg",
+      "authenticated": false,
+      "produces": "image/svg+xml, or 404 for an id outside app_switcher.order"
+    },
+    {
+      "method": "GET",
       "path": "/api/health",
       "authenticated": false,
       "produces": "application/json",
