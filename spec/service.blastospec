@@ -55,14 +55,14 @@
     "entry": "blasto/main.blasto",
     "modules": {
       "blasto/auth.blasto": "credential reads the bearer token or session cookie. authStart validates each sign-in form and chooses its steps. liveSession, passwordMatches, available, resetPassword, newAccount and newSession decide sessions and accounts for src/auth.ts. invitePlan covers invitations.",
-      "blasto/client.blasto": "Shapes waitlist forms, Admin signup replies, Core Help and research replies, license status, notices and mail for src/core_client.ts.",
+      "blasto/client.blasto": "Shapes waitlist forms, Admin signup replies, Core Help and research replies, license status, notices and mail for src/core_client.ts. vibeReply turns the status and reason of a failed Vibe import into one safe message.",
       "blasto/help.blasto": "articleIds and the release stamp, folded-text BM25 ranking, conversation limits and the reply with citations for src/help.ts.",
       "blasto/json.blasto": "Reads the packed facts from the host and writes answers, refusals and catalog copy references. compactJson strips formatting whitespace outside strings.",
       "blasto/licensing.blasto": "licenseConfig, checkIn, validManifest and grant decide the signed license, its offline grace, cache invalidation and the next check for src/licensing.ts. exempt keeps public icons and Sign out reachable during a suspension. suspended selects a safe signed renewal link and shapes the 402 lock screen or the retryable 503 response.",
-      "blasto/origins.blasto": "Loopback, public origin, local CORS, cookie attributes, allowed service origins and which origin may receive a deployment token, for src/local.ts and src/core_client.ts.",
+      "blasto/origins.blasto": "Loopback, public origin, local CORS, cookie attributes, allowed service origins and which origin may receive a deployment token and the identity of the sender, for src/local.ts and src/core_client.ts.",
       "blasto/feeds.blasto": "Opt-in gate, allowlisted public feed URLs, compact JSON parsers, citation shape, fair 24-item collection across enabled sources, Core citation fallback and partial-failure notes for src/feeds.ts and src/core_client.ts.",
       "blasto/research.blasto": "Prompts, input checks, projects, score cards, offline drafts, stress tests, worksheets and Markdown for src/research.ts.",
-      "blasto/routes.blasto": "dispatch turns a method and path into one action for src/app.ts. admit, bodyCheck and gate apply origin, recovery, size, identity and role checks in order. problem and storageProblem shape errors. pageView and policy supply response headers. recovery and migration supply status to src/migrations.ts.",
+      "blasto/routes.blasto": "dispatch turns a method and path into one action for src/app.ts. admit, bodyCheck and gate apply origin, recovery, size, identity and role checks in order. problem and storageProblem shape errors. problemCopy keeps the reason of a failed Vibe import as plain text. pageView and policy supply response headers. recovery and migration supply status to src/migrations.ts.",
       "blasto/scoring.blasto": "Lens profiles, artifact examples, weighted score, rank order, verdict and worksheet completion.",
       "blasto/sso.blasto": "Core token claims, introspection, role mapping, account linking, session checks, silent entry, callback, password sign-in and back-channel logout for src/core-sso.ts.",
       "blasto/switcher.blasto": "App names and settings, signed, configured and sibling addresses in order of preference, safe app origins, signed product filtering and the FNV-1a revision for src/switcher.ts.",
@@ -263,6 +263,15 @@
       "service": "blasto-vibe",
       "method": "POST",
       "path": "/api/projects/import",
+      "authentication": "VIBE_API_TOKEN bearer, sent only to the VIBE_URL origin. Without VIBE_URL, only https://vibe.blasto.dev and https://vibe.dev.blasto.dev receive it.",
+      "identity_headers": {
+        "X-Blasto-User-Id": "Pulse account ID",
+        "X-Blasto-User-Email": "Pulse account email",
+        "X-Blasto-User-Name": "Account name, left out when empty"
+      },
+      "identity_rule": "Sent only together with the bearer. Values outside printable ASCII are percent-encoded UTF-8.",
+      "redirect": "manual",
+      "errors": "Pulse returns 502. The error names the HTTP status from Vibe and the text of error, error.message or message from its JSON body, as one line of up to 200 characters without the deployment token. A connection failure or timeout says that Pulse could not reach Blasto Vibe. The prefix is localized and the reason stays as Vibe sent it.",
       "fallback": "JSON bundle",
       "optional": true
     },

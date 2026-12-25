@@ -14,6 +14,7 @@ import {
   type PublicCitation,
   type ResearchInput,
   type Settings,
+  type User,
   type VibeHandoffBundle,
 } from "./types.ts";
 import { generate, opportunity } from "./research.ts";
@@ -30,9 +31,13 @@ export function endpoint(input: unknown) {
   return origin;
 }
 
-const request = object({ url: str, method: oneOf("GET", "POST"), timeout: num, headers: mapOf(str) });
+const request = object({
+  url: str, method: oneOf("GET", "POST"), timeout: num, redirect: oneOf("error", "manual"), headers: mapOf(str),
+});
+/** The person that a Vibe import belongs to. */
+export type Sender = Pick<User, "id" | "email" | "name">;
 
-/** Send one request to a Blasto service. With home set, the token only goes to that origin. */
+/** Send one request to a Blasto service. With home set, the token only goes to that origin. A sender marks a Vibe import. */
 export async function serviceRequest(
   base: string,
   path: string,
@@ -40,13 +45,15 @@ export async function serviceRequest(
   payload?: unknown,
   pulse = false,
   home?: string,
+  sender?: Sender,
 ) {
-  const { url, method, timeout, headers } = ask("origin.call", {
+  const { url, method, timeout, redirect, headers } = ask("origin.call", {
     base, parsed: urlFacts(base), path, token, home, pulse, payload: !!payload,
+    service: sender && "vibe", user: pack(sender),
   }, request);
   return fetch(url, {
     method,
-    redirect: "error",
+    redirect,
     signal: AbortSignal.timeout(timeout),
     headers,
     body: payload ? JSON.stringify(payload) : undefined,
@@ -62,6 +69,8 @@ async function reply(task: Promise<Response>): Promise<any> {
     if (error instanceof RulesFailure) throw error;
   }
 }
+/** Text from a service, bounded so that any reply fits into one question to the rules. */
+const excerpt = (value: unknown) => typeof value === "string" ? value.slice(0, 1000) : undefined;
 let warnedInviteOverride = false;
 
 export class SignupError extends Failure {
@@ -178,17 +187,22 @@ export class Client {
     }
     return { source: "offline" as const, incident, items: generate(r, workspace, lang, evidence) };
   }
-  async send(bundle: VibeHandoffBundle, s: Settings) {
+  async send(bundle: VibeHandoffBundle, s: Settings, sender: Sender) {
     if (!ask("workspace.vibe", { settings: pack(s) }, bool)) return { sent: false, bundle };
+    const token = this.env.VIBE_API_TOKEN;
     let response: Response | undefined;
     try {
       response = await serviceRequest(
-        s.vibe_url, "/api/projects/import", this.env.VIBE_API_TOKEN, bundle, false, this.env.VIBE_URL ?? "");
+        s.vibe_url, "/api/projects/import", token, bundle, false, this.env.VIBE_URL ?? "", sender);
     } catch (error) {
       if (error instanceof RulesFailure) throw error;
     }
-    ask("client.vibe", { ok: response?.ok }, yes);
-    return { sent: true, bundle, result: await response!.json().catch(() => null) };
+    const result: any = await response?.json().catch(() => null);
+    ask("client.vibe", {
+      ok: response?.ok, status: response?.status ?? 0, token,
+      error: excerpt(result?.error?.message ?? result?.error), message: excerpt(result?.message),
+    }, yes);
+    return { sent: true, bundle, result };
   }
   async license(created: number): Promise<LicenseStatus> {
     if (this.env.licenseStatus) return this.env.licenseStatus();

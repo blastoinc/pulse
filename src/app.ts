@@ -423,9 +423,13 @@ export class PulseApp {
         try {
           return json(await this.client.send(
             bundle(o, sheets(), run && input({ ...run }), lang), this.preferences(ws),
+            { id: u.id, email: u.email, name: u.name },
           ));
         } catch (e) {
-          if (e instanceof Failure && e.status === 502) await this.incident(u, "error");
+          if (e instanceof Failure && e.status === 502) {
+            console.warn(e.message);
+            await this.incident(u, "error");
+          }
           throw e;
         }
       }

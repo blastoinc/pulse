@@ -264,6 +264,7 @@
   "Invalid service URL": "Invalid service URL",
   "Use an HTTPS origin": "Use an HTTPS origin",
   "Blasto Vibe import failed": "Blasto Vibe import failed",
+  "Blasto Vibe import failed: could not reach Blasto Vibe": "Blasto Vibe import failed: could not reach Blasto Vibe",
   "Not found": "Not found",
   "Access denied": "Access denied",
   "Internal error": "Internal error",

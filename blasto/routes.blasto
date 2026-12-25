@@ -1,6 +1,7 @@
 import {
-    Items, copy, failed, fault, flag, list, members, merge, nullish, object, packed, pair, quote, raw, text, textOf, whole, yes
+    Items, copy, failed, fault, flag, joined, list, members, merge, nullish, object, packed, pair, quote, raw, text, textOf, whole, yes
 } from "./json.blasto";
+import { vibeFailed } from "./client.blasto";
 import { clean, longer, required } from "./text.blasto";
 import { lensNames, promptList } from "./research.blasto";
 import { pageCsp } from "./turnstile.blasto";
@@ -292,6 +293,12 @@ export function policy(): string {
 }
 
 // The error envelope for each family of routes.
+// The reason inside a failed import comes from Vibe. Show it as text, never as a catalog key or template.
+export function problemCopy(message: string): string {
+    const title = vibeFailed();
+    return message.startsWith(title + " (") ? joined([copy(title), quote(message.stripPrefix(title))]) : copy(message);
+}
+
 export function problem(a: Map<string, string>): string {
     const kind = text(a, "kind");
     const source = text(a, "source");
@@ -305,7 +312,7 @@ export function problem(a: Map<string, string>): string {
                 pair("locale", raw(a, "lang")), pair("message", copy(message)),
                 source === "signup" ? code : pair("error", copy(message))]))]);
     }
-    const said = pair("error", copy(message));
+    const said = pair("error", problemCopy(message));
     if (source === "trust" || (kind === "trust" && known && status === 400)) {
         const named = source === "trust" ? raw(a, "code") : quote("invalid_request");
         return object([pair("status", `${status}`), pair("body", object([pair("ok", "false"), pair("code", named), said]))]);

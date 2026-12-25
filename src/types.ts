@@ -86,6 +86,7 @@ export interface User {
   preferred_language?: Language;
   id: string;
   email: string;
+  name?: string;
   workspace_id: string;
   role: "owner" | "member" | "viewer";
   salt: string;
@@ -96,7 +97,7 @@ export interface User {
 /** Check an account from the rules before it is stored. */
 export const account = recordOf({
   id: str, email: str, workspace_id: str, role: oneOf("owner", "member", "viewer"), salt: str, hash: str, revision: num,
-  preferred_language: maybe(oneOf("en", "es")), core_sub: maybe(str),
+  preferred_language: maybe(oneOf("en", "es")), core_sub: maybe(str), name: maybe(str),
 });
 export interface Session {
   email: string;
