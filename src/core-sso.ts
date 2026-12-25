@@ -1,7 +1,7 @@
 // Blasto Core as the OpenID Connect provider. Matches cloudflare/src/idp.ts in blastoinc/core.
 // The rules are in blasto/sso.blasto. This module does the requests, cryptography and storage.
 import {
-  ask, bool, flags, list, mapOf, maybe, nullable, num, object, oneOf, pack, str, yes, type Answer,
+  ask, bool, either, errorStatus, flags, list, mapOf, maybe, nullable, num, object, oneOf, pack, str, yes, type Answer,
 } from "./blasto-runtime.ts";
 import { passwordSize } from "./auth.ts";
 import { endpoint } from "./core_client.ts";
@@ -19,6 +19,7 @@ import {
 } from "./types.ts";
 
 export const STATE_COOKIE = "blasto_sso_state";
+export const SKIP_COOKIE = "blasto_sso_skip";
 const DAY_SECONDS = 86400;
 
 const access = object({
@@ -220,32 +221,55 @@ export async function acceptBearer(db: SyncKvStorage, key: string, token: string
 
 // Endpoints
 
-export async function startLogin(req: Request, env: Config) {
+export function skipSignIn(req: Request, env: Config, skip: boolean) {
+  return sessionCookie(req, env, SKIP_COOKIE, skip ? "1" : "", skip ? DAY_SECONDS : 0, true);
+}
+
+export async function startLogin(req: Request, env: Config, silent = false) {
   const state = random(), nonce = random(), verifier = random();
   const challenge = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-  const { path, fields } = ask("sso.authorize", {
-    client: env.CORE_SSO_CLIENT_ID, origin: publicOrigin(req), state, nonce,
+  const prompt = silent ? "none" : new URL(req.url).searchParams.get("prompt") ?? "";
+  const { path, fields, silent: quiet } = ask("sso.authorize", {
+    client: env.CORE_SSO_CLIENT_ID, origin: publicOrigin(req), state, nonce, prompt,
     challenge: base64url(new Uint8Array(challenge)),
-  }, object({ path: str, fields: mapOf(str) }));
-  return new Response(null, { status: 302, headers: {
+  }, object({ path: str, fields: mapOf(str), silent: bool }));
+  const headers = new Headers({
     Location: coreOrigin(env) + path + "?" + new URLSearchParams(fields),
     "Cache-Control": "no-store",
-    "Set-Cookie": sessionCookie(req, env, STATE_COOKIE, [state, nonce, verifier].join("."), 300, true),
-  } });
+  });
+  headers.append("Set-Cookie", sessionCookie(req, env, STATE_COOKIE,
+    [state, nonce, verifier, ...(quiet ? ["none"] : [])].join("."), 300, true));
+  // Remember that a silent attempt already ran, so a later visit cannot loop.
+  if (quiet) headers.append("Set-Cookie", skipSignIn(req, env, true));
+  return new Response(null, { status: 302, headers });
 }
 
 export async function handleCallback(req: Request, db: SyncKvStorage, env: Config) {
   const query = new URL(req.url).searchParams, code = query.get("code");
-  const { nonce, verifier } = ask("sso.callback", {
-    code, state: query.get("state"), cookie: req.headers.get("cookie"),
-  }, object({ nonce: str, verifier: str }));
-  const { status, body } = await call(env, "code", { code: code!, verifier, origin: publicOrigin(req) });
+  const plan = ask("sso.callback", {
+    code, error: query.get("error"), state: query.get("state"), cookie: req.headers.get("cookie"),
+  }, either(
+    object({ step: oneOf("quiet"), silent: bool }),
+    either(
+      object({ step: oneOf("refuse"), silent: bool, status: errorStatus, error: str }),
+      object({ step: oneOf("exchange"), silent: bool, nonce: str, verifier: str }),
+    ),
+  ));
+  if (plan.step === "quiet") {
+    const headers = new Headers({ Location: "/", "Cache-Control": "no-store" });
+    headers.append("Set-Cookie", sessionCookie(req, env, STATE_COOKIE, "", 0, true));
+    headers.append("Set-Cookie", skipSignIn(req, env, true));
+    return new Response(null, { status: 302, headers });
+  }
+  if (plan.step === "refuse") throw new Failure(plan.status, plan.error);
+  const { status, body } = await call(env, "code", { code: code!, verifier: plan.verifier!, origin: publicOrigin(req) });
   ask("sso.exchange", { status }, yes);
   const claims = await verify(env, String(body.id_token), "JWT");
-  const { token } = await openSession(db, env, ask("sso.identity", { claims: pack(claims), nonce }, str));
+  const { token } = await openSession(db, env, ask("sso.identity", { claims: pack(claims), nonce: plan.nonce }, str));
   const headers = new Headers({ Location: "/", "Cache-Control": "no-store" });
   headers.append("Set-Cookie", sessionCookie(req, env, "pulse", token, DAY_SECONDS, true));
   headers.append("Set-Cookie", sessionCookie(req, env, STATE_COOKIE, "", 0, true));
+  headers.append("Set-Cookie", skipSignIn(req, env, false));
   return new Response(null, { status: 302, headers });
 }
 
@@ -280,5 +304,6 @@ export async function revokeAndLogout(db: SyncKvStorage, key: string, env: Confi
   return {
     ok: true,
     logout_url: ask("sso.logout", { core: coreOrigin(env), origin: publicOrigin(req) }, str),
+    skip: skipSignIn(req, env, true),
   };
 }

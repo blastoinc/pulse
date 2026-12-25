@@ -105,6 +105,14 @@ test(answer("sso.account", "{\"access\":\"{\\\"sub\\\":\\\"\\\\\\\"s\\\\\\\"\\\"
 test(answer("sso.state", "{\"session\":\"{\\\"core_sid\\\":\\\"\\\\\\\"i\\\\\\\"\\\",\\\"expires\\\":\\\"100000\\\",\\\"checked_at\\\":\\\"1\\\"}\",\"now\":\"15000\"}") === "\"keep\"");
 test(answer("sso.state", "{\"session\":\"{\\\"core_sid\\\":\\\"\\\\\\\"i\\\\\\\"\\\",\\\"expires\\\":\\\"100000\\\",\\\"checked_at\\\":\\\"1\\\"}\",\"now\":\"15001\"}") === "\"check\"");
 test(answer("sso.state", "{\"session\":\"{\\\"core_sid\\\":\\\"\\\\\\\"i\\\\\\\"\\\",\\\"expires\\\":\\\"100000\\\"}\",\"now\":\"1\",\"revoked\":\"true\"}") === "\"drop\"");
+test(answer("sso.enter", "{\"sso\":\"true\",\"signed\":\"true\"}") === "\"page\"");
+test(answer("sso.enter", "{\"sso\":\"true\",\"signed\":\"false\"}") === "\"silent\"");
+test(answer("sso.enter", "{\"sso\":\"true\",\"signed\":\"false\",\"cookie\":\"\\\"blasto_sso_skip=1\\\"\"}") === "\"page\"");
+test(answer("sso.enter", "{\"sso\":\"false\",\"signed\":\"false\"}") === "\"page\"");
+test(answer("sso.prompt", "{\"prompt\":\"\\\"none\\\"\"}") === "\"none\"");
+test(answer("sso.prompt", "{\"prompt\":\"\\\"login\\\"\"}") === "!400 ssoFailed");
+test(answer("sso.callback", "{\"cookie\":\"\\\"blasto_sso_state=s.n.v.none\\\"\",\"state\":\"\\\"s\\\"\",\"error\":\"\\\"login_required\\\"\"}") === "{\"step\":\"quiet\",\"silent\":true}");
+test(answer("sso.callback", "{\"cookie\":\"\\\"blasto_sso_state=s.n.v\\\"\",\"state\":\"\\\"s\\\"\",\"code\":\"\\\"c\\\"\"}") === "{\"step\":\"exchange\",\"silent\":false,\"nonce\":\"n\",\"verifier\":\"v\"}");
 test(answer("license.config", "{\"has_key\":\"true\",\"has_public_key\":\"true\",\"grace_hours\":\"\\\"abc\\\"\",\"url\":\"\\\"https://a.dev\\\"\",\"parsed\":\"{\\\"protocol\\\":\\\"\\\\\\\"https:\\\\\\\"\\\",\\\"origin\\\":\\\"\\\\\\\"https://a.dev\\\\\\\"\\\"}\"}") === "{\"origin\":\"https://a.dev\",\"ready\":false,\"grace\":0}");
 test(withinGrant(1001.0, 1000.0, 900000.0) === true);
 test(withinGrant(61000.0, 1000.0, 900000.0) === true);

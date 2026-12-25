@@ -157,20 +157,49 @@ export function bearerState(a: Map<string, string>): string {
     return `${Math.floor(until)}`;
 }
 
+export function loginPrompt(a: Map<string, string>): string {
+    const prompt = text(a, "prompt");
+    return prompt === "" || prompt === "none" ? quote(prompt) : ssoFailed();
+}
+
+export function enterApp(a: Map<string, string>): string {
+    if (!yes(a, "sso") || yes(a, "signed")) return quote("page");
+    if (cookie(text(a, "cookie"), "blasto_sso_skip") !== "") return quote("page");
+    return quote("silent");
+}
+
 export function authorizeUrl(a: Map<string, string>): string {
-    return object([pair("path", quote("/authorize")), pair("fields", object([
+    const prompt = loginPrompt(a);
+    if (prompt.startsWith("!")) return prompt;
+    let fields = [
         pair("response_type", quote("code")), pair("client_id", quote(clientId(a))),
         pair("redirect_uri", quote(text(a, "origin") + "/api/auth/sso/callback")),
         pair("scope", quote("openid profile email")), pair("state", raw(a, "state")), pair("nonce", raw(a, "nonce")),
-        pair("code_challenge", raw(a, "challenge")), pair("code_challenge_method", quote("S256"))]))]);
+        pair("code_challenge", raw(a, "challenge")), pair("code_challenge_method", quote("S256"))];
+    if (textOf(prompt) === "none") fields.push(pair("prompt", quote("none")));
+    return object([pair("path", quote("/authorize")), pair("fields", object(fields)),
+        pair("silent", flag(textOf(prompt) === "none"))]);
 }
 
 export function callbackState(a: Map<string, string>): string {
     const saved = cookie(text(a, "cookie"), "blasto_sso_state");
     if (const all: string[] = saved.split(".")) {
-        if (all.length < 3 || all.slice(0, 3).some(part => part === "") || text(a, "code") === "" || text(a, "state") !== all[0])
+        const silent = all.length === 4 && all[3] === "none";
+        if (all.length < 3 || all.length > 4 || all.slice(0, 3).some(part => part === "")
+            || (all.length === 4 && !silent) || text(a, "state") !== all[0])
             return ssoFailed();
-        return object([pair("nonce", quote(all[1])), pair("verifier", quote(all[2]))]);
+        const error = text(a, "error");
+        if (error !== "") {
+            if (silent && error === "login_required")
+                return object([pair("step", quote("quiet")), pair("silent", "true")]);
+            const key = error === "access_denied" ? "ssoDenied"
+                : ["interaction_required", "mfa_required"].includes(error) ? "ssoMfa" : "ssoFailed";
+            return object([pair("step", quote("refuse")), pair("silent", flag(silent)),
+                pair("status", key === "ssoFailed" ? "400" : "403"), pair("error", quote(key))]);
+        }
+        if (text(a, "code") === "") return ssoFailed();
+        return object([pair("step", quote("exchange")), pair("silent", flag(silent)),
+            pair("nonce", quote(all[1])), pair("verifier", quote(all[2]))]);
     } else {
         return ssoFailed();
     }
@@ -235,6 +264,8 @@ export function ssoOps(op: string, a: Map<string, string>): string {
         "sso.bearer" => bearerState(a),
         "sso.open" => yes(a, "revoked") || !yes(a, "access") ? ssoRefused() : "true",
         "sso.audience" => flag(whole(a, "parts") === 3 && text(packed(raw(a, "claims")), "app") === "pulse"),
+        "sso.prompt" => loginPrompt(a),
+        "sso.enter" => enterApp(a),
         "sso.authorize" => authorizeUrl(a),
         "sso.callback" => callbackState(a),
         "sso.exchange" => exchangeReply(whole(a, "status")),

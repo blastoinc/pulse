@@ -121,8 +121,8 @@ export class Auth {
         const key = await Auth.key(req);
         // Resolve an unseen Core access token to the session it belongs to.
         if (key && !db.get(key)) await this.current(req).catch(() => undefined);
-        const { ok, logout_url } = await revokeAndLogout(db, key, env, req);
-        return { cookie: sessionCookie(req, env, "pulse", "", 0, true), ok, logout_url };
+        const { ok, logout_url, skip } = await revokeAndLogout(db, key, env, req);
+        return { cookie: sessionCookie(req, env, "pulse", "", 0, true), skip, ok, logout_url };
       }
       case "sso.login": {
         const { token, user } = await passwordLogin(db, env, b);

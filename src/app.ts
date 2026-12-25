@@ -12,6 +12,7 @@ import {
   coreOrigin,
   handleBackchannelLogout,
   handleCallback,
+  skipSignIn,
   startLogin,
 } from "./core-sso.ts";
 import {
@@ -203,6 +204,11 @@ export class PulseApp {
     const u = await Auth.lookup(this.db, req, true);
     lang = u?.preferred_language ?? lang;
     const { client: { env } } = this, sso = !!coreOrigin(env);
+    // A live Pulse session loads the app. Otherwise try Core once, unless this visit must show the card.
+    if (!error && ask("sso.enter", {
+      sso, signed: !!u, cookie: req.headers.get("cookie") ?? "",
+    }, oneOf("page", "silent")) === "silent")
+      return startLogin(req, env, true);
     const { site_key, headers } = ask("route.page", { lang, site: env.TURNSTILE_SITE_KEY },
       object({ site_key: str, headers: mapOf(str) }));
     return new Response(html(lang, u?.preferred_language, sso ? policy().login_path : "", error?.message, site_key,
@@ -222,6 +228,7 @@ export class PulseApp {
       // People see this response in a browser, so explain it on the sign-in page.
       const response = await this.page(req, lang, e);
       response.headers.append("Set-Cookie", sessionCookie(req, env, STATE_COOKIE, "", 0, true));
+      response.headers.append("Set-Cookie", skipSignIn(req, env, true));
       return response;
     }
   }
@@ -259,8 +266,10 @@ export class PulseApp {
     if (action.startsWith("auth.")) {
       const name = action.slice("auth.".length);
       await verifyTurnstile(b["cf-turnstile-response"], env, req, name);
-      const { cookie, ...result } = await this.auth.action(name, b, req, lang);
-      return json(result, 200, cookie);
+      const { cookie, skip, ...result } = await this.auth.action(name, b, req, lang);
+      const response = json(result, 200, cookie);
+      if (skip) response.headers.append("Set-Cookie", skip);
+      return response;
     }
     const u = await this.auth.current(req);
     const sso = !!coreOrigin(env);

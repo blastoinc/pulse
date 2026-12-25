@@ -162,7 +162,7 @@ export function helpAnswer(a: Map<string, string>): string {
 export function helpOps(op: string, a: Map<string, string>): string {
     return match (op) {
         "help.articles" => articleList(),
-        "help.version" => quote("2026-12-25.2"),
+        "help.version" => quote("2026-12-25.3"),
         "help.tokens" => helpTerms(text(a, "words")),
         "help.rank" => ranked(a),
         "help.input" => helpInput(a),
