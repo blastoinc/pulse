@@ -103,6 +103,35 @@ export function members(doc: string): Map<string, string> {
     return found;
 }
 
+// Drop formatting whitespace outside strings so compact helpers can read pretty JSON.
+export function compactJson(doc: string): string {
+    const data = Bytes.fromString(doc);
+    let out = "";
+    let quoted = false;
+    let escaped = false;
+    let start: u32 = 0;
+    let i: u32 = 0;
+    for (const b of data) {
+        if (quoted) {
+            if (escaped) {
+                escaped = false;
+            } else if (b === 92) {
+                escaped = true;
+            } else if (b === 34) {
+                quoted = false;
+            }
+        } else if (b === 34) {
+            quoted = true;
+        } else if (b === 32 || b === 9 || b === 10 || b === 13) {
+            if (i > start) out += cut(data, start, i);
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if (i > start) out += cut(data, start, i);
+    return out;
+}
+
 // A nested object that the host packed. Any other value gives an empty map.
 export function packed(raw: string): Map<string, string> {
     if (const found: Map<string, string> = JSON.parse(raw)) { return found; } else { return new Map<string, string>(); }

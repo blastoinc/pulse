@@ -1,7 +1,8 @@
 import {
-    either, failed, fault, flag, merge, nullish, object, packed, pair, parts, quote, raw, text, textOf, yes
+    either, failed, fault, flag, members, merge, nullish, object, packed, pair, parts, quote, raw, text, textOf, yes
 } from "./json.blasto";
 
+import { feedPrefs, sourceFlags, sourceOff } from "./feeds.blasto";
 import { serviceOrigin } from "./origins.blasto";
 import { required, spaced, value } from "./text.blasto";
 import { locale } from "./validation.blasto";
@@ -63,7 +64,8 @@ export function settingsDefaults(a: Map<string, string>): string {
     const core = serviceOrigin(raw(a, "core"), packed(raw(a, "core_parsed")));
     const vibe = serviceOrigin(raw(a, "vibe"), packed(raw(a, "vibe_parsed")));
     if (failed(core) || failed(vibe)) return failed(core) ? core : vibe;
-    return object([pair("core_url", core), pair("vibe_url", vibe), pair("email_notifications", "false")]);
+    return object([pair("core_url", core), pair("vibe_url", vibe), pair("email_notifications", "false"),
+        pair("external_sources_enabled", "false"), pair("external_sources", sourceOff())]);
 }
 
 // Change workspace settings and the personal Core connection together.
@@ -82,6 +84,15 @@ export function saveSettings(a: Map<string, string>): string {
     if (b.has("email_notifications")) {
         if (!["true", "false"].includes(raw(b, "email_notifications"))) return fault(400, "Expected boolean");
         changes.set("email_notifications", raw(b, "email_notifications"));
+    }
+    if (b.has("external_sources_enabled")) {
+        if (!["true", "false"].includes(raw(b, "external_sources_enabled"))) return fault(400, "Expected boolean");
+        changes.set("external_sources_enabled", raw(b, "external_sources_enabled"));
+    }
+    if (b.has("external_sources")) {
+        const sources = sourceFlags(raw(b, "external_sources"));
+        if (failed(sources)) return sources;
+        changes.set("external_sources", sources);
     }
     const core = changes.get("core_url") ?? raw(old, "core_url");
     const given = b.has("core_token");
@@ -103,7 +114,9 @@ export function saveSettings(a: Map<string, string>): string {
         preferred = locale(textOf(either(raw(b, "preferred_language"), raw(b, "locale"))));
         if (preferred === "") return fault(400, "Invalid language");
     }
-    return object([pair("settings", merge(old, changes)), pair("preferred", preferred === "" ? "" : quote(preferred)),
+    const saved = new Map<string, string>();
+    saved.set("settings", merge(old, changes));
+    return object([pair("settings", feedPrefs(saved)), pair("preferred", preferred === "" ? "" : quote(preferred)),
         pair("link", credential === "" ? "null"
             : object([pair("origin", core), pair("token", quote(credential)), pair("bot_id", quote(bot))]))]);
 }
@@ -116,7 +129,9 @@ export function settingsView(a: Map<string, string>): string {
     extra.set("trust_bot_id", quote(text(link, "bot_id")));
     extra.set("locale", raw(a, "lang"));
     extra.set("preferred_language", raw(a, "preferred"));
-    return merge(packed(raw(a, "settings")), extra);
+    const prefs = new Map<string, string>();
+    prefs.set("settings", raw(a, "settings"));
+    return merge(members(feedPrefs(prefs)), extra);
 }
 
 export function checklist(a: Map<string, string>): string {

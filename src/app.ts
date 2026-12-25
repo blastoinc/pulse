@@ -24,6 +24,7 @@ import {
   stress,
   worksheet,
 } from "./research.ts";
+import { collectFeeds } from "./feeds.ts";
 import {
   Failure,
   type Config,
@@ -71,7 +72,11 @@ const target = object({
   ),
 });
 type Target = Answer<typeof target>;
-const settingsShape = object({ core_url: str, vibe_url: str, email_notifications: bool });
+const sourceShape = object({ hacker_news: bool, reddit: bool, github: bool, app_store: bool });
+const settingsShape = object({
+  core_url: str, vibe_url: str, email_notifications: bool,
+  external_sources_enabled: bool, external_sources: sourceShape,
+});
 const healthShape = object({
   ok: yes, service: oneOf("blasto-pulse"), api_version: str, capabilities: listOf(str), schema_version: num,
   safe_mode: bool, last_known_good_snapshot: nullable(str), recovery_status: oneOf("healthy", "running", "safe_mode"),
@@ -345,11 +350,12 @@ export class PulseApp {
       }
       case "runs.create": {
         const data = input(b), settings = this.preferences(ws);
-        const { source, items, incident } = await this.client.research(data, ws, settings, lang);
+        const feeds = await collectFeeds(settings, data, lang);
+        const { source, items, incident } = await this.client.research(data, ws, settings, lang, feeds.items);
         const suspended = await env.beforeResearchCommit?.(req);
         if (suspended) return suspended;
         if (incident) await this.incident(u, incident);
-        const run = researchRun(data, ws, source, items.map((o: Opportunity) => o.id));
+        const run = researchRun(data, ws, source, items.map((o: Opportunity) => o.id), feeds.items, feeds.notes);
         db.put("run:" + run.id, run);
         for (const o of items) {
           o.run_id = run.id;
@@ -463,7 +469,7 @@ export class PulseApp {
         if (action === "sheet.missing") throw missing();
         if (action === "sheet.export")
           return new Response("# " + o.title + "\n\n" + markdown(w!, lang), { headers: policy().markdown });
-        if (action === "sheet.read") return json({ worksheet: w });
+        if (action === "sheet.read") return json({ worksheet: w, citations: o.citations ?? [], evidence: o.evidence });
         const updated = worksheet(o, b, w!);
         db.put("sheet:" + key, updated);
         return json({ worksheet: updated });
@@ -497,9 +503,10 @@ export class PulseApp {
   /** Saved workspace settings, or the ones from the deployment. */
   private preferences(ws: string) {
     const { CORE_URL: core, VIBE_URL: vibe } = this.client.env;
-    return this.db.get<Settings>("settings:" + ws) ?? ask("workspace.defaults", {
+    const saved = this.db.get<Settings>("settings:" + ws) ?? ask("workspace.defaults", {
       core, core_parsed: urlFacts(core), vibe, vibe_parsed: urlFacts(vibe),
     }, settingsShape);
+    return ask("feeds.prefs", { settings: pack(saved) }, settingsShape);
   }
   private settings(u: User, lang: Language, b?: Body) {
     const { db } = this;
@@ -528,6 +535,7 @@ export class PulseApp {
       }, object({
         core_url: str, vibe_url: str, email_notifications: bool, help_connected: bool, trust_bot_id: str,
         locale: oneOf("en", "es"), preferred_language: maybe(oneOf("en", "es")),
+        external_sources_enabled: bool, external_sources: sourceShape,
       })),
     });
   }

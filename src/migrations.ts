@@ -35,6 +35,15 @@ export const migrations = [
     prefix: "share:",
     defaults: { role: "viewer" },
   },
+  {
+    version: 3,
+    name: "Default public feed research opt-in",
+    prefix: "settings:",
+    defaults: {
+      external_sources_enabled: false,
+      external_sources: { hacker_news: false, reddit: false, github: false, app_store: false },
+    },
+  },
 ];
 type Row = {
   version: number;

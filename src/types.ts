@@ -50,10 +50,32 @@ export interface Env extends Config {
   DB?: D1Database;
   HYPERDRIVE?: Hyperdrive;
 }
+export interface ExternalSources {
+  hacker_news: boolean;
+  reddit: boolean;
+  github: boolean;
+  app_store: boolean;
+}
 export interface Settings {
   core_url: string;
   vibe_url: string;
   email_notifications: boolean;
+  external_sources_enabled: boolean;
+  external_sources: ExternalSources;
+}
+export interface PublicCitation {
+  source: "hacker_news" | "reddit" | "github" | "app_store";
+  title: string;
+  snippet: string;
+  author: string;
+  timestamp: string;
+  url: string;
+  score: number | null;
+}
+export interface FeedNote {
+  source: PublicCitation["source"];
+  kind: "timeout" | "limited" | "tooLarge" | "failed" | "empty";
+  text: string;
 }
 export interface Workspace {
   id: string;
@@ -106,6 +128,7 @@ export interface StressTest {
   why_unsolved: string;
   validation_experiments: string[];
   verdict: string;
+  citations?: PublicCitation[];
 }
 export interface ClarifyingPrompt {
   id: string;
@@ -134,6 +157,8 @@ export interface ResearchRun extends ResearchInput {
   opportunity_ids: string[];
   prompts: ClarifyingPrompt[];
   stress_tests?: Record<string, StressTest>;
+  citations?: PublicCitation[];
+  feed_notes?: FeedNote[];
 }
 export interface Opportunity {
   id: string;
@@ -148,6 +173,7 @@ export interface Opportunity {
   tags: string[];
   score: ScoreBreakdown;
   stress_test?: StressTest;
+  citations?: PublicCitation[];
 }
 export interface PlanningWorksheet extends Decisions {
   id: string;

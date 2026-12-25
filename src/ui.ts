@@ -152,8 +152,12 @@ ${ui.js}
           if (field.type === "checkbox") field.checked = old.checked;
           else field.value = old.value;
         });
-        const form = unsaved && $("#settings, #plan");
-        if (form) BlastoUI.setFormDirty(form, true);
+        if (unsaved) {
+          for (const id of ["#settings", "#plan", "#feeds", "#feedsValidate", "#feedsSheet"]) {
+            const form = $(id);
+            if (form) BlastoUI.setFormDirty(form, true);
+          }
+        }
         if (user && currentTab === 1) cards();
         if (user && currentTab === 4) $('#helpPanel input')?.oninput?.();
       };
@@ -251,6 +255,40 @@ ${ui.js}
         ">" +
         esc(t) +
         "</option>";
+      const sourceIds = ["hacker_news", "reddit", "github", "app_store"];
+      const feedPrefs = (s = {}) => ({
+        external_sources_enabled: !!s.external_sources_enabled,
+        external_sources: Object.fromEntries(sourceIds.map((id) => [id, !!s.external_sources?.[id]])),
+      });
+      const feedForm = (s, id) => {
+        const prefs = feedPrefs(s);
+        return '<form id="' + id + '"><h2>' + t("publicSources") + "</h2><p>" + t("publicSourcesHint") + "</p>" +
+          check("external_sources_enabled", "yes", prefs.external_sources_enabled, t("enablePublicSources")) +
+          "<fieldset><legend>" + t("publicSources") + "</legend>" +
+          sourceIds.map((name) => check(name, name, prefs.external_sources[name], t(name))).join("") +
+          "</fieldset><p class=\"feed-status\">" + (prefs.external_sources_enabled ? t("publicSourcesOn") : t("publicSourcesOff")) + "</p>" +
+          (canEdit() ? submit(t("saveSources")) : "<p>" + t("readOnly") + "</p>") + "</form>";
+      };
+      const paintFeedForm = (form, settings) => {
+        if (!form) return;
+        const prefs = feedPrefs(settings);
+        for (const box of form.querySelectorAll?.("input[type=checkbox]") ?? []) {
+          if (box.name === "external_sources_enabled") box.checked = prefs.external_sources_enabled;
+          else if (sourceIds.includes(box.name)) box.checked = !!prefs.external_sources[box.name];
+        }
+        const status = form.querySelector?.(".feed-status");
+        if (status) status.textContent = prefs.external_sources_enabled ? t("publicSourcesOn") : t("publicSourcesOff");
+      };
+      const citationList = (items) =>
+        (items || []).map((item) =>
+          "<p><b>" + esc(t(item.source)) + "</b> · <a href=\"" + esc(item.url) +
+          "\" target=\"_blank\" rel=\"noopener noreferrer\">" + esc(item.title) + "</a>" +
+          (item.author ? " · " + esc(item.author) : "") +
+          (item.timestamp ? "<br>" + esc(dateTime(item.timestamp)) : "") +
+          (item.snippet ? "<br>" + esc(item.snippet) : "") +
+          (item.score == null ? "" : " · " + esc(String(item.score))) +
+          "</p>",
+        ).join("") || "<p>" + t("noPublicEvidence") + "</p>";
       const check = (name, v, on, label = t(v)) =>
         '<label class="choice"><input type="checkbox" name="' +
         name +
@@ -692,6 +730,7 @@ ${ui.js}
         if (tab === 5) return healthView(previousHealth);
         if (tab === 0) {
           const { runs } = await api("research/runs");
+          const { settings: discoverSettings } = await api("settings");
           if (currentTab !== tab) return;
           main.innerHTML =
             "<small>" +
@@ -700,7 +739,8 @@ ${ui.js}
             t("friction") +
             "</h1><p>" +
             t("start") +
-            '</p><div class="grid"><article class="card">' +
+            "</p>" + feedForm(discoverSettings, "feeds") +
+            '<div class="grid"><article class="card">' +
             (canEdit() ? '<form id="run"><h2>' +
             t("newRun") +
             '</h2><div class="fields">' +
@@ -759,6 +799,8 @@ ${ui.js}
         if (tab === 1) {
           const { runs } = await api("research/runs");
           if (currentTab !== tab) return;
+          const { settings: validateSettings } = await api("settings");
+          if (currentTab !== tab) return;
           main.innerHTML =
             "<small>" +
             t("ranked") +
@@ -777,13 +819,15 @@ ${ui.js}
             runs
               .map((r) => option(r.id, r.workflow, key === r.id))
               .join("") +
-            '</select></label></div><div id="cards"></div>';
+            '</select></label></div>' + feedForm(validateSettings, "feedsValidate") +
+            '<div id="cards"></div>';
           main.oninput = cards;
           cards();
           return;
         }
         if (tab === 2) {
           sheets = (await api("worksheets")).worksheets;
+          const { settings: sheetSettings } = await api("settings");
           if (currentTab !== tab) return;
           const w = sheets.find((x) => x.id === key) ?? sheets[0];
           main.innerHTML =
@@ -791,7 +835,7 @@ ${ui.js}
             t("planning") +
             "</small><h1>" +
             t("worksheets") +
-            "</h1>" +
+            "</h1>" + feedForm(sheetSettings, "feedsSheet") +
             (w
               ? '<div class="grid"><article class="card"><label>' +
                 t("opportunity") +
@@ -816,6 +860,10 @@ ${ui.js}
                 w.completion_pct +
                 '"></progress><p>' +
                 t("confirm") +
+                "</p><h2>" + t("publicWeb") + "</h2><p>" + t("publicWebHint") + "</p>" +
+                citationList(opps.find((o) => o.id === w.opportunity_id)?.citations) +
+                "<h2>" + t("manualEvidence") + "</h2><p>" +
+                ["Interviews", "Support tickets", "Time logs", "Paid pilots"].map((name) => t(name)).join(" · ") +
                 "</p>" +
                 w.sections
                   .map(
@@ -871,6 +919,10 @@ ${ui.js}
           "<p>" + t("trust.monitorHint") + "</p>" +
           field(t("vibeUrl"), "vibe_url", t("download"), "url", s.vibe_url, true) +
           check("notify", "notify", s.email_notifications) +
+          "<hr><h2>" + t("publicSources") + "</h2><p>" + t("publicSourcesHint") + "</p>" +
+          check("external_sources_enabled", "yes", !!s.external_sources_enabled, t("enablePublicSources")) +
+          sourceIds.map((name) => check(name, name, !!s.external_sources?.[name], t(name))).join("") +
+          "<p>" + (s.external_sources_enabled ? t("publicSourcesOn") : t("publicSourcesOff")) + "</p>" +
           "<p>" +
           t("memory") +
           "</p>" +
@@ -987,12 +1039,14 @@ ${ui.js}
                 [...o.evidence, ...o.mvp_scope]
                   .map((x) => "<p>" + esc(x) + "</p>")
                   .join("") +
+                "<h3>" + t("publicWeb") + "</h3>" + citationList(o.citations) +
                 "</details>" +
                 (o.stress_test
                   ? '<aside class="card"><h2>' +
                     t("stress") +
                     "</h2>" +
                     Object.entries(o.stress_test)
+                      .filter(([k]) => k !== "citations")
                       .map(
                         ([k, v]) =>
                           "<b>" +
@@ -1004,6 +1058,8 @@ ${ui.js}
                             .join(""),
                       )
                       .join("") +
+                    "<h3>" + t("publicWeb") + "</h3>" +
+                    citationList(o.stress_test.citations || o.citations) +
                     "</aside>"
                   : "") +
                 (canEdit()
@@ -1071,6 +1127,9 @@ ${ui.js}
         auth: ["submitting"],
         waitlist: ["sending", "requestSent"],
         run: ["running"],
+        feeds: ["saving", "saved"],
+        feedsValidate: ["saving", "saved"],
+        feedsSheet: ["saving", "saved"],
         settings: ["saving", "saved"],
         plan: ["saving", "saved"],
         share: ["sharingProject", "projectShared"],
@@ -1224,8 +1283,18 @@ ${ui.js}
           await page(1, run.id);
           const count = run.opportunity_ids.length;
           $("#runResult").innerHTML = strip("success", ready,
-            (count === 1 ? t("idea") : t("ideas", { count })) + " · " + dateTime(run.created_at));
+            (count === 1 ? t("idea") : t("ideas", { count })) + " · " + dateTime(run.created_at) +
+            (run.feed_notes || []).map((note) => " · " + note.text).join(""));
           return;
+        }
+        if (form.id === "feeds" || form.id === "feedsValidate" || form.id === "feedsSheet") {
+          const { settings } = await api("settings", {
+            external_sources_enabled: data.has("external_sources_enabled"),
+            external_sources: Object.fromEntries(sourceIds.map((name) => [name, data.has(name)])),
+          }, "PATCH");
+          notice(t("saved"));
+          paintFeedForm(form, settings);
+          return BlastoUI.setFormDirty(form, "saved");
         }
         if (form.id === "settings") {
           await api(
@@ -1236,6 +1305,8 @@ ${ui.js}
               trust_bot_id: b.trust_bot_id,
               vibe_url: b.vibe_url,
               email_notifications: data.has("notify"),
+              external_sources_enabled: data.has("external_sources_enabled"),
+              external_sources: Object.fromEntries(sourceIds.map((name) => [name, data.has(name)])),
             },
             "PATCH",
           );
@@ -1275,7 +1346,7 @@ ${ui.js}
           .catch(report)
           .finally(() => (button.disabled = false));
       };
-      const keepsEdits = (form) => canEdit() && ["settings", "plan"].includes(form?.id);
+      const keepsEdits = (form) => canEdit() && ["settings", "plan", "feeds", "feedsValidate", "feedsSheet"].includes(form?.id);
       document.oninput = (e) => {
         if (keepsEdits(e.target.form)) BlastoUI.setFormDirty(e.target.form, true);
       };

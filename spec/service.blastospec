@@ -42,7 +42,7 @@
     "api": {
       "GET /api/app-switcher": "Preserve canonical product names in both languages. Localize the switcher_* strings, including the short app descriptions, with branding app-switcher-v1 copy and formal Spanish.",
       "GET /api/auth/me": "locale is the effective language. user.preferred_language is optional.",
-      "GET /api/settings": "settings.locale is effective. settings.preferred_language is the optional saved account preference.",
+      "GET /api/settings": "settings.locale is effective. settings.preferred_language is the optional saved account preference. Public feed labels are UI copy. Feed notes use localized catalog strings.",
       "PATCH /api/settings": "Accept optional preferred_language or locale alias. Normalize supported regional tags and reject unsupported preferences with 400.",
       "GET /api/help/docs": "Use lang, saved preference, Accept-Language, then en. Both bundled catalogs share stable article IDs.",
       "POST /api/help/ask": "Use language, saved preference, Accept-Language, then en for retrieval, citations and fallback. Preserve role, platform and product values.",
@@ -57,9 +57,10 @@
       "blasto/auth.blasto": "credential reads the bearer token or session cookie. authStart validates each sign-in form and chooses its steps. liveSession, passwordMatches, available, resetPassword, newAccount and newSession decide sessions and accounts for src/auth.ts. invitePlan covers invitations.",
       "blasto/client.blasto": "Shapes waitlist forms, Admin signup replies, Core Help and research replies, license status, notices and mail for src/core_client.ts.",
       "blasto/help.blasto": "articleIds and the release stamp, folded-text BM25 ranking, conversation limits and the reply with citations for src/help.ts.",
-      "blasto/json.blasto": "Reads the packed facts from the host and writes answers, refusals and catalog copy references.",
+      "blasto/json.blasto": "Reads the packed facts from the host and writes answers, refusals and catalog copy references. compactJson strips formatting whitespace outside strings.",
       "blasto/licensing.blasto": "licenseConfig, checkIn, validManifest and grant decide the signed license, its offline grace, cache invalidation and the next check for src/licensing.ts. exempt keeps public icons and Sign out reachable during a suspension. suspended selects a safe signed renewal link and shapes the 402 lock screen or the retryable 503 response.",
       "blasto/origins.blasto": "Loopback, public origin, local CORS, cookie attributes, allowed service origins and which origin may receive a deployment token, for src/local.ts and src/core_client.ts.",
+      "blasto/feeds.blasto": "Opt-in gate, allowlisted public feed URLs, compact JSON parsers, citation shape, fair 24-item collection across enabled sources, Core citation fallback and partial-failure notes for src/feeds.ts and src/core_client.ts.",
       "blasto/research.blasto": "Prompts, input checks, projects, score cards, offline drafts, stress tests, worksheets and Markdown for src/research.ts.",
       "blasto/routes.blasto": "dispatch turns a method and path into one action for src/app.ts. admit, bodyCheck and gate apply origin, recovery, size, identity and role checks in order. problem and storageProblem shape errors. pageView and policy supply response headers. recovery and migration supply status to src/migrations.ts.",
       "blasto/scoring.blasto": "Lens profiles, artifact examples, weighted score, rank order, verdict and worksheet completion.",
@@ -227,6 +228,7 @@
     "workflow_bottlenecks",
     "regulatory_shifts",
     "offline_research",
+    "external_feeds",
     "pulse_score",
     "stress_test",
     "clarifying_prompts",
@@ -248,6 +250,13 @@
       "path": "/api/v1/ai/route",
       "notes": "Open-source core-safety (https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. It screens research prompts, including those from scheduled runs.",
       "fallback": "offline research",
+      "optional": true
+    },
+    {
+      "service": "public-web-feeds",
+      "hosts": ["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"],
+      "notes": "Off unless the workspace opts in. No paid API keys. Timeouts, size caps and 429 or 403 replies skip that source and keep the others.",
+      "fallback": "Blasto Core research, offline drafts and the manual worksheet",
       "optional": true
     },
     {
@@ -504,7 +513,8 @@
       "method": "POST",
       "path": "/api/research/runs",
       "authenticated": true,
-      "produces": "application/json"
+      "produces": "application/json",
+      "notes": "Public feed fetches run only after an explicit workspace opt-in. Default settings make zero outbound feed requests."
     },
     {
       "method": "GET",
@@ -615,7 +625,9 @@
       "produces": "application/json",
       "additional_fields": [
         "settings.help_connected",
-        "settings.trust_bot_id"
+        "settings.trust_bot_id",
+        "settings.external_sources_enabled",
+        "settings.external_sources"
       ]
     },
     {
@@ -625,11 +637,15 @@
       "produces": "application/json",
       "additional_fields": [
         "settings.help_connected",
-        "settings.trust_bot_id"
+        "settings.trust_bot_id",
+        "settings.external_sources_enabled",
+        "settings.external_sources"
       ],
       "optional_body": {
         "core_token": "Write-only personal Blasto Core token. Empty string disconnects. Changing core_url clears the previous token.",
-        "trust_bot_id": "Optional Core bot for automatic Pulse signals. Empty disables reporting. Bound to the personal connection."
+        "trust_bot_id": "Optional Core bot for automatic Pulse signals. Empty disables reporting. Bound to the personal connection.",
+        "external_sources_enabled": "Boolean. Default false. When false, Pulse makes no public feed requests.",
+        "external_sources": "Object of booleans for hacker_news, reddit, github and app_store. Each defaults to false."
       }
     },
     {
@@ -716,7 +732,7 @@
         "keywords"
       ],
       "snapshot": "blasto/help.blasto holds the release stamp and article IDs. src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json.",
-      "app_version": "2026-12-25.1"
+      "app_version": "2026-12-25.2"
     },
     {
       "method": "POST",

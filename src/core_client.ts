@@ -1,5 +1,5 @@
 import {
-  ask, bool, dict, either, errorStatus, copy, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts, yes,
+  ask, bool, dict, either, errorStatus, copy, list, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts, yes,
 } from "./blasto-runtime.ts";
 import { RulesFailure } from "./failure.ts";
 import type { HelpRequest } from "./help.ts";
@@ -11,6 +11,7 @@ import {
   type Config,
   type EmailNotice,
   type LicenseStatus,
+  type PublicCitation,
   type ResearchInput,
   type Settings,
   type VibeHandoffBundle,
@@ -74,6 +75,7 @@ function refuse({ error }: { error: { status: number; code: string; retry?: stri
 }
 const task = object({
   api_version: oneOf("1"), task: oneOf("pulse.research"), locale: oneOf("en", "es"), model: str, input: dict,
+  public_evidence: maybe(list(dict)),
 });
 const done = object({ done: yes });
 const pending = object({ request: object({ id: str, status: oneOf("pending") }) });
@@ -141,13 +143,13 @@ export class Client {
       answer: str, ai_configured: yes, provider: nullable(str), model: nullable(str),
     })));
   }
-  async research(r: ResearchInput, workspace: string, s: Settings, lang: Language) {
+  async research(r: ResearchInput, workspace: string, s: Settings, lang: Language, evidence: PublicCitation[] = []) {
     let incident: "error" | "invariant" | undefined;
     if (s.core_url) {
       let status = 0;
       let body: any;
       try {
-        const payload = ask("client.task", { data: pack(r), input: r, lang }, task);
+        const payload = ask("client.task", { data: pack(r), input: r, lang, evidence }, task);
         const response = await serviceRequest(
           s.core_url, "/api/v1/ai/route", this.env.CORE_API_TOKEN, payload, false, this.env.CORE_URL ?? "");
         status = response.status;
@@ -163,7 +165,9 @@ export class Client {
         try {
           return {
             source: "core" as const, incident: undefined,
-            items: items.map((item: Body) => opportunity(item, workspace, undefined, lang)),
+            items: items.map((item: Body) => opportunity(
+              ask("feeds.core", { item: pack(item), evidence }, dict), workspace, undefined, lang,
+            )),
           };
         } catch (error) {
           if (error instanceof RulesFailure) throw error;
@@ -172,7 +176,7 @@ export class Client {
       incident = plan.incident;
       console.warn("Blasto Core unavailable. Using offline research.");
     }
-    return { source: "offline" as const, incident, items: generate(r, workspace, lang) };
+    return { source: "offline" as const, incident, items: generate(r, workspace, lang, evidence) };
   }
   async send(bundle: VibeHandoffBundle, s: Settings) {
     if (!ask("workspace.vibe", { settings: pack(s) }, bool)) return { sent: false, bundle };
