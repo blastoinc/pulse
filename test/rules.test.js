@@ -286,7 +286,10 @@ test("a suspension leaves only public icons and Sign out reachable", async t => 
   const page = await send("GET", "/");
   assert.equal(page.status, 402);
   assert.match(page.headers.get("Content-Security-Policy"), /img-src 'self'; connect-src 'self'; frame-ancestors 'none'$/);
-  assert.match(await page.text(), /"web_url":"https:\/\/command\.dev\.blasto\.dev"/);
+  // The visitor is signed out, so the page falls back to every app for its environment.
+  const html = await page.text();
+  assert.match(html, /apps: listApps\(\{"current_app":"pulse","revision":\d+,"entitled_apps":\[\]\}\?\.entitled_apps\)/);
+  assert.match(html, /data-blasto-app-switcher[\s\S]+data-blasto-app-list/);
 });
 
 test("every message chosen in Blasto exists in both languages", () => {

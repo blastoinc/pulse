@@ -221,8 +221,10 @@ export async function acceptBearer(db: SyncKvStorage, key: string, token: string
 
 // Endpoints
 
-export function skipSignIn(req: Request, env: Config, skip: boolean) {
-  return sessionCookie(req, env, SKIP_COOKIE, skip ? "1" : "", skip ? DAY_SECONDS : 0, true);
+/** The cookie that pauses silent checks after one finds the visitor signed out, or clears that pause. */
+export function silentWait(req: Request, env: Config, outcome: "signed_out" | "signed_in") {
+  const { value, age } = ask("sso.wait", { outcome }, object({ value: oneOf("", "1"), age: num }));
+  return sessionCookie(req, env, SKIP_COOKIE, value, age, true);
 }
 
 export async function startLogin(req: Request, env: Config, silent = false) {
@@ -239,8 +241,6 @@ export async function startLogin(req: Request, env: Config, silent = false) {
   });
   headers.append("Set-Cookie", sessionCookie(req, env, STATE_COOKIE,
     [state, nonce, verifier, ...(quiet ? ["none"] : [])].join("."), 300, true));
-  // Remember that a silent attempt already ran, so a later visit cannot loop.
-  if (quiet) headers.append("Set-Cookie", skipSignIn(req, env, true));
   return new Response(null, { status: 302, headers });
 }
 
@@ -258,7 +258,8 @@ export async function handleCallback(req: Request, db: SyncKvStorage, env: Confi
   if (plan.step === "quiet") {
     const headers = new Headers({ Location: "/", "Cache-Control": "no-store" });
     headers.append("Set-Cookie", sessionCookie(req, env, STATE_COOKIE, "", 0, true));
-    headers.append("Set-Cookie", skipSignIn(req, env, true));
+    // Core has answered, so the next page shows the sign-in card instead of asking again.
+    headers.append("Set-Cookie", silentWait(req, env, "signed_out"));
     return new Response(null, { status: 302, headers });
   }
   if (plan.step === "refuse") throw new Failure(plan.status, plan.error);
@@ -269,7 +270,7 @@ export async function handleCallback(req: Request, db: SyncKvStorage, env: Confi
   const headers = new Headers({ Location: "/", "Cache-Control": "no-store" });
   headers.append("Set-Cookie", sessionCookie(req, env, "pulse", token, DAY_SECONDS, true));
   headers.append("Set-Cookie", sessionCookie(req, env, STATE_COOKIE, "", 0, true));
-  headers.append("Set-Cookie", skipSignIn(req, env, false));
+  headers.append("Set-Cookie", silentWait(req, env, "signed_in"));
   return new Response(null, { status: 302, headers });
 }
 
@@ -304,6 +305,5 @@ export async function revokeAndLogout(db: SyncKvStorage, key: string, env: Confi
   return {
     ok: true,
     logout_url: ask("sso.logout", { core: coreOrigin(env), origin: publicOrigin(req) }, str),
-    skip: skipSignIn(req, env, true),
   };
 }

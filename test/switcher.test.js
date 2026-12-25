@@ -4,6 +4,10 @@ import { readFileSync } from "node:fs";
 import { KV } from "./adapter.js";
 const { appSwitcher } = await import("../src/switcher.ts");
 const { PulseApp } = await import("../src/app.ts");
+const { catalogs } = await import("../src/i18n/catalog.ts");
+const { switcherUI } = await import("../src/ui.switcher.ts");
+await import("../src/blasto-ui/blasto-ui.js"); // sets globalThis.BlastoUI
+const { BlastoUI } = globalThis;
 
 const ids = ["command-center", "core", "vibe", "pulse", "bots", "admin"];
 const names = ["Command Center", "Blasto Core", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"];
@@ -47,13 +51,31 @@ test("v1 switcher is canonical, unique and hashes only public fields", () => {
 
 test("signed products filter every switcher address source before hashing", () => {
   const grant = products => ({ verifiedManifest: () => ({ ...manifest, entitlements: { products } }) });
-  assert.deepEqual(visible(operator, grant(["pulse"])), ["pulse"]);
-  assert.deepEqual(visible(operator, grant([])), []);
-  assert.deepEqual(visible(operator, grant(["bots", "pulse", "unknown"])), ["pulse", "bots"]);
+  assert.deepEqual(visible(operator, grant(["pulse"])), ["pulse", "admin"]);
+  assert.deepEqual(visible(operator, grant(["bots", "pulse", "unknown"])), ["pulse", "bots", "admin"]);
   assert.deepEqual(visible({}, { verifiedManifest: () => ({ entitlements: { products: ["pulse"] } }),
-    CORE_URL: urls.core }, true, "https://pulse.blasto.dev/"), ["pulse"]);
+    CORE_URL: urls.core }, true, "https://pulse.blasto.dev/"), ["pulse", "admin"]);
   assert.notEqual(appSwitcher(grant(["pulse"]), operator, true).revision, appSwitcher(config, operator, true).revision);
   assert.deepEqual(visible({}, grant(["*"])), ids);
+});
+
+test("a license that never names Admin still lists it on production and development", () => {
+  const products = ["command-center", "core", "vibe", "pulse", "bots"];
+  const env = { verifiedManifest: () => ({ ...manifest, instance_urls: {}, entitlements: { products } }) };
+  for (const domain of ["blasto.dev", "dev.blasto.dev"]) {
+    const list = extra => appSwitcher({ ...env, ...extra }, {}, true, "https://pulse." + domain + "/").entitled_apps;
+    assert.deepEqual(list().map(app => app.id), ids);
+    assert.equal(list().at(-1).web_url, "https://admin." + domain);
+    assert.equal(list({ ADMIN_PUBLIC_URL: urls.admin }).at(-1).web_url, urls.admin);
+  }
+});
+
+test("a signed-out visitor gets no server list, whatever the license says", async () => {
+  for (const env of [config, {}, { verifiedManifest: () => ({ ...manifest, entitlements: { products: ["pulse"] } }) }])
+    assert.deepEqual(visible(undefined, env, true, "https://pulse.blasto.dev/"), []);
+  const app = new PulseApp(new KV(), config);
+  const page = await (await app.fetch(new Request("https://pulse.blasto.dev/"))).text();
+  assert.match(page, /const initialSwitcher = \{"current_app":"pulse","revision":\d+,"entitled_apps":\[\]\};/);
 });
 
 test("only configured origins survive, including strict opt-in loopback", () => {
@@ -136,69 +158,97 @@ test("authenticated Pulse API, account boundary and byte-identical public icons"
   assert.equal((await get("/repo-icons/unknown.svg")).status, 404);
 });
 
-test("foreground retries failures, logout discards pending results and suspension reloads billing", async () => {
+// Runs the page's switcher script with the real default list and a recorded kit controller.
+async function client(hostname, { initialSwitcher = null, lang = "en" } = {}) {
   const { runInNewContext } = await import("node:vm");
-  const { switcherUI } = await import("../src/ui.switcher.ts");
-  const events = {}, status = {};
-  const mark = {
-    innerHTML: "Pulse",
-    querySelector() { return { setAttribute() {}, querySelector() { return { querySelector() {} }; } }; },
-  };
-  let respond, reloads = 0, requests = 0;
+  const events = {}, elements = {}, replies = [];
+  const state = { reloads: 0, requests: 0, shown: null };
   const context = {
-    document: { addEventListener() {}, removeEventListener() {}, activeElement: null },
-    $: key => key === "#switcher" ? mark : key === "#sheetApps" ? null : status,
-    t: key => key, esc: value => String(value ?? ""),
+    document: { addEventListener() {} }, lang, initialSwitcher,
+    $: key => elements[key] ??= {},
+    t: key => catalogs[lang][key], esc: value => String(value ?? ""),
     addEventListener: (name, fn) => { events[name] = fn; },
-    fetch: () => { requests++; return new Promise(resolve => { respond = resolve; }); },
-    location: { reload() { reloads++; }, hostname: "pulse.example.org", assign() {} },
-    initialSwitcher: null,
+    fetch: () => { state.requests++; return new Promise((resolve, reject) => replies.push({ resolve, reject })); },
+    location: { reload() { state.reloads++; }, hostname, assign() {} },
+    BlastoUI: {
+      getDefaultApps: () => BlastoUI.getDefaultApps({ hostname, lang }),
+      initAppSwitcher(opts) {
+        state.shown = opts.apps;
+        return { apps: opts.apps, update(next) { state.shown = next.apps; }, close() {} };
+      },
+    },
   };
   const ui = runInNewContext(switcherUI + "\nswitcher", context);
-  const tick = () => new Promise(resolve => setImmediate(resolve));
-  ui.reset({ id: "first" });
-  respond({ status: 503 });
-  await tick();
-  assert.equal(status.textContent, "switcher_error");
-  events.focus();
-  assert.equal(requests, 2);
-  ui.reset();
-  respond({ status: 402 });
-  await tick();
-  assert.equal(reloads, 0);
-  events.focus();
-  assert.equal(requests, 2);
-  ui.reset({ id: "next" });
-  respond({ status: 402 });
-  await tick();
-  assert.equal(reloads, 1);
-  assert.match(mark.innerHTML, /app-grid/);
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  return {
+    ui, events, state, status: () => elements["#switcher-status"].textContent,
+    reply: async value => { replies.shift().resolve(value); await settle(); },
+    fail: async () => { replies.shift().reject(new TypeError("offline")); await settle(); },
+  };
+}
+const served = apps => ({ ok: true, status: 200, json: async () => ({ switcher: { current_app: "pulse", revision: apps.length, entitled_apps: apps } }) });
+const environments = { "pulse.blasto.dev": "blasto.dev", "pulse.dev.blasto.dev": "dev.blasto.dev" };
+const siblings = domain => ["command", "core", "vibe", "pulse", "bots", "admin"].map(name => "https://" + name + "." + domain);
+
+test("signed out, 401, offline and empty lists show all six apps for the environment", async () => {
+  for (const [hostname, domain] of Object.entries(environments)) for (const lang of ["en", "es"]) {
+    const page = await client(hostname, { lang });
+    const full = label => {
+      assert.deepEqual(page.state.shown.map(app => app.id), ids, label);
+      assert.deepEqual(page.state.shown.map(app => app.name), names, label);
+      assert.deepEqual(page.state.shown.map(app => app.web_url), siblings(domain), label);
+      assert.ok(page.state.shown.every(app => app.description === catalogs[lang]["switcher_desc_" + app.id.replace("-", "_")]), label);
+    };
+    full("signed out");
+    const one = [{ id: "pulse", name: "Blasto Pulse", web_url: "https://pulse.customer.test" }];
+    for (const [label, outcome] of [
+      ["401", () => page.reply({ ok: false, status: 401 })],
+      ["offline", () => page.fail()],
+      ["503", () => page.reply({ ok: false, status: 503 })],
+      ["empty", () => page.reply(served([]))],
+    ]) {
+      page.ui.reset({ id: "user" });
+      await outcome();
+      full(label);
+      page.ui.reset();
+      full(label + " then signed out");
+    }
+    // A single cached app never survives a failed refresh, and signing out drops the account's list.
+    page.ui.reset({ id: "user" });
+    await page.reply(served(one));
+    page.events["entitlements-changed"]();
+    await page.fail();
+    full("cached app");
+    page.ui.reset({ id: "user" });
+    await page.reply(served([...one, { id: "bots", name: "Blasto Bots", web_url: "https://bots.customer.test" }]));
+    assert.deepEqual(page.state.shown.map(app => app.web_url), ["https://pulse.customer.test", "https://bots.customer.test"]);
+    page.events["entitlements-changed"]();
+    await page.fail();
+    assert.equal(page.state.shown.length, 2, "an outage keeps the account's own list");
+    page.ui.reset();
+    full("signed out again");
+  }
 });
 
-test("client hostname resolution follows dev, prod and localhost defaults", async () => {
-  const { runInNewContext } = await import("node:vm");
-  const { switcherUI } = await import("../src/ui.switcher.ts");
-  const context = {
-    document: { addEventListener() {}, removeEventListener() {} },
-    $: () => ({ innerHTML: "", querySelector() { return { setAttribute() {}, querySelector() { return { querySelector() {} }; } }; } }),
-    t: key => key, esc: value => String(value ?? ""),
-    addEventListener() {},
-    location: { hostname: "localhost", reload() {}, assign() {} },
-    initialSwitcher: null,
-  };
-  const ui = runInNewContext(switcherUI + "\nswitcher", context);
-  assert.equal(ui.switcherSuffix("pulse.dev.blasto.dev"), ".dev.blasto.dev");
-  assert.equal(ui.switcherSuffix("vibe.blasto.dev"), ".blasto.dev");
-  assert.equal(ui.switcherSuffix("localhost"), ".blasto.dev");
-  assert.equal(ui.switcherSuffix("127.0.0.1"), ".blasto.dev");
-  assert.equal(ui.switcherSuffix("evilblasto.dev"), "");
-  assert.equal(ui.siblingUrl("command-center", "pulse.dev.blasto.dev"), "https://command.dev.blasto.dev");
-  assert.equal(ui.siblingUrl("bots", "localhost"), "https://bots.blasto.dev");
-  assert.equal(ui.siblingUrl("admin", "admin.blasto.dev"), "https://admin.blasto.dev");
-  assert.equal(ui.siblingUrl("vibe", "evilblasto.dev"), "");
-  context.location.hostname = "pulse.dev.blasto.dev";
-  assert.equal(ui.hostedUrl({ id: "core", web_url: "https://core.blasto.dev" }), "https://core.blasto.dev");
-  assert.equal(ui.hostedUrl({ id: "vibe", web_url: "https://vibe.customer.test" }), "https://vibe.customer.test");
-  assert.equal(ui.hostedUrl({ id: "bots", web_url: "https://bots.dev.blasto.dev" }), "https://bots.dev.blasto.dev");
-  assert.equal(ui.hostedUrl({ id: "admin" }), "https://admin.dev.blasto.dev");
+test("the catalogs carry the same app descriptions as the shared kit", () => {
+  for (const lang of ["en", "es"])
+    for (const app of BlastoUI.getDefaultApps({ lang }))
+      assert.equal(catalogs[lang]["switcher_desc_" + app.id.replace("-", "_")], app.description);
+});
+
+test("foreground retries failures, logout discards pending results and suspension reloads billing", async () => {
+  const page = await client("pulse.example.org");
+  page.ui.reset({ id: "first" });
+  await page.reply({ status: 503 });
+  assert.equal(page.status(), "Unable to load apps. Please try again.");
+  page.events.focus();
+  assert.equal(page.state.requests, 2);
+  page.ui.reset();
+  await page.reply({ status: 402 });
+  assert.equal(page.state.reloads, 0);
+  page.events.focus();
+  assert.equal(page.state.requests, 2);
+  page.ui.reset({ id: "next" });
+  await page.reply({ status: 402 });
+  assert.equal(page.state.reloads, 1);
 });

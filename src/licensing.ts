@@ -190,7 +190,7 @@ export class License {
       }, denial);
       const init = { status: "status" in answer ? answer.status : 402, headers: answer.headers };
       if (!("body" in answer)) {
-        const switcher = appSwitcher({ ...this.env, verifiedManifest: () => manifest }, undefined, !!coreOrigin(this.env), req.url);
+        const switcher = appSwitcher({ ...this.env, verifiedManifest: () => manifest }, user, !!coreOrigin(this.env), req.url);
         return new Response(billing(lang, answer.renew, nonce, preferred, !!user, switcher), init);
       }
       return Response.json(Object.fromEntries(

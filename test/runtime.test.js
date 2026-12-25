@@ -12,6 +12,8 @@ const { disk, s3 } = await import("../src/adapters/object-storage.ts");
 const { smtp } = await import("../src/adapters/email.ts");
 const { runtime } = await import("../src/runtime.ts");
 const { verify } = await import("../src/licensing.ts");
+await import("../src/blasto-ui/blasto-ui.js"); // sets globalThis.BlastoUI
+const { getDefaultApps } = globalThis.BlastoUI;
 const { PulseApp } = await import("../src/app.ts");
 
 const [major, minor] = process.versions.node.split(".").map(Number);
@@ -212,24 +214,26 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
     assert.ok(html.indexOf(`<script nonce=`) < html.indexOf("<style>"), "theme snippet runs before any styles");
     const script = [...html.matchAll(/<script nonce="[^"]+">([\s\S]+?)<\/script>/g)].at(-1)[1];
     for (const theme of ["light", "dark"]) {
-      const link = {}, text = {}, root = { lang: "en", style: {} };
+      const node = data => ({ dataset: data });
+      const link = node({ text: "billing.renew" }), menu = node({ label: "menu" }), logout = {}, root = { lang: "en" };
+      let shown;
       runInNewContext(script, {
+        BlastoUI: { getDefaultApps, initNavSheet() {}, initAppSwitcher(opts) { shown = opts; } },
         document: {
           documentElement: root,
-          createElement() {
-            return { className: "", hidden: false, innerHTML: "", textContent: "",
-              querySelector() { return { textContent: "", setAttribute() {}, innerHTML: "", children: [] }; } };
-          },
-          querySelector: key => key === "a" ? link : key === "#logout" || String(key).includes("switcher")
-            ? { textContent: "", setAttribute() {}, appendChild() {}, contains() { return false; }, querySelector() { return { textContent: "", setAttribute() {}, innerHTML: "", children: [] }; } }
-            : text,
-          addEventListener() {},
+          querySelector: () => logout,
+          querySelectorAll: key => key === "[data-text]" ? [link] : [menu],
         },
         localStorage: { theme, locale: lang },
         location: { hostname: "localhost", assign() {}, href: "" },
       });
       assert.equal(root.lang, lang);
       assert.equal(link.textContent, lang === "es" ? "Renovar licencia" : "Renew license");
+      assert.equal(menu.ariaLabel, lang === "es" ? "Menú" : "Menu");
+      assert.equal(logout.textContent, lang === "es" ? "Cerrar sesión" : "Sign out");
+      assert.equal(shown.lang, lang);
+      assert.equal(shown.apps.length, 6);
+      assert.equal(shown.apps[5].description, lang === "es" ? "Administre licencias y facturación" : "Manage licenses and billing");
     }
   }
   result = issue("active", { instance_urls: { pulse: "https://pulse.test", bots: "https://bots.test" } });
@@ -250,7 +254,8 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
   const apps = await serve(new Request("http://localhost/api/app-switcher", {
     headers: { Authorization: "Bearer " + token },
   }));
-  assert.deepEqual((await apps.json()).switcher.entitled_apps.map(app => app.web_url), ["https://pulse.test"]);
+  assert.deepEqual((await apps.json()).switcher.entitled_apps.map(app => app.web_url),
+    ["https://pulse.test", "https://admin.blasto.dev"]);
   const active = result;
   let checks = 0;
   globalThis.fetch.mock.mockImplementation(async () =>

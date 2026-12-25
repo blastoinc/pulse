@@ -1,7 +1,7 @@
 import {
   ask, bool, list, mapOf, nullable, num, object, oneOf, pack, str, urlFacts,
 } from "./blasto-runtime.ts";
-import type { Config, Session } from "./types.ts";
+import type { Config, Session, User } from "./types.ts";
 import icons from "./icons.json" with { type: "json" };
 
 // The rules in blasto/switcher.blasto choose the apps, their order and their addresses.
@@ -23,8 +23,8 @@ export function appIcon(path: string) {
   return id ? new Response(icons[id], { headers }) : new Response(null, { status: 404 });
 }
 
-/** Licensed Blasto apps with safe addresses. The session never changes the list. */
-export function appSwitcher(env: Config, _session: Session | undefined, sso: boolean, requestUrl?: string) {
+/** The apps for a signed-in viewer. Without one the list is empty, and the page shows its default apps. */
+export function appSwitcher(env: Config, viewer: Session | User | undefined, sso: boolean, requestUrl?: string) {
   const { COMMAND_CENTER_URL, CORE_URL, CORE_SSO_URL, VIBE_URL, PULSE_URL, BOTS_URL, ADMIN_PUBLIC_URL } = env;
   const manifest = env.verifiedManifest?.();
   const found = ask("switcher.addresses", {
@@ -34,6 +34,6 @@ export function appSwitcher(env: Config, _session: Session | undefined, sso: boo
   const urls = Object.fromEntries(Object.entries(found).map(([id, all]) =>
     [id, all.map(url => ({ ...urlFacts(url), ...pack({ written: url }) }))]));
   return ask("switcher.view", {
-    sso, urls: pack(urls), local: env.BLASTO_LOCAL_MODE, signed: !!manifest, products: manifest?.entitlements?.products,
+    sso, viewer: !!viewer, urls: pack(urls), local: env.BLASTO_LOCAL_MODE, signed: !!manifest, products: manifest?.entitlements?.products,
   }, view);
 }

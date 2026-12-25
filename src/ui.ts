@@ -1,5 +1,5 @@
-import { switcherStyle, switcherUI } from "./ui.switcher.ts";
-import { style } from "./ui.style.ts";
+import { quickJumpStyle, switcherList, switcherUI } from "./ui.switcher.ts";
+import { headerStyle, style } from "./ui.style.ts";
 import { trustUI } from "./ui.trust.ts";
 // Generated from src/blasto-ui by scripts/sync-ui.js.
 import ui from "./blasto-ui.json" with { type: "json" };
@@ -8,6 +8,27 @@ import type { Language } from "./i18n/languages.ts";
 import { normalizeLanguage } from "./ui.locale.ts";
 import { INTL_LOCALES } from "./i18n/locale-format.ts";
 import { formatLocalized } from "./i18n/datetime.ts";
+
+type Translate = (key: string) => string;
+
+/** The shared Blasto header. Below 768px the kit shows the menu button in place of the app switcher. */
+const topbar = (t: Translate, actions: string, signedIn = false) => `<header class="blasto-topbar">
+      <button id="menu" type="button" class="icon-btn blasto-topbar-menu" aria-controls="navSheet" aria-expanded="false" data-label="menu" aria-label="${t("menu")}">☰</button>
+      <div class="blasto-app-switcher"><button type="button" class="blasto-app-switcher-btn" data-blasto-app-switcher data-label="switcher_aria_label" aria-label="${t("switcher_aria_label")}"></button></div>
+      <a class="blasto-topbar-brand" href="/"><img src="/repo-icons/pulse.svg" alt=""><span class="blasto-topbar-name">Blasto Pulse</span></a>
+      <span id="pageTitle" class="blasto-topbar-title"></span>
+      <span class="blasto-topbar-spacer"></span>
+      <div class="blasto-topbar-actions">${actions}</div>
+      <div class="blasto-topbar-account"><button id="logout" type="button" data-action="logout" class="btn btn-secondary"${signedIn ? "" : " hidden"}>${t("logout")}</button></div>
+      <div id="logoutError" class="action-error" role="alert" hidden></div>
+    </header>`;
+
+/** The mobile menu. It always starts with the same apps as the switcher. */
+const navSheet = (t: Translate, sections = "") => `<div class="blasto-nav-backdrop" hidden></div>
+    <div id="navSheet" class="blasto-nav-sheet" data-label="menu" aria-label="${t("menu")}" hidden>
+      <div class="sheet-head"><span data-text="menu">${t("menu")}</span><button type="button" class="icon-btn" data-blasto-nav-close data-label="closeMenu" aria-label="${t("closeMenu")}">✕</button></div>
+      <div data-blasto-app-list></div>${sections}
+    </div>`;
 
 export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoError = "", turnstileSiteKey = "", switcherPayload: unknown = null) {
   const t = (key: string) => translate(lang, key);
@@ -28,22 +49,15 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
     <style>${ui.css}</style>
     <style>
       ${style}
-      ${switcherStyle}
+      ${quickJumpStyle}
     </style>
   </head>
   <body>
-    <header class="blasto-topbar">
-      <div id="switcher"><button type="button" class="app-grid" aria-haspopup="menu" aria-expanded="false" aria-label="${t("switcher_aria_label")}"><svg class="grid" viewBox="0 0 18 18" aria-hidden="true"><circle cx="3" cy="3" r="1.6" fill="currentColor"/><circle cx="9" cy="3" r="1.6" fill="currentColor"/><circle cx="15" cy="3" r="1.6" fill="currentColor"/><circle cx="3" cy="9" r="1.6" fill="currentColor"/><circle cx="9" cy="9" r="1.6" fill="currentColor"/><circle cx="15" cy="9" r="1.6" fill="currentColor"/><circle cx="3" cy="15" r="1.6" fill="currentColor"/><circle cx="9" cy="15" r="1.6" fill="currentColor"/><circle cx="15" cy="15" r="1.6" fill="currentColor"/></svg></button></div>
-      <div id="switcher-status" role="status"></div>
-      <div class="blasto-topbar-nav">
-        <span id="pageTitle" class="topbar-title"></span>
+    ${topbar(t, `
         <select id="language" aria-label="${t("language")}">${languages}</select>
         <button id="theme" type="button" class="icon-btn" popovertarget="appearance" data-label="appearance" aria-label="${t("appearance")}">◐</button>
-        <button id="menu" type="button" class="icon-btn" aria-controls="navSheet" aria-expanded="false" data-label="menu" aria-label="${t("menu")}">☰</button>
-      </div>
-      <div id="logoutError" class="action-error" role="alert" hidden></div>
-      <button id="logout" type="button" data-action="logout" class="btn btn-secondary" hidden>${t("logout")}</button>
-    </header>
+      `)}
+    <div id="switcher-status" class="blasto-sr-only" role="status"></div>
     <div id="appearance" popover>
       <span class="eyebrow" data-text="appearance">${t("appearance")}</span>
       ${themeControl}
@@ -51,18 +65,22 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
     <nav class="wrap" data-label="pages" aria-label="${t("pages")}"></nav>
     <main></main>
     <footer>${t("footer")}</footer>
-    <div class="blasto-nav-backdrop" hidden></div>
-    <div id="navSheet" class="blasto-nav-sheet" data-label="menu" aria-label="${t("menu")}" hidden>
-      <div class="sheet-head"><span data-text="menu">${t("menu")}</span><button type="button" class="icon-btn" data-blasto-nav-close data-label="closeMenu" aria-label="${t("closeMenu")}">✕</button></div>
-      <div id="sheetApps" class="sheet-section"></div>
+    ${navSheet(t, `
       <div id="sheetPages" class="sheet-section"></div>
       <div class="sheet-section">
         <span class="eyebrow" data-text="appearance">${t("appearance")}</span>
         ${themeControl}
         <label><span data-text="language">${t("language")}</span><select id="sheetLanguage">${languages}</select></label>
       </div>
-      <div id="sheetAccount" class="sheet-section"></div>
-    </div>
+      <div id="sheetAccount" class="sheet-section"></div>`)}
+    <dialog id="quickJump" data-label="switcher_menu_label" aria-label="${t("switcher_menu_label")}">
+      <div class="search">
+        <svg width="16" height="16" aria-hidden="true" stroke="currentColor" fill="none"><circle cx="6" cy="6" r="5"/><path d="M10 10l5 5"/></svg>
+        <input role="combobox" aria-expanded="true" aria-controls="quickJumpApps" aria-autocomplete="list" data-label="switcher_search_placeholder" aria-label="${t("switcher_search_placeholder")}"><kbd>${"Esc"}</kbd>
+      </div>
+      <div id="quickJumpApps" role="listbox" data-label="switcher_menu_label" aria-label="${t("switcher_menu_label")}"></div>
+      <div aria-live="polite"></div>
+    </dialog>
     <script>
 ${ui.js}
     </script>
@@ -1410,76 +1428,51 @@ ${ui.js}
 }
 
 export function billing(lang: Language, renewUrl: string, nonce: string, preferred?: Language, signedIn = false, switcherPayload: unknown = null) {
-  const labels = (language: Language) => ["title", "billing.lock", "billing.renew", "logout", "switcher_aria_label", "switcher_menu_label",
-    "switcher_desc_command_center", "switcher_desc_core", "switcher_desc_vibe", "switcher_desc_pulse", "switcher_desc_bots", "switcher_desc_admin"]
-    .map(key => translate(language, key));
+  const labels = (language: Language) => Object.fromEntries(["title", "billing.lock", "billing.renew", "logout", "menu", "closeMenu",
+    "switcher_aria_label", "switcher_desc_command_center", "switcher_desc_core", "switcher_desc_vibe", "switcher_desc_pulse",
+    "switcher_desc_bots", "switcher_desc_admin"].map(key => [key, translate(language, key)]));
   const copy = JSON.stringify({ en: labels("en"), es: labels("es") }).replaceAll("<", "\\u003c");
   const payload = JSON.stringify(switcherPayload).replaceAll("<", "\\u003c");
+  const t = (key: string) => translate(lang, key);
   return `<!doctype html>
 <html lang="${lang}" dir="ltr" data-module="pulse" data-blasto-module="pulse">
 <head>
 ${ui.head.replace("<script>", `<script nonce="${nonce}">`)}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>${translate(lang, "title")}</title>
+<title>${t("title")}</title>
 <style>${ui.css}</style>
 <style>
-:root { --blasto-topbar-h: 56px; }
 body { margin: 0; }
-.blasto-topbar-nav { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; }
-#logout { margin-left: auto; padding-inline: 10px; }
-${switcherStyle}
+${headerStyle}
 main { max-width: 32rem; margin: 18vh auto; padding: 0 16px; }
 h1 { margin: 0 0 14px; }
 p { margin: 0 0 20px; }
 </style>
 </head>
 <body>
-<header class="blasto-topbar">
-  <div id="switcher"><button type="button" class="app-grid" aria-haspopup="menu" aria-expanded="false" aria-controls="blasto-app-switcher-menu" aria-label="${translate(lang, "switcher_aria_label")}"><svg class="grid" viewBox="0 0 18 18" aria-hidden="true"><circle cx="3" cy="3" r="1.6" fill="currentColor"/><circle cx="9" cy="3" r="1.6" fill="currentColor"/><circle cx="15" cy="3" r="1.6" fill="currentColor"/><circle cx="3" cy="9" r="1.6" fill="currentColor"/><circle cx="9" cy="9" r="1.6" fill="currentColor"/><circle cx="15" cy="9" r="1.6" fill="currentColor"/><circle cx="3" cy="15" r="1.6" fill="currentColor"/><circle cx="9" cy="15" r="1.6" fill="currentColor"/><circle cx="15" cy="15" r="1.6" fill="currentColor"/></svg></button></div>
-  <div class="blasto-topbar-nav"></div>
-  <button id="logout" type="button" class="btn btn-secondary"${signedIn ? "" : " hidden"}>${translate(lang, "logout")}</button>
-</header>
-<main><div class="card"><h1 class="page-title">Blasto Pulse</h1><p>${translate(lang, "billing.lock")}</p>
-<a class="btn btn-primary" href="${renewUrl.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}">${translate(lang, "billing.renew")}</a></div></main>
+    ${topbar(t, "", signedIn)}
+<main><div class="card"><h1 class="page-title">Blasto Pulse</h1><p data-text="billing.lock">${t("billing.lock")}</p>
+<a class="btn btn-primary" data-text="billing.renew" href="${renewUrl.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}">${t("billing.renew")}</a></div></main>
+    ${navSheet(t)}
+<script nonce="${nonce}">
+${ui.js}
+</script>
 <script nonce="${nonce}">
   const root = document.documentElement;
   const normalize = ${normalizeLanguage};
   const language = ${JSON.stringify(preferred ?? null)} || normalize(localStorage.locale) || root.lang;
   const labels = ${copy}[language];
-  const switcher = ${payload};
+  const t = (key) => labels[key];
+  const listApps = ${switcherList};
   root.lang = language;
-  document.title = labels[0];
-  document.querySelector("p").textContent = labels[1];
-  document.querySelector("a").textContent = labels[2];
+  document.title = t("title");
+  for (const node of document.querySelectorAll("[data-text]")) node.textContent = t(node.dataset.text);
+  for (const node of document.querySelectorAll("[data-label]")) node.ariaLabel = t(node.dataset.label);
+  BlastoUI.initNavSheet();
+  BlastoUI.initAppSwitcher({ apps: listApps(${payload}?.entitled_apps), currentApp: "pulse", lang: language });
   const logout = document.querySelector("#logout");
-  logout.textContent = labels[3];
-  const trigger = document.querySelector("#switcher .app-grid");
-  trigger.setAttribute("aria-label", labels[4]);
-  const apps = switcher?.entitled_apps ?? [];
-  const menu = document.createElement("div");
-  menu.className = "popup panel";
-  menu.hidden = true;
-  menu.innerHTML = '<div class="label"></div><div id="blasto-app-switcher-menu" role="menu"></div>';
-  menu.querySelector(".label").textContent = labels[5];
-  menu.querySelector("[role=menu]").setAttribute("aria-label", labels[5]);
-  document.querySelector("#switcher").appendChild(menu);
-  const rows = menu.querySelector("[role=menu]");
-  const desc = { "command-center": labels[6], core: labels[7], vibe: labels[8], pulse: labels[9], bots: labels[10], admin: labels[11] };
-  rows.innerHTML = apps.map(app => '<button type="button" class="app" role="menuitem"' +
-    (app.id === "pulse" ? ' aria-current="page"' : "") + '><img src="/repo-icons/' + app.id + '.svg" width="20" height="20" alt="">' +
-    '<span class="copy"><span>' + app.name + "</span><small>" + (desc[app.id] || "") + "</small></span></button>").join("");
-  function close() { menu.hidden = true; trigger.setAttribute("aria-expanded", "false"); }
-  trigger.onclick = () => {
-    menu.hidden = !menu.hidden;
-    trigger.setAttribute("aria-expanded", String(!menu.hidden));
-    if (!menu.hidden) rows.children[0]?.focus();
-  };
-  Array.from(rows.children).forEach((row, i) => {
-    row.onclick = () => { close(); if (apps[i].id !== "pulse") location.assign(apps[i].web_url); };
-  });
-  document.addEventListener("keydown", event => { if (event.key === "Escape") close(); });
-  document.addEventListener("click", event => { if (!document.querySelector("#switcher").contains(event.target)) close(); });
+  logout.textContent = t("logout");
   logout.onclick = async () => {
     const response = await fetch("/api/auth/logout", { method: "POST" });
     if (!response.ok) return;
