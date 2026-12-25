@@ -125,6 +125,7 @@ test("Core sign-in uses PKCE, links one account and starts a Lax session", async
   const cookies = response.headers.getSetCookie();
   assert.match(cookies[0], /^pulse=.*HttpOnly; SameSite=Lax; Max-Age=86400; Secure$/);
   assert.match(cookies[1], /^blasto_sso_state=;.*Max-Age=0/);
+  assert.match(cookies[2], /^blasto_sso_skip=;.*Max-Age=0/);
 
   const session = cookies[0].split(";")[0];
   const { user } = await call("auth/me", { cookie: session });
@@ -438,7 +439,7 @@ test("the sign-in page offers Core and signs out everywhere in both languages an
       assert.doesNotMatch(page, /<form/);
     }
   }
-  const viewer = await open(await (await request("/")).text(), token);
+  const viewer = await open(await (await request("/", { cookie: "pulse=" + token })).text(), token);
   assert.ok(viewer.elements.main.innerHTML.includes(translate("en", "readOnly")));
   assert.doesNotMatch(viewer.elements.main.innerHTML, /id="run"/);
   assert.equal(viewer.elements["#logout"].hidden, false);
@@ -446,6 +447,114 @@ test("the sign-in page offers Core and signs out everywhere in both languages an
   await viewer.context.click({ action: "logout" });
   assert.equal(viewer.elements["#logout"].hidden, true);
   assert.equal(viewer.location.href, core + "/logout?post_logout_redirect_uri=" + encodeURIComponent(base + "/"));
+});
+
+test("a live Pulse session loads the app and a missing session starts one silent Core check", async (t) => {
+  const { app, request, signIn, login } = fixture(t);
+  const guest = await request("/");
+  assert.equal(guest.status, 302);
+  const guestUrl = new URL(guest.headers.get("Location"));
+  assert.equal(guestUrl.origin + guestUrl.pathname, core + "/authorize");
+  assert.equal(guestUrl.searchParams.get("prompt"), "none");
+  assert.equal(guest.headers.get("Content-Type"), null);
+
+  const silent = await request("/api/auth/sso/login?prompt=none");
+  assert.equal(silent.status, 302);
+  const silentUrl = new URL(silent.headers.get("Location"));
+  assert.equal(silentUrl.origin + silentUrl.pathname, core + "/authorize");
+  assert.equal(silentUrl.searchParams.get("prompt"), "none");
+  const silentCookies = silent.headers.getSetCookie();
+  assert.match(silentCookies[0], /^blasto_sso_state=.*\.none; Path=\/; HttpOnly; SameSite=Lax; Max-Age=300; Secure$/);
+  assert.match(silentCookies[1], /^blasto_sso_skip=1; Path=\/; HttpOnly; SameSite=Lax; Max-Age=86400; Secure$/);
+
+  const cookie = await signIn();
+  const signed = await request("/", { cookie });
+  assert.equal(signed.status, 200);
+  const html = await signed.text();
+  assert.match(html, /ssoLogin = "\/api\/auth\/sso\/login"/);
+  const { token } = await login();
+  assert.equal((await request("/", { cookie: "pulse=" + token })).status, 200);
+
+  async function open(page, session) {
+    const elements = {}, location = { hash: "", search: "", href: base + "/" };
+    const context = {
+      window: { addEventListener() {} }, history: { replaceState() {} }, location, scrollTo() {},
+      navigator: { languages: ["en"], language: "en" }, localStorage: { theme: "light" },
+      sessionStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      document: {
+        getElementById() { return null; },
+        querySelector: (key) => (elements[key] ??= { value: "" }),
+        documentElement: { classList: { toggle() {} } },
+      },
+      fetch: (path, options) => app.fetch(new Request(base + path, {
+        ...options, headers: { ...options.headers, Cookie: session },
+      })),
+    };
+    await runPage(page, context);
+    return { elements };
+  }
+  const loaded = await open(html, cookie);
+  assert.equal(loaded.elements["#logout"].hidden, false);
+  assert.doesNotMatch(loaded.elements.main.innerHTML, /ssoLogin|Sign in with Blasto Core|class="card login"/);
+});
+
+test("silent Core login_required, sign-out and a spent silent attempt show the sign-in card", async (t) => {
+  const { app, request, begin, signIn } = fixture(t);
+  const started = await request("/api/auth/sso/login?prompt=none");
+  const stateCookie = started.headers.getSetCookie()[0].split(";")[0];
+  const state = new URL(started.headers.get("Location")).searchParams.get("state");
+  const quiet = await request("/api/auth/sso/callback?error=login_required&state=" + state, { cookie: stateCookie });
+  assert.equal(quiet.status, 302);
+  assert.equal(quiet.headers.get("Location"), "/");
+  const skip = quiet.headers.getSetCookie().find((c) => c.startsWith("blasto_sso_skip=")).split(";")[0];
+  const card = await request("/", { cookie: skip });
+  assert.equal(card.status, 200);
+  const page = await card.text();
+  assert.match(page, /ssoLogin = "\/api\/auth\/sso\/login"/);
+  assert.doesNotMatch(page, /ssoError = "sso/);
+
+  const again = await request("/", { cookie: skip });
+  assert.equal(again.status, 200);
+
+  const cookie = await signIn();
+  const logout = await request("/api/auth/logout", { cookie, data: {} });
+  assert.equal(logout.status, 200);
+  const after = logout.headers.getSetCookie();
+  assert.match(after[0], /^pulse=;.*Max-Age=0/);
+  assert.match(after[1], /^blasto_sso_skip=1;/);
+  const loggedOut = await request("/", { cookie: "blasto_sso_skip=1" });
+  assert.equal(loggedOut.status, 200);
+  assert.match(await loggedOut.text(), /ssoLogin = "\/api\/auth\/sso\/login"/);
+
+  const deniedStart = await begin();
+  const denied = await request("/api/auth/sso/callback?error=access_denied&state=" + deniedStart.params.state, {
+    cookie: deniedStart.cookie,
+  });
+  assert.equal(denied.status, 403);
+  assert.match(await denied.text(), /ssoError = "ssoDenied"/);
+  assert.ok(denied.headers.getSetCookie().some((c) => c.startsWith("blasto_sso_skip=1")));
+
+  async function open(html) {
+    const elements = {}, location = { hash: "", search: "", href: base + "/" };
+    const context = {
+      window: { addEventListener() {} }, history: { replaceState() {} }, location, scrollTo() {},
+      navigator: { languages: ["en"], language: "en" }, localStorage: { theme: "light" },
+      sessionStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+      document: {
+        getElementById() { return null; },
+        querySelector: (key) => (elements[key] ??= { value: "" }),
+        documentElement: { classList: { toggle() {} } },
+      },
+      fetch: (path, options) => app.fetch(new Request(base + path, {
+        ...options, headers: { ...options.headers, Cookie: skip },
+      })),
+    };
+    await runPage(html, context);
+    return { elements };
+  }
+  const guest = await open(page);
+  assert.equal(guest.elements["#logout"].hidden, true);
+  assert.ok(guest.elements.main.innerHTML.includes('href="/api/auth/sso/login">' + translate("en", "ssoLogin")));
 });
 
 test("switcher uses Core scopes and Admin permissions from the requesting session", async t => {

@@ -100,6 +100,8 @@ The first sign-in links an existing Pulse account with the same email or creates
 
 Pulse checks each session with Core at most every 15 seconds. Removed access stops working within that time. While Core is unreachable, authenticated requests return 503. Signing out revokes the Core session and opens the Core sign-out page, which ends the session in every app.
 
+When someone opens Pulse with a live Pulse session, the app loads and the sign-in card stays hidden. When there is no Pulse session, Pulse asks Core once with `prompt=none`. If Core already has a session, Pulse finishes sign-in and opens the app. If Core needs a sign-in, the person declined access, or that silent check already ran, Pulse shows the Sign in with Blasto Core card and does not repeat the silent check until a later successful sign-in.
+
 Older mobile and desktop apps can keep using `POST /api/auth/login`. Core checks the password. When Core requires a second factor, include `mfa_code`. This grant is refused while Core allows only SSO. Clients can also send a Core access token as the bearer token if it was issued to a client whose app is `pulse`.
 
 ## Service adapters

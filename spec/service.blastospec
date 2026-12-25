@@ -64,7 +64,7 @@
       "blasto/research.blasto": "Prompts, input checks, projects, score cards, offline drafts, stress tests, worksheets and Markdown for src/research.ts.",
       "blasto/routes.blasto": "dispatch turns a method and path into one action for src/app.ts. admit, bodyCheck and gate apply origin, recovery, size, identity and role checks in order. problem and storageProblem shape errors. pageView and policy supply response headers. recovery and migration supply status to src/migrations.ts.",
       "blasto/scoring.blasto": "Lens profiles, artifact examples, weighted score, rank order, verdict and worksheet completion.",
-      "blasto/sso.blasto": "Core token claims, introspection, role mapping, account linking, session checks, callback, password sign-in and back-channel logout for src/core-sso.ts.",
+      "blasto/sso.blasto": "Core token claims, introspection, role mapping, account linking, session checks, silent entry, callback, password sign-in and back-channel logout for src/core-sso.ts.",
       "blasto/switcher.blasto": "App names and settings, signed, configured and sibling addresses in order of preference, safe app origins, signed product filtering and the FNV-1a revision for src/switcher.ts.",
       "blasto/text.blasto": "Trimming, length limits, lists, cookies, URI encoding, numbers and dates that match API v1.",
       "blasto/theme.blasto": "Theme values, the shared cookie and the order of Core credentials for src/theme.ts.",
@@ -145,7 +145,7 @@
     "service_binding": "CORE (optional)",
     "contract": "identity_provider in blastoinc/core/spec/sso-broker.blasto.json",
     "app": "pulse",
-    "flow": "Authorization code with PKCE S256, state and nonce in the HttpOnly blasto_sso_state cookie for 300 seconds",
+    "flow": "Authorization code with PKCE S256, state and nonce in the HttpOnly blasto_sso_state cookie for 300 seconds. GET / with a live Pulse session serves the app. Without a Pulse session, Pulse starts one silent Core check with prompt=none unless the HttpOnly blasto_sso_skip cookie is set after sign-out, a failed or declined check, or a silent attempt that did not create a session. A successful callback clears that cookie. login_required from a silent check returns to the sign-in card.",
     "client_registration": {
       "redirect_uris": ["/api/auth/sso/callback"],
       "post_logout_redirect_uris": ["/"],
@@ -324,7 +324,7 @@
       "method": "GET",
       "path": "/",
       "authenticated": false,
-      "produces": "text/html"
+      "produces": "text/html, or 302 to Core /authorize with prompt=none when Core SSO is enabled, the request has no live Pulse session and blasto_sso_skip is unset"
     },
     {
       "method": "GET",
@@ -472,14 +472,14 @@
       "path": "/api/auth/sso/login",
       "authenticated": false,
       "requires": "CORE_SSO_URL",
-      "produces": "302 to Core /authorize"
+      "produces": "302 to Core /authorize. prompt=none requests a silent check and sets blasto_sso_skip"
     },
     {
       "method": "GET",
       "path": "/api/auth/sso/callback",
       "authenticated": false,
       "requires": "CORE_SSO_URL",
-      "produces": "302 to / or the sign-in page with status 400, 403, 409 or 503 and a prominent login error banner"
+      "produces": "302 to / after a session starts, 302 to / with blasto_sso_skip after a silent login_required reply, or the sign-in page with status 400, 403, 409 or 503 and a prominent login error banner"
     },
     {
       "method": "POST",
