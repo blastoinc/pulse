@@ -395,6 +395,15 @@ test("worksheet defaults, partial updates, Markdown and both Vibe modes", async 
   assert.match(bundle.markdown, /Ask ten clinics/);
   assert.equal(bundle.project.worksheets[0].completion_pct, 50);
 });
+test("handoff keeps the lenses and model recorded on a stored run", async () => {
+  const { call, setup, db } = fixture();
+  const token = await setup();
+  const { run, opportunities: [o] } = await call("research/runs", research, token, 201);
+  db.put("run:" + run.id, { ...db.get("run:" + run.id), model: "reasoning", lenses: ["pain_mining"] });
+  const { bundle } = await call("opportunities/" + o.id + "/send-to-vibe", {}, token);
+  assert.equal(bundle.project.research.model, "reasoning");
+  assert.deepEqual(bundle.project.research.lenses, ["pain_mining"]);
+});
 /** A signed-in owner with one opportunity, and a Vibe that gives the current reply. */
 async function vibe(t, env = {}) {
   const found = fixture({ VIBE_API_TOKEN: "vibe-secret", ...env });
@@ -606,6 +615,11 @@ test("embedded UI renders Discover and Opportunities and creates a worksheet", a
   assert.match(elements["#cards"].innerHTML, /Days 1/);
   await context.click({ action: "worksheet", key: o.id });
   assert.match(elements.main.innerHTML, /Export Markdown/);
+  elements.main.innerHTML += "UNSAVED-PLAN";
+  await context.click({ action: "stress", key: o.id });
+  assert.match(elements.main.innerHTML, /UNSAVED-PLAN/);
+  assert.match(elements.main.innerHTML, /id="plan"/);
+  assert.match(elements["#opportunity"].innerHTML, /Days 1/);
   await context.page(2);
   assert.match(elements.main.innerHTML, /The setup checklist is in Blasto Core/);
   const { formatDateTime } = await import("../src/i18n/datetime.ts");

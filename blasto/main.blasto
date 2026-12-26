@@ -144,6 +144,11 @@ test(answer("workspace.access", "{\"need\":\"\\\"own\\\"\",\"workspace\":\"\\\"w
 test(answer("workspace.access", "{\"need\":\"\\\"edit\\\"\",\"workspace\":\"\\\"w\\\"\",\"owner\":\"\\\"o\\\"\",\"role\":\"\\\"editor\\\"\"}") === "true");
 test(answer("workspace.settings", "{\"b\":\"{\\\"core_url\\\":\\\"\\\\\\\"https://c.dev\\\\\\\"\\\"}\",\"core_url\":\"{\\\"origin\\\":\\\"\\\\\\\"https://c.dev\\\\\\\"\\\",\\\"protocol\\\":\\\"\\\\\\\"https:\\\\\\\"\\\"}\",\"link\":\"{\\\"origin\\\":\\\"\\\\\\\"https://c.dev\\\\\\\"\\\",\\\"token\\\":\\\"\\\\\\\"t\\\\\\\"\\\"}\"}").includes("\"token\":\"t\"") === true);
 test(answer("workspace.linked", "{}") === "false");
+test(answer("workspace.sso", "{}") === "false");
+test(answer("workspace.sso", "{\"issuer\":\"\\\"https://core.example.org\\\"\",\"origin\":\"\\\"https://core.example.org\\\"\",\"core\":\"\\\"\\\"\"}") === "true");
+test(answer("workspace.sso", "{\"issuer\":\"\\\"https://core.example.org\\\"\",\"origin\":\"\\\"https://core.example.org\\\"\",\"core\":\"\\\"https://core.example.org\\\"\"}") === "true");
+test(answer("workspace.sso", "{\"issuer\":\"\\\"https://core.example.org\\\"\",\"origin\":\"\\\"https://other.example.org\\\"\",\"core\":\"\\\"https://other.example.org\\\"\"}") === "false");
+test(answer("workspace.sso", "{\"issuer\":\"\\\"https://core.example.org\\\"\",\"origin\":\"\\\"https://core.example.org\\\"\",\"core\":\"\\\"https://other.example.org\\\"\"}") === "false");
 test(answer("workspace.access", "{\"need\":\"\\\"read\\\"\",\"workspace\":\"\\\"w\\\"\",\"owner\":\"\\\"o\\\"\",\"role\":\"\\\"revoked\\\"\"}") === "!404 Not found");
 test(answer("workspace.order", "{\"values\":\"[2,1766000000000,99]\"}") === "[1766000000000,99,2]");
 test(answer("workspace.order", "{\"values\":\"[1.5]\"}") === "!503 rulesUnavailable");

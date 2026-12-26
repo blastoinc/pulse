@@ -163,6 +163,9 @@ export function workspaceOps(op: string, a: Map<string, string>): string {
         "workspace.defaults" => settingsDefaults(a),
         // A connection works only with the Core address the workspace uses.
         "workspace.linked" => flag(raw(a, "origin") !== "" && raw(a, "origin") === raw(a, "core")),
+        // An SSO session stays on the Core that issued it.
+        "workspace.sso" => flag(raw(a, "issuer") !== "" && raw(a, "origin") === raw(a, "issuer")
+            && (text(a, "core") === "" || raw(a, "core") === raw(a, "issuer"))),
         "workspace.settings" => saveSettings(a),
         "workspace.settings_view" => settingsView(a),
         "workspace.checklist" => checklist(a),

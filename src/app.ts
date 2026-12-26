@@ -17,6 +17,7 @@ import {
 import {
   bundle,
   input,
+  recorded,
   markdown,
   opportunity,
   researchRun,
@@ -132,7 +133,9 @@ export class PulseApp {
     const settings = this.preferences(user.workspace_id);
     const core = settings.core_url || endpoint(this.client.env.CORE_URL);
     const stored = this.db.get<CoreLink>("help-core:" + user.id);
-    if (sid && core) return { origin: core, token: sid, bot_id: stored?.bot_id ?? "" };
+    const issuer = coreOrigin(this.client.env);
+    if (sid && ask("workspace.sso", { issuer, origin: issuer, core }, bool))
+      return { origin: issuer, token: sid, bot_id: stored?.bot_id ?? "" };
     if (!stored) return;
     if (ask("workspace.linked", { origin: stored.origin, core }, bool)) return stored;
   }
@@ -421,7 +424,7 @@ export class PulseApp {
         const o = project(key, "own"), run = this.runOf(o);
         try {
           return json(await this.client.send(
-            bundle(o, sheets(), run && input({ ...run }), lang), this.preferences(ws),
+            bundle(o, sheets(), run && recorded({ ...run }), lang), this.preferences(ws),
             { id: u.id, email: u.email, name: u.name },
           ));
         } catch (e) {

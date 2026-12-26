@@ -894,16 +894,13 @@ ${ui.js}
               citationList(o.stress_test.citations || o.citations) +
               "</aside>"
             : "") +
-          (canEdit()
-            ? '<div class="action-group">' +
-              btn(t("stress"), "stress", o.id) +
-              btn(t("worksheet"), "worksheet", o.id) +
-              (o.workspace_id === user.workspace_id
-                ? btn(t("send"), "send", o.id, true)
-                : "") +
-              "</div>"
+          '<div class="action-group">' +
+          (canEdit() ? btn(t("stress"), "stress", o.id) : "") +
+          btn(t("worksheet"), "worksheet", o.id) +
+          (canEdit() && o.workspace_id === user.workspace_id
+            ? btn(t("send"), "send", o.id, true)
             : "") +
-          "</article>";
+          "</div></article>";
       }
       async function opportunityDetail(o) {
         sheets = (await api("worksheets")).worksheets;
@@ -920,7 +917,7 @@ ${ui.js}
           esc(o.title) +
           "</h1>" +
           btn(t("opportunities"), "tab", 1) +
-          opportunityCard(o) +
+          '<div id="opportunity">' + opportunityCard(o) + "</div>" +
           (w
             ? '<div class="grid"><article class="card"><h2>' +
               t("worksheets") +
@@ -1073,8 +1070,11 @@ ${ui.js}
             {},
           );
           opps[opps.findIndex((o) => o.id === k)] = opportunity;
-          if (currentKey === k) return page(1, k);
-          cards();
+          if (currentKey === k) {
+            const card = $("#opportunity");
+            if (card) card.innerHTML = opportunityCard(opportunity);
+            else return page(1, k);
+          } else cards();
           return notice(t("stressReady"));
         }
         if (action === "worksheet") return page(1, k);
