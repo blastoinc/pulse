@@ -238,16 +238,16 @@ export class PulseApp {
     }
   }
   /** Read a JSON object from the request within the limit for its route. */
-  private async body(req: Request, kind: string): Promise<Body> {
+  private async body(req: Request, { kind, action }: Target): Promise<Body> {
     const raw = await req.text();
     // Check the size first. Parsing or packing a huge body could fail before the rules refuse it.
-    ask("route.body", { kind, length: raw.length, valid: true }, yes);
+    ask("route.body", { kind, action, length: raw.length, valid: true }, yes);
     let b: Body | null = {};
     if (raw) {
       try { b = JSON.parse(raw); } catch { b = null; }
     }
     ask("route.body", {
-      kind, length: raw.length, valid: !!pack(b), fields: Object.keys(b ?? {}).length,
+      kind, action, length: raw.length, valid: !!pack(b), fields: Object.keys(b ?? {}).length,
     }, yes);
     return b!;
   }
@@ -264,7 +264,7 @@ export class PulseApp {
     if (action === "capabilities")
       return json(this.capabilities());
     if (action.startsWith("sso.")) return this.sso(req, action, lang);
-    const b = at.body ? await this.body(req, kind) : {};
+    const b = at.body ? await this.body(req, at) : {};
     if (action === "waitlist") {
       await verifyTurnstile(b["cf-turnstile-response"], env, req, "waitlist");
       return open(json({ ok: true, data: await this.client.waitlist(b, lang) }));

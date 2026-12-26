@@ -4,7 +4,7 @@ import {
     array, crowded, either, failed, fault, flag, isText, list, members, nullish, object, packed, pair, parts,
     quote, raw, text, textOf, texts, whole, yes
 } from "./json.blasto";
-import { clean, headerText, longer, spaced, uriDecoded } from "./text.blasto";
+import { clean, digits, headerText, longer, spaced, uriDecoded } from "./text.blasto";
 import { serviceOrigin } from "./origins.blasto";
 import { redactContext } from "./redaction.blasto";
 
@@ -32,8 +32,14 @@ export function memoryRoot(): string {
 }
 
 export function contextId(key: string): boolean {
-    return clean(key) !== "" && !key.includes("/") && !longer(key, 256)
+    return clean(key) !== "" && !longer(key, 256)
         && !".|..|learn|settings|sync|clear|export|import|global".split("|").includes(key);
+}
+
+// Peers may use any text as an ID. It stays one encoded path segment, so
+// match the route before decoding: a%2Fpin is an entry and a/pin pins one.
+export function contextSegment(segment: string): boolean {
+    return !segment.includes("/") && contextId(uriDecoded(segment));
 }
 
 export function systemContextRoute(method: string, path: string): string {
@@ -45,9 +51,9 @@ export function systemContextRoute(method: string, path: string): string {
         if ("learn|clear|sync".split("|").includes(tail)) return tail;
         if (tail === "global/approve") return "approve";
         if ("import/preview|import/commit".split("|").includes(tail)) return "reserved";
-        if (tail.endsWith("/pin") && contextId(uriDecoded(tail.stripSuffix("/pin")))) return "pin";
+        if (tail.endsWith("/pin") && contextSegment(tail.stripSuffix("/pin"))) return "pin";
     }
-    if (!contextId(uriDecoded(tail))) return "missing";
+    if (!contextSegment(tail)) return "missing";
     return method === "PATCH" ? "edit" : method === "DELETE" ? "forget" : "missing";
 }
 
@@ -111,6 +117,57 @@ export function invalidContext(): string {
     return fault(400, "invalid_request");
 }
 
+// The host checks a large snapshot in batches and then replaces its rows with
+// the scopes found here, so no rule ever reads more than one batch at a time.
+export function contextRows(a: Map<string, string>): string {
+    const batch = raw(a, "rows");
+    if (!batch.startsWith("[") || crowded(batch, 1000)) return invalidContext();
+    const rows = parts(batch);
+    let company = false;
+    let personal = false;
+    for (const row of rows.all) {
+        if (!row.startsWith("{") || crowded(row, 100)) return invalidContext();
+        if (text(members(row), "scope") === "global") company = true;
+        else personal = true;
+    }
+    return array([company ? quote("global") : "", personal ? quote("user") : ""].filter(scope => scope !== ""));
+}
+
+// A peer that knows nothing of pages sends its whole store at once. Accept
+// that up to a fixed size. A single learn request stays small.
+export function contextCount(a: Map<string, string>, key: string, limit: i64): boolean {
+    return raw(members(raw(a, "body")), key).startsWith("[") && whole(members(raw(a, "counts")), key) <= limit;
+}
+
+// Pages follow the stored order, which only ever grows at its end. A cursor is
+// the number of rows already read, personal rows first and company rows after.
+export function pageCursor(value: string): boolean {
+    return value !== "" && value.length < 10 && digits(value);
+}
+
+export function cursorRows(value: string): i64 {
+    if (const n = i64(value)) { return n; } else { return 0; }
+}
+
+export function contextPage(a: Map<string, string>): string {
+    const cursor = text(a, "cursor");
+    if (cursor !== "" && !pageCursor(cursor)) return invalidContext();
+    const total = whole(a, "total");
+    const start = cursorRows(cursor) < total ? cursorRows(cursor) : total;
+    const limit: i64 = whole(a, "limit") < 1000 ? whole(a, "limit") : 1000;
+    const sizes: i64[] = JSON.parse(raw(a, "sizes"));
+    let end = start;
+    let size: i64 = 0;
+    for (const n of sizes) {
+        // Peers accept about a megabyte. One entry always fits.
+        if (end - start >= limit || (end > start && size + n > 800000)) break;
+        size += n;
+        end += 1;
+    }
+    return object([pair("start", start.toString()), pair("end", end.toString()),
+        pair("next", end > start && end < total ? quote(end.toString()) : "null")]);
+}
+
 export function contextPlan(a: Map<string, string>): string {
     const b = members(raw(a, "body"));
     const q = members(raw(a, "query"));
@@ -138,13 +195,10 @@ export function contextPlan(a: Map<string, string>): string {
     if (sync || learn) {
         for (const key of "entries|global_entries".split("|")) {
             if (!b.has(key)) continue;
-            const batch = raw(b, key);
-            if (!batch.startsWith("[") || crowded(batch, 1000) || (learn && key === "global_entries")) return invalidContext();
-            const rows = parts(batch);
-            for (const row of rows.all) {
-                if (!row.startsWith("{") || crowded(row, 100)) return invalidContext();
-                const item = members(row);
-                if (text(item, "scope") === "global") company = true;
+            if (!contextCount(a, key, sync ? 20000 : 1000) || (learn && key === "global_entries")) return invalidContext();
+            const scopes = list(raw(b, key));
+            for (const found of scopes.all) {
+                if (found === "global") company = true;
                 else if (key === "entries" && sync) userFields = true;
                 else if (learn && scope === "user") implicitUser = true;
             }
@@ -172,6 +226,10 @@ export function contextPlan(a: Map<string, string>): string {
     for (const key of "revision|global_revision".split("|")) {
         if (b.has(key) && !countOk(raw(b, key))) return invalidContext();
     }
+    // An answer has pages only when the caller asks for them.
+    const paged = sync && b.has("page_size");
+    if (paged && (!countOk(raw(b, "page_size")) || whole(b, "page_size") < 1)) return invalidContext();
+    if (sync && b.has("cursor") && !(paged && pageCursor(text(b, "cursor")))) return invalidContext();
     if (b.has("source_service") && !contextSource(text(b, "source_service"))) return invalidContext();
     if (q.has("source_service") && !contextSource(text(q, "source_service"))) return invalidContext();
     if (q.has("category") && !contextCategory(text(q, "category"))) return invalidContext();
@@ -184,7 +242,7 @@ export function contextPlan(a: Map<string, string>): string {
         pair("admin", flag(admin)), pair("personal", flag(personal)), pair("company", flag(company)),
         pair("delegate", flag(peer && personal)), pair("push", flag(push || action === "clear")),
         pair("replicate", flag(write)), pair("save_peers", flag(action === "settings" && (b.has("peers") || b.has("peer_tokens")))),
-        pair("show_entries", flag(read || sync || learn)),
+        pair("show_entries", flag(read || sync || learn)), pair("page_size", paged ? raw(b, "page_size") : "0"),
         pair("markdown", flag(action === "export" && text(q, "format") === "markdown"))]);
 }
 
@@ -313,6 +371,22 @@ export function memoryWrite(a: Map<string, string>): string {
     return object(result);
 }
 
+// Rows of one batch never touch the same entry, so they need no fixed order.
+export function memoryWrites(a: Map<string, string>): string {
+    const rows = parts(raw(a, "rows"));
+    const output: string[] = [];
+    for (const row of rows.all) {
+        const facts = members(row);
+        for (const [name, value] of a) {
+            if (name !== "rows") facts.set(name, value);
+        }
+        const next = memoryWrite(facts);
+        if (failed(next)) return next;
+        output.push(next);
+    }
+    return array(output);
+}
+
 // Only a digest of a first observation survives. Repetition is tracked per
 // account, so one person's search never completes another's learning event.
 export function memoryEvent(a: Map<string, string>): string {
@@ -437,15 +511,17 @@ export function memorySnapshot(a: Map<string, string>): string {
     out.push(pair("source_service", quote("pulse")));
     out.push(pair("scope", raw(a, "scope")));
     out.push(pair("revision", personal ? raw(user, "revision") : raw(global, "revision")));
+    // Ask for pages in return. A peer that ignores this answers with everything.
+    out.push(pair("page_size", "1000"));
     if (personal) {
         out.push(pair("user_ref", raw(a, "ref")));
-        out.push(pair("entries", raw(a, "entries")));
+        out.push(pair("entries", quote("entries")));
         out.push(pair("clear_epoch", raw(user, "clear_epoch")));
         out.push(pair("cleared_at", raw(user, "cleared_at")));
     }
     if (company) {
         out.push(pair("org_id", quote("default")));
-        out.push(pair("global_entries", raw(a, "global_entries")));
+        out.push(pair("global_entries", quote("global_entries")));
         out.push(pair("global_clear_epoch", raw(global, "clear_epoch")));
         out.push(pair("global_cleared_at", raw(global, "cleared_at")));
     }
@@ -465,17 +541,23 @@ export function memoryReply(a: Map<string, string>): string {
     const same = text(b, "user_ref") === text(a, "ref");
     const legacy = !b.has("user_ref") && !b.has("global_entries") && !b.has("org_id") && yes(a, "owner");
     for (const field of "entries|global_entries".split("|")) {
-        if (!b.has(field)) continue;
-        const batch = raw(b, field);
-        if (!batch.startsWith("[") || crowded(batch, 1000)) return invalidContext();
-        const rows = parts(batch);
-        if (rows.all.some(row => !row.startsWith("{") || crowded(row, 100))) return invalidContext();
+        if (b.has(field) && !contextCount(a, field, 20000)) return invalidContext();
     }
+    // Every page after the first must move the cursor, so a peer cannot loop.
+    const next = text(b, "next_cursor");
+    const last = cursorRows(text(a, "cursor"));
+    if (!nullish(raw(b, "next_cursor")) && !(pageCursor(next) && cursorRows(next) > last)) return invalidContext();
     const ok = yes(b, "ok") && (!personal || same || legacy)
         && (!company || text(b, "org_id") === "default");
-    return `{"ok":${ok},"unsupported":${ok && unsupported},"personal":${ok && personal},"company":${ok && company && !unsupported}}`;
+    const more = whole(a, "left") > 0 || next !== "";
+    const within = whole(a, "round") < 100;
+    return object([pair("ok", flag(ok && (within || !more))), pair("unsupported", flag(ok && unsupported)),
+        pair("personal", flag(ok && personal)), pair("company", flag(ok && company && !unsupported)),
+        pair("again", flag(ok && more && within)), pair("cursor", quote(next))]);
 }
 
+// Lists stay with the host, which already checked them row by row. The answer
+// names the list for each field, so the size of a store never matters here.
 export function memoryResponse(a: Map<string, string>): string {
     const action = text(a, "action");
     const user = members(raw(a, "user"));
@@ -499,21 +581,22 @@ export function memoryResponse(a: Map<string, string>): string {
         meta.push(pair("peers", raw(a, "peers")));
         meta.push(pair("peer_auth", raw(a, "auth")));
     }
-    if (action === "export" || action === "list" || action === "learn") meta.push(pair("entries", raw(a, "entries")));
+    if (action === "export" || action === "list" || action === "learn") meta.push(pair("entries", quote("entries")));
     if (action === "learn" || action === "edit" || action === "forget" || action === "pin") {
         meta.push(pair("entry", raw(a, "entry")));
         if (action === "forget") meta.push(pair("forgotten", "true"));
-        if (action === "learn") meta.push(pair("learned", raw(a, "changes")));
+        if (action === "learn") meta.push(pair("learned", quote("changes")));
     }
-    if (action === "approve") meta.push(pair("approved", raw(a, "changes")));
+    if (action === "approve") meta.push(pair("approved", quote("changes")));
     if (action === "clear") meta.push(pair("cleared_count", raw(a, "changed")));
     if (action === "sync") {
-        meta.push(pair("entries", raw(a, "entries")));
+        meta.push(pair("entries", quote("entries")));
+        meta.push(pair("next_cursor", raw(a, "next")));
         meta.push(pair("merged_count", raw(a, "changed")));
         if (!sharing) meta.push(pair("user_ref", raw(a, "ref")));
         if (scope !== "user") {
             meta.push(pair("org_id", quote("default")));
-            meta.push(pair("global_entries", raw(a, "global_entries")));
+            meta.push(pair("global_entries", quote("global_entries")));
         }
     }
     if (action === "sync" || action === "clear") {
@@ -557,7 +640,9 @@ export function memoryOps(op: string, a: Map<string, string>): string {
         "memory.markdown" => memoryMarkdown(a),
         "memory.plan" => contextPlan(a),
         "memory.clock" => memoryClock(a),
-        "memory.write" => memoryWrite(a),
+        "memory.write" => memoryWrites(a),
+        "memory.rows" => contextRows(a),
+        "memory.page" => contextPage(a),
         "memory.event" => memoryEvent(a),
         "memory.visible" => memoryVisible(a),
         "memory.topic" => quote(contextTopic(text(a, "category"), text(a, "words"))),

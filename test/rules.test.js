@@ -213,6 +213,7 @@ test("one lost or altered answer refuses the request instead of weakening it", a
     // Missing context permissions, malformed entries and unrecognized
     // credential fields must fail before either tier commits its changes.
     [{ "memory.peer": "true" }, "POST", "context/system/sync", {}],
+    [{ "memory.rows": '"user"' }, "POST", "context/system/sync", { entries: [{ id: "a" }] }],
     [{ "memory.plan": '{"admin":true}' }, "POST", "context/system/clear", { confirm: "CLEAR" }],
     [{ "memory.peers": '{"tokens":{},"auth":{}}' }, "PUT", "context/system/settings", { auto_learn: false }],
     [{ "memory.write": '{"active":true}' }, "POST", "context/system/learn", { content: "Short reports" }],

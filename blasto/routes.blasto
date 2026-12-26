@@ -215,7 +215,7 @@ export function admit(a: Map<string, string>): string {
 
 export function bodyCheck(a: Map<string, string>): string {
     // Allow JSON escaping of 24 full messages and the page context.
-    const limit: i64 = text(a, "kind") === "memory" ? 1000000 : text(a, "kind") === "help" ? 610000 : 64000;
+    const limit: i64 = text(a, "action") === "memory.sync" ? 4000000 : text(a, "kind") === "memory" ? 1000000 : text(a, "kind") === "help" ? 610000 : 64000;
     if (whole(a, "length") > limit) return fault(413, "Request too large");
     if (!yes(a, "valid")) return fault(400, "Invalid JSON");
     return whole(a, "fields") > 1000 ? fault(413, "Request too large") : "true";

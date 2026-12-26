@@ -454,9 +454,12 @@
             "scope": {"type": "string"}, "source_service": {"type": "string"}, "revision": {"type": "integer"},
             "entries": {"type": "array"}, "clear_epoch": {"type": "integer"}, "cleared_at": {"type": "string|null"},
             "user_ref": {"type": "string"}, "global_entries": {"type": "array"}, "global_clear_epoch": {"type": "integer"},
-            "global_cleared_at": {"type": "string|null"}, "org_id": {"type": "string"}
+            "global_cleared_at": {"type": "string|null"}, "org_id": {"type": "string"},
+            "page_size": {"type": "integer", "description": "Ask for an answer in pages of at most this many rows, up to 1000."},
+            "cursor": {"type": "string", "description": "next_cursor of the previous answer. Requires page_size."}
           },
           "response_fields": {
+            "next_cursor": {"type": "string|null", "required": false, "description": "Only with page_size. null ends the exchange."},
             "entries": {"type": "array"}, "global_entries": {"type": "array"}, "user_ref": {"type": "string"}, "org_id": {"type": "string"},
             "merged_count": {"type": "integer"}, "results": {"type": "array"}, "peer_status": {"type": "object"}, "unsupported_scopes": {"type": "array"}
           },
@@ -492,7 +495,7 @@
       "fields": ["id", "category", "content", "source_service", "source_ref", "confidence", "pinned", "active", "updated_at", "version", "scope", "required", "status", "clear_epoch", "org_id", "updated_by"],
       "category": ["background", "interest", "preference", "convention", "project_learning", "goal"],
       "source_service": ["core", "vibe", "bots", "vibe-mobile", "bots-mobile", "vibe-app", "bots-app", "pulse", "command-center", "pulse-mobile", "pulse-app", "command-center-mobile", "command-center-app", "core-desktop", "vibe-desktop", "bots-desktop", "pulse-desktop", "command-center-desktop"],
-      "limits": "Confidence ranges from 0 to 1. Version starts at 1. Each scope starts at clear_epoch 0. Dates use UTC.",
+      "limits": "An ID holds up to 256 characters and may contain a slash. Clients encode it as one path segment. Confidence ranges from 0 to 1. Version starts at 1. Each scope starts at clear_epoch 0. Dates use UTC.",
       "defaults": {"scope": "user", "required": false, "status": "approved", "clear_epoch": 0},
       "global": "Only a company rule may be required. The server assigns org_id and updated_by. Only owners see updated_by. Reject company writes containing secrets or personal contact details. Suggestions remain private to owners until approved."
     },
@@ -502,7 +505,8 @@
       "peer_tokens": ["core_token", "vibe_token", "bots_token", "pulse_token", "command_center_token"],
       "peer_auth": "Boolean token presence for core, vibe, bots, pulse and command_center. Never include token values in responses, logs or exports. Omitted settings retain their values. Empty token strings remove credentials. Replacing a peer origin invalidates the old credential.",
       "merge": "Within each scope, treat live entries from older epochs as forgotten if updated_at is at or before the clear time. Higher versions win. At equal version a tombstone wins over a live entry regardless of time. For the same state use latest updated_at, then prefer pinned. Tombstones are always unpinned. Explicit restoration advances the version at the current epoch. Automatic learning cannot restore tombstones.",
-      "transport": "Send Authorization Bearer credentials only to configured peers. For the configured peer at CORE_SSO_URL, prefer a Core-issued CORE_CONTEXT_SERVICE_TOKEN when present. Never follow redirects. Push changes and scoped clears without echoing inbound sync. Each results item carries peer, ok and unsupported. The peer_status map indexes the same outcomes by peer.",
+      "pages": "Additive. Each request that Pulse sends holds at most 1000 rows and about 800 KB, with page_size. Rows go in stored order, personal first, and every page repeats the clear fields. A missing row never means a deletion. After its own last page Pulse sends empty lists with cursor until next_cursor is null, for at most 100 requests. A next_cursor that does not advance fails the exchange. Pages merged before a failure stay, and the next sync starts again. A peer without pages ignores page_size and answers with its whole store. Such a peer may also send its whole store, up to 20000 rows per list and 4000000 characters, and gets the whole store back.",
+    "transport": "Send Authorization Bearer credentials only to configured peers. For the configured peer at CORE_SSO_URL, prefer a Core-issued CORE_CONTEXT_SERVICE_TOKEN when present. Never follow redirects. Push changes and scoped clears without echoing inbound sync. Each results item carries peer, ok and unsupported. The peer_status map indexes the same outcomes by peer.",
       "compatibility": "Keep entries personal for older peers. Send company data separately in global_entries. Report unsupported_scopes for peers lacking company support."
     },
     "research": {
