@@ -119,10 +119,12 @@ export function conversationMessages(row: Map<string, string>, doc: string): Ite
 
 // How the host divides a large export. Each piece keeps the context fields of
 // the objects around it, because the rules above read them for every message.
-// A collection maps IDs to messages, so its members are independent.
+// A collection maps IDs to messages, so its members are independent. An
+// authored message with text keeps only that text, because messageText reads
+// the fallback fields as another copy of it.
 export function importBatches(): string {
     const context = "role|sender|author|type|content_type|scope|source_service|category|pinned";
-    return `{"bytes":38000,"rows":500,"collections":["mapping"],"context":${texts(context.split("|"))}}`;
+    return `{"bytes":38000,"rows":500,"collections":["mapping"],"authored":["role","sender","author"],"fallback":["content","parts"],"context":${texts(context.split("|"))}}`;
 }
 
 export function exportParts(hint: string, file: string, doc: string, continued: boolean): string {

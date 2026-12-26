@@ -455,6 +455,38 @@ test("many short entries inside a small export are split like a bare list", asyn
   assert.equal((await api(preview, upload("projects.json", JSON.stringify({ projects })))).items.length, 1100);
 });
 
+test("one long text in an export is divided, and a message with two copies is read once", async () => {
+  const { owner: { api } } = await fixture();
+  const statements = Array.from({ length: 1100 }, (_, i) => "Rule " + i);
+  const content = statements.join("\n");
+  const pasted = (await api(preview, { text: content })).items;
+  assert.equal(pasted.length, 1100);
+  const contents = result => result.items.map(item => item.content);
+  assert.deepEqual(contents(await api(preview, { text: JSON.stringify({ content }) })), contents({ items: pasted }));
+  assert.deepEqual(contents(await api(preview, { text: JSON.stringify([{ content: content.replaceAll("\n", "\r\n") }]) })), contents({ items: pasted }));
+
+  const liked = statements.map((_, i) => "I love tea " + i + ".");
+  for (const separator of ["\n", " "]) {
+    const chat = await api(preview, upload("conversations.json",
+      JSON.stringify([{ mapping: { a: message("user", liked.join(separator)) } }])));
+    assert.deepEqual(rows(chat), liked.map(text => ["interest", text]));
+  }
+
+  // A private key stays hidden where the text is divided inside it.
+  const key = "-----BEGIN PRIVATE KEY-----\n" + "c2VjcmV0\n".repeat(50) + "-----END PRIVATE KEY-----";
+  const lines = [...statements.slice(0, 880), key, ...statements.slice(880)].join("\n");
+  const hidden = await api(preview, { text: JSON.stringify({ content: lines }) });
+  assert.ok(!JSON.stringify(hidden).includes("c2VjcmV0"));
+  assert.ok(contents(hidden).includes("Rule 1099"));
+
+  const text = "I prefer tea. " + "x".repeat(22000);
+  for (const extra of [{}, { note: "y".repeat(22000) }]) {
+    const twice = await api(preview, upload("conversations.json",
+      JSON.stringify([{ chat_messages: [{ sender: "human", text, content: [{ type: "text", text }], ...extra }] }])));
+    assert.deepEqual(rows(twice), [["preference", "I prefer tea."]]);
+  }
+});
+
 test("a review close to its size limit is returned, and a larger one is refused", async () => {
   const { owner: { api } } = await fixture();
   const lines = count => ({ text: Array.from({ length: count }, (_, i) => "\"Note\" " + i + " " + "\\\"".repeat(70)).join("\n") });

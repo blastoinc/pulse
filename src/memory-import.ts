@@ -183,7 +183,7 @@ function* textBatches(text: string, limit = Infinity) {
 }
 
 const batching = () => constant("import.batches", object({
-  bytes: num, rows: num, context: list(str), collections: list(str),
+  bytes: num, rows: num, context: list(str), collections: list(str), authored: list(str), fallback: list(str),
 }));
 
 // The rules also bound how many entries one call may hold, at any depth, so
@@ -203,7 +203,7 @@ function weightOf(value: unknown, share: number, depth = 0): number {
 // that give a message its meaning, like its author, go with each piece. All
 // other content is sent exactly once, so no memory shows up twice.
 function* jsonBatches(data: unknown, limit = batching().bytes, collection = false, depth = 0): Generator<unknown> {
-  const { bytes, rows, context, collections } = batching();
+  const { bytes, rows, context, collections, authored, fallback } = batching();
   const weigh = (value: unknown) => weightOf(value, bytes / rows);
   if (depth > 32 || limit < 2048) refuse("large");
   const fields = data && typeof data === "object" && !Array.isArray(data) ? Object.entries(data) : [];
@@ -216,6 +216,12 @@ function* jsonBatches(data: unknown, limit = batching().bytes, collection = fals
     return;
   }
   if (!data || typeof data !== "object") refuse("large");
+  const single = !collection && fields.some(([key]) => authored.includes(key))
+    && fields.some(([key, value]) => key === "text" && typeof value === "string" && value);
+  if (single && fields.some(([key]) => fallback.includes(key))) {
+    yield* jsonBatches(Object.fromEntries(fields.filter(([key]) => !fallback.includes(key))), limit, false, depth + 1);
+    return;
+  }
   // Two brackets around the piece, and a comma after each part of it.
   if (Array.isArray(data)) {
     let batch: unknown[] = [], size = 2;
@@ -284,6 +290,37 @@ function* jsonBatches(data: unknown, limit = batching().bytes, collection = fals
   for (const [i, field] of heavy.entries()) yield* split(field, i ? [] : beside);
   groups.sort((a, b) => Math.max(...b.map(field => field.size)) - Math.max(...a.map(field => field.size)));
   for (const done of groups) yield { ...build(around), ...build(done) };
+}
+
+// One call prepares a limited number of statements. Divide a longer text where
+// a line ends, or a sentence in a very long line, and carry private key blocks
+// that are still open into the next piece.
+const maxUnits = 900;
+const unitsOf = (text: string) => (text.match(/[\n.!?]/g)?.length ?? 0) + 1;
+function* statements(content: string) {
+  if (unitsOf(content) <= maxUnits) {
+    yield content;
+    return;
+  }
+  const text = content.replace(/\r\n?/g, "\n"), mark = /[\n.!?]/g;
+  const shape = object({ value: str, inside: bool, tail: str });
+  let inside = false;
+  for (let start = 0, end; start < text.length; start = end) {
+    mark.lastIndex = start;
+    let last = start;
+    for (let i = 1; i < maxUnits && last < text.length; i++) last = mark.exec(text) ? mark.lastIndex : text.length;
+    end = last;
+    if (last < text.length) {
+      const window = text.slice(start, last), line = window.lastIndexOf("\n") + 1;
+      const sentence = line ? 0 : [...window.matchAll(/[.!?](?=\s)/g)].at(-1)?.index;
+      const next = line || sentence !== undefined ? 0 : text.slice(last - 1).search(/\n|[.!?](?=\s)/);
+      end = line ? start + line : sentence !== undefined ? start + sentence + 1 : next < 0 ? text.length : last + next;
+    }
+    const frame: Answer<typeof shape> =
+      ask("import.frame", { value: text.slice(start, end), more: false, inside, tail: "" }, shape);
+    inside = frame.inside;
+    if (frame.value) yield frame.value;
+  }
 }
 
 const category = oneOf("background", "interest", "preference", "convention", "project_learning", "goal");
@@ -379,9 +416,9 @@ export async function makePreview(body: Body, user: string, scope: string, admin
       if (!known) format = result.format_detected;
       known ||= result.parts.length > 0;
       skipped += result.skipped;
-      for (const row of result.parts) {
-        const units = (row.content.match(/[\n.!?]/g)?.length ?? 0) + 1, n = bytesOf(row);
-        if (waiting.length >= 100 || lines + units > 900 || weight + n > 200000) review();
+      for (const whole of result.parts) for (const content of statements(whole.content)) {
+        const row = { ...whole, content }, units = unitsOf(content), n = bytesOf(row);
+        if (waiting.length >= 100 || lines + units > maxUnits || weight + n > 200000) review();
         waiting.push(row);
         lines += units;
         weight += n;
