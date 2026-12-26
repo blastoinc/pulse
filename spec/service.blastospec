@@ -182,13 +182,14 @@
   },
   "ui": {
     "implementation": {
-      "src/ui.ts": "html and billing load the theme before styles and render the unified top bar from the server switcher payload through the shared topbar and navSheet templates. syncLanguage updates the header, signedIn shows #logout and auth hides it. renderNav fills the page title and mobile menu.",
-      "src/ui.style.ts": "style applies the kit tokens to desktop and mobile controls, including #logoutError. headerStyle holds the rules that the license page shares. The kit sets the 56px header layout.",
+      "src/ui.ts": "html and billing load the theme before styles and render the unified top bar from the server switcher payload through the shared topbar and navSheet templates. syncLanguage updates the header, signedIn shows #logout and auth hides it. renderNav fills the page title and mobile menu. Help assistant replies, Help article bodies and research report text render through renderMarkdown. User chat messages stay escaped plain text.",
+      "src/ui.markdown.ts": "renderMarkdown escapes raw HTML, then formats headings, emphasis, strikethrough, lists, blockquotes, inline code, fenced code, tables and http, https or mailto links. Other schemes stay plain text. The inline page script embeds the same function.",
+      "src/ui.style.ts": "style applies the kit tokens to desktop and mobile controls, including #logoutError. headerStyle holds the rules that the license page shares. The kit sets the 56px header layout. Markdown surfaces use .markdown and .helpText.markdown.",
       "src/ui.switcher.ts": "switcherList adds localized descriptions to entitled_apps, or to the kit's default apps when the list is empty. switcherUI passes the result to BlastoUI.initAppSwitcher, refreshes it and runs the quick jump dialog styled by quickJumpStyle.",
       "src/ui.trust.ts": "Pulse links to Blasto Core for approvals and emergency stop. The local Trust console is not shown.",
       "src/theme.ts": "blasto/theme.blasto and blasto/routes.blasto hold the rules for the authenticated Core profile proxy. themePreference validates ThemePreference values. profileTheme uses the signed-in account and falls back to the cached browser preference. PulseApp rejects a mismatched X-Pulse-User before forwarding a request."
     },
-    "tests": ["test/adapter.js", "test/theme.test.js", "test/pulse.test.js", "test/sso.test.js", "test/migrations.test.js", "test/database.test.js", "test/runtime.test.js", "test/switcher-browser.test.js"],
+    "tests": ["test/adapter.js", "test/theme.test.js", "test/pulse.test.js", "test/sso.test.js", "test/migrations.test.js", "test/database.test.js", "test/runtime.test.js", "test/switcher-browser.test.js", "test/markdown.test.js"],
     "long_text": "Workflow, clarifying notes and Help questions use multi-line textarea inputs with vertical resize. Industry, persona, names, emails, dates and search stay single-line inputs.",
     "kit": {
       "source": "blastoinc/branding/ui",
@@ -749,7 +750,7 @@
         "body",
         "keywords"
       ],
-      "snapshot": "blasto/help.blasto holds the release stamp and article IDs. src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json.",
+      "snapshot": "blasto/help.blasto holds the release stamp and article IDs. src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json. The Help reader renders article bodies as escaped Markdown.",
       "app_version": "2026-12-26.1"
     },
     {
@@ -784,7 +785,7 @@
         "category"
       ],
       "fallback": "ai_configured false, provider and model null",
-      "notes": "Uses the SSO session only with CORE_SSO_URL. A different workspace Core address never receives that session."
+      "notes": "Uses the SSO session only with CORE_SSO_URL. A different workspace Core address never receives that session. The Help assistant renders answer Markdown in the browser after escaping raw HTML. User messages stay plain text."
     },
     {
       "method": "GET",

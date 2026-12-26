@@ -8,6 +8,7 @@ import type { Language } from "./i18n/languages.ts";
 import { normalizeLanguage } from "./ui.locale.ts";
 import { INTL_LOCALES } from "./i18n/locale-format.ts";
 import { formatLocalized } from "./i18n/datetime.ts";
+import { renderMarkdown } from "./ui.markdown.ts";
 
 type Translate = (key: string) => string;
 
@@ -98,6 +99,7 @@ ${ui.js}
       const locales = ${JSON.stringify(INTL_LOCALES)};
       const normalize = ${normalizeLanguage};
       const formatLocalized = ${formatLocalized};
+      const markdown = ${renderMarkdown};
       const device = globalThis.navigator;
       let lang =
         ${JSON.stringify(preferred ?? null)} ||
@@ -622,7 +624,7 @@ ${ui.js}
             '<article class="card"><small>' + esc(doc.category) + '</small><details id="doc-' +
             esc(doc.id) + '"' + (article === doc.id ? " open" : "") +
             '><summary>' + esc(doc.title) + '<p>' + esc(doc.summary) +
-            '</p></summary><div class="helpText">' + esc(doc.body) +
+            '</p></summary><div class="helpText markdown">' + markdown(doc.body) +
             '</div></details></article>'
           ).join("") || "<p>" + t("helpNone") + "</p>";
         }
@@ -639,7 +641,8 @@ ${ui.js}
         panel.innerHTML = '<p>' + t("helpIntro") + '</p><div id="chat" role="log">' +
           chat.map(m => '<article class="card"><small>' +
             (m.role === "user" ? t("helpYou") : t("helpAssistant")) +
-            '</small><div class="helpText">' + esc(m.content) +
+            '</small><div class="helpText' + (m.role === "user" ? " plain" : " markdown") + '">' +
+            (m.role === "user" ? esc(m.content) : markdown(m.content)) +
             '</div><div class="row sources">' +
             (m.citations || []).map(c => btn(c.title, "citation", c.id)).join("") +
             '</div></article>').join("") +
@@ -840,9 +843,9 @@ ${ui.js}
           esc(o.title) +
           '</h2><span class="score">' +
           o.score.pulse_score +
-          "<small> / 100</small></span></div><p>" +
-          esc(o.problem) +
-          "</p>" +
+          '<small> / 100</small></span></div><div class="markdown">' +
+          markdown(o.problem) +
+          "</div>" +
           o.tags
             .map(
               (tag) =>
@@ -869,7 +872,7 @@ ${ui.js}
           t("evidence") +
           "</summary>" +
           [...o.evidence, ...o.mvp_scope]
-            .map((x) => "<p>" + esc(x) + "</p>")
+            .map((x) => '<div class="markdown">' + markdown(x) + "</div>")
             .join("") +
           "<h3>" + t("publicWeb") + "</h3>" + citationList(o.citations) +
           "</details>" +
@@ -886,7 +889,7 @@ ${ui.js}
                     "</b>" +
                     [v]
                       .flat()
-                      .map((x) => "<p>" + esc(x) + "</p>")
+                      .map((x) => '<div class="markdown">' + markdown(x) + "</div>")
                       .join(""),
                 )
                 .join("") +
