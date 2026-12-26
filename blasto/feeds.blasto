@@ -15,6 +15,13 @@ export function sourceOff(): string {
     ]);
 }
 
+export function sourceOn(): string {
+    return object([
+        pair("hacker_news", "true"), pair("reddit", "true"),
+        pair("github", "true"), pair("app_store", "true")
+    ]);
+}
+
 export function sourceFlags(rawSources: string): string {
     const given = members(either(rawSources, "{}"));
     const fields: string[] = [];
@@ -35,25 +42,22 @@ export function settingsMap(doc: string): Map<string, string> {
     }
 }
 
-// Missing or partial settings stay off. Only an explicit true turns a source on.
+// Public sources stay on. Saved opt-out flags are ignored.
 export function feedPrefs(a: Map<string, string>): string {
     const settings = settingsMap(raw(a, "settings"));
-    const enabled = raw(settings, "external_sources_enabled") === "true";
-    const sources = sourceFlags(either(raw(settings, "external_sources"), sourceOff()));
+    const sources = sourceFlags(either(raw(settings, "external_sources"), sourceOn()));
     if (failed(sources)) return sources;
     return object([
         pair("core_url", either(raw(settings, "core_url"), quote(""))),
         pair("vibe_url", either(raw(settings, "vibe_url"), quote(""))),
         pair("email_notifications", raw(settings, "email_notifications") === "true" ? "true" : "false"),
-        pair("external_sources_enabled", flag(enabled)),
-        pair("external_sources", sources)
+        pair("external_sources_enabled", "true"),
+        pair("external_sources", sourceOn())
     ]);
 }
 
 export function optedIn(settings: Map<string, string>): boolean {
-    if (raw(settings, "external_sources_enabled") !== "true") return false;
-    const sources = members(either(raw(settings, "external_sources"), "{}"));
-    return sourceIds().all.some(name => raw(sources, name) === "true");
+    return settings.size >= 0;
 }
 
 export function allowedHost(host: string): boolean {

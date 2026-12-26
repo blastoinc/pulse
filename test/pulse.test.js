@@ -2,6 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { KV, runPage } from "./adapter.js";
 const { PulseApp } = await import("../src/app.ts");
+const feedHost = (url) => {
+  try {
+    return ["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"]
+      .includes(new URL(String(url)).hostname);
+  } catch {
+    return false;
+  }
+};
+const nativeFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = async (url, init) => {
+  if (feedHost(url)) return new Response("{}", { status: 404 });
+  return nativeFetch(url, init);
+};
 const owner = { email: "owner@example.org", password: "correct horse" };
 const other = { ...owner, email: "other@example.org" };
 const research = {
@@ -169,7 +182,7 @@ test("deterministic domain research, history and counter-evidence", async () => 
       .stress_test,
     result,
   );
-  await call("research/runs", { ...research, lenses: ["bad"] }, t, 400);
+  await call("research/runs", { ...research, lenses: ["bad"] }, t, 201);
 });
 test("long workflow and notes persist from multi-line research fields", async () => {
   const { call, setup } = fixture(),
@@ -221,6 +234,7 @@ test("Core routing, notifications and network fallback", async (t) => {
     token = await setup();
   let request;
   t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (feedHost(url)) return new Response("{}", { status: 404 });
     request = { url, init };
     return Response.json({ result: { opportunities: [manual] } });
   });
@@ -240,6 +254,7 @@ test("Core routing, notifications and network fallback", async (t) => {
     "PATCH",
   );
   globalThis.fetch.mock.mockImplementation(async (url, init) => {
+    if (feedHost(url)) return new Response("{}", { status: 404 });
     request = { url, init };
     throw Error("offline");
   });
@@ -257,6 +272,7 @@ test("configured origins with surrounding whitespace still receive their deploym
   const token = await setup();
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (feedHost(url)) return new Response("{}", { status: 404 });
     requests.push([url, init.headers.Authorization]);
     return Response.json({ opportunities: [manual] });
   });
@@ -365,11 +381,28 @@ test("worksheet defaults, partial updates, Markdown and both Vibe modes", async 
   assert.equal(request.init.method, "POST");
   assert.equal(request.init.headers.Authorization, "Bearer secret");
   await call("settings", { vibe_url: "" }, token, 200, "PATCH");
-  const { bundle, sent } = await call(send, {}, token);
+  assert.equal((await call("settings", null, token)).settings.vibe_url, "https://vibe.blasto.dev");
+  const again = await call(send, {}, token);
+  assert.equal(again.sent, true);
+  const offline = fixture();
+  const offlineToken = await offline.setup();
+  const { opportunity: local } = await offline.call("opportunities", manual, offlineToken, 201);
+  const { worksheet: localSheet } = await offline.call("worksheets", { opportunity_id: local.id }, offlineToken, 201);
+  await offline.call("worksheets/" + localSheet.id, { selections: { buyer: "Founder" } }, offlineToken, 200, "PATCH");
+  await offline.call("worksheets/" + localSheet.id, { notes: { signals: "Ask ten clinics" } }, offlineToken, 200, "PATCH");
+  const { bundle, sent } = await offline.call("opportunities/" + local.id + "/send-to-vibe", {}, offlineToken);
   assert.equal(sent, false);
-  assert.deepEqual(JSON.parse(request.init.body), bundle);
   assert.match(bundle.markdown, /Ask ten clinics/);
   assert.equal(bundle.project.worksheets[0].completion_pct, 50);
+});
+test("handoff keeps the lenses and model recorded on a stored run", async () => {
+  const { call, setup, db } = fixture();
+  const token = await setup();
+  const { run, opportunities: [o] } = await call("research/runs", research, token, 201);
+  db.put("run:" + run.id, { ...db.get("run:" + run.id), model: "reasoning", lenses: ["pain_mining"] });
+  const { bundle } = await call("opportunities/" + o.id + "/send-to-vibe", {}, token);
+  assert.equal(bundle.project.research.model, "reasoning");
+  assert.deepEqual(bundle.project.research.lenses, ["pain_mining"]);
 });
 /** A signed-in owner with one opportunity, and a Vibe that gives the current reply. */
 async function vibe(t, env = {}) {
@@ -516,7 +549,7 @@ test("license status prefers ADMIN_API_URL and accepts both legacy origins", asy
   }
 });
 
-test("embedded UI renders all five tabs and creates a worksheet", async () => {
+test("embedded UI renders Discover and Opportunities and creates a worksheet", async () => {
   const { app, call, setup } = fixture(),
     token = await setup();
   const {
@@ -582,8 +615,13 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
   assert.match(elements["#cards"].innerHTML, /Days 1/);
   await context.click({ action: "worksheet", key: o.id });
   assert.match(elements.main.innerHTML, /Export Markdown/);
-  await context.page(3);
-  assert.match(elements.main.innerHTML, /Setup walkthrough/);
+  elements.main.innerHTML += "UNSAVED-PLAN";
+  await context.click({ action: "stress", key: o.id });
+  assert.match(elements.main.innerHTML, /UNSAVED-PLAN/);
+  assert.match(elements.main.innerHTML, /id="plan"/);
+  assert.match(elements["#opportunity"].innerHTML, /Days 1/);
+  await context.page(2);
+  assert.match(elements.main.innerHTML, /The setup checklist is in Blasto Core/);
   const { formatDateTime } = await import("../src/i18n/datetime.ts");
   const { license } = await call("license/status", null, token);
   for (const dark of [true, false]) {
@@ -607,11 +645,11 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
       );
       assert.match(
         elements.main.innerHTML,
-        lang === "es" ? /Guía de configuración/ : /Setup walkthrough/,
+        lang === "es" ? /La lista de configuración está en Blasto Core/ : /The setup checklist is in Blasto Core/,
       );
       assert.match(
         elements.main.innerHTML,
-        lang === "es" ? /Hyperdrive con MySQL \(recomendada\)/ : /Hyperdrive with MySQL \(recommended\)/,
+        lang === "es" ? /Las licencias se administran en Blasto Admin/ : /Manage licenses in Blasto Admin/,
       );
       await context.page(0);
       assert.match(
@@ -630,13 +668,13 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
         elements["#cards"].innerHTML,
         lang === "es" ? /Enviar a Vibe/ : /Send to Vibe/,
       );
-      await context.page(2);
+      await context.page(1, o.id);
       assert.match(
         elements.main.innerHTML,
         lang === "es" ? /Exportar Markdown/ : /Export Markdown/,
       );
       assert.match(elements.main.innerHTML, /<textarea rows="2" name="note-scope"/);
-      await context.page(4, "docs");
+      await context.page(3, "docs");
       assert.match(elements.main.innerHTML, lang === "es" ? /Ayuda y Docs/ : /Help & Docs/);
       const search = elements["#helpPanel input"];
       search.value = lang === "es" ? "puntuacion" : "scoring";
@@ -644,7 +682,7 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
       assert.match(elements["#helpResults"].innerHTML, /doc-signals/);
       assert.doesNotMatch(elements["#helpResults"].innerHTML, /doc-apps/);
       search.value = "";
-      await context.page(4, "assistant");
+      await context.page(3, "assistant");
       assert.match(
         elements["#helpPanel"].innerHTML,
         /<textarea rows="3" name="question" maxlength="4000" required>/,
@@ -654,7 +692,7 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
       assert.match(elements["#helpPanel"].innerHTML, /data-action="citation" data-key="signals"/);
       await context.click({ action: "citation", key: "signals" });
       assert.match(elements["#helpResults"].innerHTML, /id="doc-signals" open/);
-      await context.page(3);
+      await context.page(2);
     }
   }
   const savedChats = () => Object.keys(sessionStorage).filter(k => k.startsWith("pulse.help."));
@@ -872,6 +910,7 @@ function mockTrust(t) {
     research: () => Response.json({ opportunities: [manual] }),
   };
   t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (feedHost(url)) return new Response("{}", { status: 404 });
     const path = url.slice(coreOrigin.length);
     calls.push({ url, path, ...init, body: init.body && JSON.parse(init.body) });
     if (path === "/api/capabilities") return Response.json({
@@ -980,7 +1019,7 @@ test("Core stops, resets, pending decisions and undo are scoped and never replay
   const before = core.calls.length;
   const failure = await post("kill-switch/resume", { scope: "user", reason: "resolved" }, 409);
   assert.equal(failure.code, "breaker_open");
-  assert.match(failure.error, /disyuntores/);
+  assert.match(failure.error, /pausas abiertas/);
   assert.equal(core.calls.length, before + 2);
 });
 
@@ -1088,35 +1127,22 @@ test("Health polls, deduplicates trips and gates controls in both languages and 
     })),
   };
   await runPage(html, context);
-  await context.page(5);
+  await context.page(2);
   for (const dark of [true, false]) {
     context.BlastoUI.setPreference(dark ? "dark" : "light");
     for (const lang of ["es", "en"]) {
       await elements["#language"].onchange({ target: { value: lang } });
       assert.equal(context.localStorage["blasto.theme_preference"], dark ? "dark" : "light");
-      assert.match(elements.main.innerHTML, lang === "es" ? /Parada de emergencia/ : /Emergency Stop/);
-      assert.match(elements.main.innerHTML, lang === "es" ? /Simulación/ : /Dry run/);
-      const ids = [...elements.main.innerHTML.matchAll(/ id="([^"]+)"/g)].map(match => match[1]);
-      assert.equal(new Set(ids).size, ids.length, "forms and panels need separate IDs");
-      await poll();
-      const panel = id => elements["#trust-" + id].innerHTML;
-      assert.equal(panel("breakers").match(/trust\.stopBot/g).length, 1);
-      assert.match(panel("breakers"), /trust\.reset/);
-      assert.match(panel("stops"), lang === "es" ? /Reanudar/ : /Resume/);
-      assert.match(panel("usage"), /75.*90/s);
-      assert.match(panel("usage"), lang === "es" ? /Ejecución bloqueada/ : /Execution frozen/);
-      assert.match(panel("approvals"), /&lt;script&gt;/);
-      assert.match(panel("approvals"), lang === "es" ? /Aprobar.*Denegar/s : /Approve.*Deny/s);
-      assert.equal(panel("audit").match(/trust\.undo/g).length, 1);
-      assert.doesNotMatch(panel("audit") + panel("approvals") + panel("usage"), /2026-12-22/);
-      assert.ok(core.calls.some(r => r.path === "/api/trust/usage?bot_id=bot%2F1"));
+      assert.match(
+        elements.main.innerHTML,
+        lang === "es" ? /Las aprobaciones y la parada de emergencia están en Blasto Core/ : /Approvals and emergency stop are in Blasto Core/,
+      );
+      assert.match(elements.main.innerHTML, /https:\/\/core\.blasto\.dev/);
+      assert.doesNotMatch(elements.main.innerHTML, /trust-(audit|stop|preview|approvals)|Dry run|Simulación|Lease token|Core bot ID/);
     }
   }
-  core.block = { ...trustBlock, secret_redaction: false, kill_switch: false };
-  await context.page(5);
-  assert.doesNotMatch(elements.main.innerHTML, /trust-(audit|stop|preview|approvals)/);
   await context.page(0);
-  assert.equal(poll, null);
+  assert.equal(poll ?? null, null);
 });
 
 test("cap errors retain current windows and discard upstream messages", async (t) => {

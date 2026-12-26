@@ -2,7 +2,7 @@ import {
     either, failed, fault, flag, members, merge, nullish, object, packed, pair, parts, quote, raw, text, textOf, yes
 } from "./json.blasto";
 
-import { feedPrefs, sourceFlags, sourceOff } from "./feeds.blasto";
+import { feedPrefs, sourceFlags, sourceOn } from "./feeds.blasto";
 import { serviceOrigin } from "./origins.blasto";
 import { required, spaced, value } from "./text.blasto";
 import { locale } from "./validation.blasto";
@@ -65,7 +65,7 @@ export function settingsDefaults(a: Map<string, string>): string {
     const vibe = serviceOrigin(raw(a, "vibe"), packed(raw(a, "vibe_parsed")));
     if (failed(core) || failed(vibe)) return failed(core) ? core : vibe;
     return object([pair("core_url", core), pair("vibe_url", vibe), pair("email_notifications", "false"),
-        pair("external_sources_enabled", "false"), pair("external_sources", sourceOff())]);
+        pair("external_sources_enabled", "true"), pair("external_sources", sourceOn())]);
 }
 
 // Change workspace settings and the personal Core connection together.
@@ -163,6 +163,9 @@ export function workspaceOps(op: string, a: Map<string, string>): string {
         "workspace.defaults" => settingsDefaults(a),
         // A connection works only with the Core address the workspace uses.
         "workspace.linked" => flag(raw(a, "origin") !== "" && raw(a, "origin") === raw(a, "core")),
+        // An SSO session stays on the Core that issued it.
+        "workspace.sso" => flag(raw(a, "issuer") !== "" && raw(a, "origin") === raw(a, "issuer")
+            && (text(a, "core") === "" || raw(a, "core") === raw(a, "issuer"))),
         "workspace.settings" => saveSettings(a),
         "workspace.settings_view" => settingsView(a),
         "workspace.checklist" => checklist(a),

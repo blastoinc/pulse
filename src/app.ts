@@ -17,6 +17,7 @@ import {
 import {
   bundle,
   input,
+  recorded,
   markdown,
   opportunity,
   researchRun,
@@ -128,12 +129,15 @@ export class PulseApp {
   private incident(user: User, signal: "error" | "invariant") {
     return reportIncident(this.connection(user), signal);
   }
-  private connection(user: User) {
-    const link = this.db.get<CoreLink>("help-core:" + user.id);
-    if (!link) return;
-    const settings = this.db.get<Settings>("settings:" + user.workspace_id);
-    const core = settings?.core_url ?? endpoint(this.client.env.CORE_URL);
-    if (ask("workspace.linked", { origin: link.origin, core }, bool)) return link;
+  private connection(user: User, sid?: string) {
+    const settings = this.preferences(user.workspace_id);
+    const core = settings.core_url || endpoint(this.client.env.CORE_URL);
+    const stored = this.db.get<CoreLink>("help-core:" + user.id);
+    const issuer = coreOrigin(this.client.env);
+    if (sid && ask("workspace.sso", { issuer, origin: issuer, core }, bool))
+      return { origin: issuer, token: sid, bot_id: stored?.bot_id ?? "" };
+    if (!stored) return;
+    if (ask("workspace.linked", { origin: stored.origin, core }, bool)) return stored;
   }
   list<T>(prefix: string) {
     return Array.from(this.db.list<T>({ prefix }), ([, v]) => v);
@@ -311,10 +315,10 @@ export class PulseApp {
       case "theme.read":
       case "theme.save": {
         const save = action === "theme.save" ? themePreference(b.theme_preference) : undefined;
-        return json(await profileTheme(req, env, session?.core_sid, this.connection(u), save));
+        return json(await profileTheme(req, env, session?.core_sid, this.connection(u, session?.core_sid), save));
       }
       case "trust": {
-        const result = await trustRoute(this.connection(u), req.method, url, b);
+        const result = await trustRoute(this.connection(u, session?.core_sid), req.method, url, b);
         return result instanceof Response ? result : json({ ok: true, ...result });
       }
       case "me":
@@ -332,12 +336,12 @@ export class PulseApp {
         const language = this.language(b.language, lang, true);
         const request = helpRequest(b, language);
         if (!request) return json({ error: translate(language, "invalidHelp") }, 400);
-        const link = this.connection(u);
+        const link = this.connection(u, session?.core_sid);
         return json(helpAnswer(request, link ? await this.client.askHelp(link.origin, link.token, request) : null));
       }
       case "settings.read":
       case "settings.save":
-        return this.settings(u, lang, action === "settings.save" ? b : undefined);
+        return this.settings(u, lang, action === "settings.save" ? b : undefined, session?.core_sid);
       case "license":
       case "walkthrough": {
         const license = await this.client.license(db.get<Workspace>("workspace:" + ws)!.created_at);
@@ -420,7 +424,7 @@ export class PulseApp {
         const o = project(key, "own"), run = this.runOf(o);
         try {
           return json(await this.client.send(
-            bundle(o, sheets(), run && input({ ...run }), lang), this.preferences(ws),
+            bundle(o, sheets(), run && recorded({ ...run }), lang), this.preferences(ws),
             { id: u.id, email: u.email, name: u.name },
           ));
         } catch (e) {
@@ -517,12 +521,17 @@ export class PulseApp {
     const saved = this.db.get<Settings>("settings:" + ws) ?? ask("workspace.defaults", {
       core, core_parsed: urlFacts(core), vibe, vibe_parsed: urlFacts(vibe),
     }, settingsShape);
-    return ask("feeds.prefs", { settings: pack(saved) }, settingsShape);
+    const filled = {
+      ...saved,
+      core_url: saved.core_url || endpoint(core) || "",
+      vibe_url: saved.vibe_url || endpoint(vibe) || "",
+    };
+    return ask("feeds.prefs", { settings: pack(filled) }, settingsShape);
   }
-  private settings(u: User, lang: Language, b?: Body) {
+  private settings(u: User, lang: Language, b?: Body, sid?: string) {
     const { db } = this;
     let settings = this.preferences(u.workspace_id);
-    let link: CoreLink | null = this.connection(u) ?? null;
+    let link: CoreLink | null = this.connection(u, sid) ?? null;
     if (b) {
       const saved = ask("workspace.settings", {
         b: pack(b), link: pack(link), settings: pack(settings), core_url: urlFacts(b.core_url), vibe_url: urlFacts(b.vibe_url),

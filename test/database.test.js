@@ -176,7 +176,7 @@ test("setup selects direct MySQL for self-hosted servers", () => {
   assert.equal(configureNode("A=1"), "A=1\nSTORAGE_BACKEND=mysql\n");
 });
 
-test("owner setup presents both databases in each language and theme", async () => {
+test("owner setup hides database choices in each language and theme", async () => {
   const app = new PulseApp(memory().db);
   const base = "https://pulse.example.org";
   const html = await (await app.fetch(new Request(base))).text();
@@ -198,16 +198,11 @@ test("owner setup presents both databases in each language and theme", async () 
   await runPage(html, context);
   for (const dark of [true, false]) {
     context.BlastoUI.setPreference(dark ? "dark" : "light");
-    for (const [lang, recommended, d1Hint] of [
-      ["en", "Hyperdrive with MySQL (recommended)", "fine for many cases"],
-      ["es", "Hyperdrive con MySQL (recomendada)", "adecuada para muchos casos"],
-    ]) {
+    for (const lang of ["en", "es"]) {
       await elements["#language"].onchange({ target: { value: lang } });
       const page = elements.main.innerHTML;
-      assert.ok(page.includes(recommended), lang);
-      assert.ok(page.includes(d1Hint), lang);
-      assert.ok(page.indexOf(recommended) < page.indexOf(d1Hint), lang);
-      assert.doesNotMatch(page, /STORAGE_BACKEND|DATABASE_URL|npm run/);
+      assert.match(page, lang === "es" ? /Crear cuenta de propietario/ : /Create owner account/);
+      assert.doesNotMatch(page, /Hyperdrive|D1|STORAGE_BACKEND|DATABASE_URL|npm run/);
     }
   }
 });

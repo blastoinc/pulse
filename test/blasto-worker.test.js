@@ -5,6 +5,14 @@ import test from "node:test";
 import { KV } from "./adapter.js";
 
 const { invoke } = await import("../src/blasto-runtime.ts");
+const nativeFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = async (url, init) => {
+  try {
+    if (["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"].includes(new URL(String(url)).hostname))
+      return new Response("{}", { status: 404 });
+  } catch {}
+  return nativeFetch(url, init);
+};
 
 test("compiled Pulse commands isolate argv, stdout and failures", () => {
   assert.equal(invoke("score", "[100,50,50,50,50]"), "65");

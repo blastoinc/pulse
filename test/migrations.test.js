@@ -4,6 +4,14 @@ import { createHash } from "node:crypto";
 import { KV, runPage } from "./adapter.js";
 const { MigrationEngine, migrations } = await import("../src/migrations.ts");
 const { PulseApp } = await import("../src/app.ts");
+const nativeFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = async (url, init) => {
+  try {
+    if (["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"].includes(new URL(String(url)).hostname))
+      return new Response("{}", { status: 404 });
+  } catch {}
+  return nativeFetch(url, init);
+};
 const digest = (text) => createHash("sha256").update(text).digest("hex");
 const lock = "migration_locks:system";
 const rows = (db, prefix) => db.list({ prefix }).map(([, v]) => v);
@@ -287,7 +295,7 @@ test("crash reports restore latest snapshot and pause writes until recovery", as
 });
 
 for (const theme of ["light", "dark"])
-  test("recovery card and controls in " + theme + " mode", async () => {
+  test("settings hide recovery and database controls in " + theme + " mode", async () => {
     const { app, token } = await fixture();
     const html = await (await app.fetch(new Request(base))).text();
     const elements = {},
@@ -312,15 +320,9 @@ for (const theme of ["light", "dark"])
     };
     await runPage(html, context);
     assert.equal(context.document.documentElement["data-theme"], theme);
-    await context.page(3);
-    assert.match(elements.main.innerHTML, /System Health &amp; Recovery/);
-    await context.click({ action: "snapshot" });
-    assert.match(elements.main.innerHTML, /Manual snapshot/);
-    querySelector("#snapshot").value =
-      app.engine.health().last_known_good_snapshot;
-    await context.click({ action: "rollback" });
-    await context.click({ action: "migrate" });
-    assert.match(elements.main.innerHTML, /Migrations · current/);
+    await context.page(2);
+    assert.doesNotMatch(elements.main.innerHTML, /System Health|Recovery|Database|Hyperdrive|Manual snapshot|Migrations/);
+    assert.match(elements.main.innerHTML, /The setup checklist is in Blasto Core/);
   });
 
 test("snapshot write failure keeps newer workspace data and pauses writes", async () => {

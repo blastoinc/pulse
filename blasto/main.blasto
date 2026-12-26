@@ -144,6 +144,11 @@ test(answer("workspace.access", "{\"need\":\"\\\"own\\\"\",\"workspace\":\"\\\"w
 test(answer("workspace.access", "{\"need\":\"\\\"edit\\\"\",\"workspace\":\"\\\"w\\\"\",\"owner\":\"\\\"o\\\"\",\"role\":\"\\\"editor\\\"\"}") === "true");
 test(answer("workspace.settings", "{\"b\":\"{\\\"core_url\\\":\\\"\\\\\\\"https://c.dev\\\\\\\"\\\"}\",\"core_url\":\"{\\\"origin\\\":\\\"\\\\\\\"https://c.dev\\\\\\\"\\\",\\\"protocol\\\":\\\"\\\\\\\"https:\\\\\\\"\\\"}\",\"link\":\"{\\\"origin\\\":\\\"\\\\\\\"https://c.dev\\\\\\\"\\\",\\\"token\\\":\\\"\\\\\\\"t\\\\\\\"\\\"}\"}").includes("\"token\":\"t\"") === true);
 test(answer("workspace.linked", "{}") === "false");
+test(answer("workspace.sso", "{}") === "false");
+test(answer("workspace.sso", "{\"issuer\":\"\\\"https://core.example.org\\\"\",\"origin\":\"\\\"https://core.example.org\\\"\",\"core\":\"\\\"\\\"\"}") === "true");
+test(answer("workspace.sso", "{\"issuer\":\"\\\"https://core.example.org\\\"\",\"origin\":\"\\\"https://core.example.org\\\"\",\"core\":\"\\\"https://core.example.org\\\"\"}") === "true");
+test(answer("workspace.sso", "{\"issuer\":\"\\\"https://core.example.org\\\"\",\"origin\":\"\\\"https://other.example.org\\\"\",\"core\":\"\\\"https://other.example.org\\\"\"}") === "false");
+test(answer("workspace.sso", "{\"issuer\":\"\\\"https://core.example.org\\\"\",\"origin\":\"\\\"https://core.example.org\\\"\",\"core\":\"\\\"https://other.example.org\\\"\"}") === "false");
 test(answer("workspace.access", "{\"need\":\"\\\"read\\\"\",\"workspace\":\"\\\"w\\\"\",\"owner\":\"\\\"o\\\"\",\"role\":\"\\\"revoked\\\"\"}") === "!404 Not found");
 test(answer("workspace.order", "{\"values\":\"[2,1766000000000,99]\"}") === "[1766000000000,99,2]");
 test(answer("workspace.order", "{\"values\":\"[1.5]\"}") === "!503 rulesUnavailable");
@@ -216,8 +221,8 @@ test(answer("license.exempt", "{\"method\":\"\\\"GET\\\"\",\"path\":\"\\\"/api/a
 test(answer("license.exempt", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/repo-icons/pulse.svg\\\"\"}") === "\"licensed\"");
 test(answer("license.exempt", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/api/auth/login\\\"\"}") === "\"licensed\"");
 test(answer("license.exempt", "{}") === "\"licensed\"");
-test(answer("feeds.gate", "{}") === "{\"fetch\":false,\"sources\":[]}");
-test(answer("feeds.plan", "{\"industry\":\"\\\"health\\\"\",\"persona\":\"\\\"lead\\\"\",\"workflow\":\"\\\"referrals\\\"\"}").includes("\"fetch\":false") === true);
+test(answer("feeds.gate", "{}").includes("\"fetch\":true") === true);
+test(answer("feeds.plan", "{\"industry\":\"\\\"health\\\"\",\"persona\":\"\\\"lead\\\"\",\"workflow\":\"\\\"referrals\\\"\"}").includes("\"fetch\":true") === true);
 test(answer("feeds.plan", "{\"settings\":\"{\\\"external_sources_enabled\\\":\\\"true\\\",\\\"external_sources\\\":\\\"{\\\\\\\"hacker_news\\\\\\\":true,\\\\\\\"reddit\\\\\\\":false,\\\\\\\"github\\\\\\\":false,\\\\\\\"app_store\\\\\\\":false}\\\"}\",\"industry\":\"\\\"health\\\"\",\"persona\":\"\\\"lead\\\"\",\"workflow\":\"\\\"referrals\\\"\"}").includes("hn.algolia.com") === true);
 test(answer("feeds.allow", "{\"url\":\"\\\"https://evil.example/x\\\"\",\"parsed\":\"{\\\"hostname\\\":\\\"\\\\\\\"evil.example\\\\\\\"\\\",\\\"protocol\\\":\\\"\\\\\\\"https:\\\\\\\"\\\"}\"}") === "false");
 test(answer("feeds.allow", "{\"url\":\"\\\"https://hn.algolia.com/api/v1/search\\\"\",\"parsed\":\"{\\\"hostname\\\":\\\"\\\\\\\"hn.algolia.com\\\\\\\"\\\",\\\"protocol\\\":\\\"\\\\\\\"https:\\\\\\\"\\\"}\"}") === "true");
