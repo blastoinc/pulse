@@ -837,8 +837,6 @@ const appScript = String.raw`
           "</h1>" +
           '<article class="card"><h2>' + t("appearance") + "</h2><p>" + t("appearanceHint") +
           "</p>" + themeControl() + "</article>" +
-          '<article class="card"><h2>' + t("trust.health") + "</h2><p>" + t("trustLink") + "</p>" +
-          coreLink + "</article>" +
           '<div class="grid"><div><article class="card"><h2>' +
           t("connections") +
           '</h2><form id="settings">' +
@@ -847,9 +845,9 @@ const appScript = String.raw`
           t("memory") +
           "</p>" +
           (canEdit() ? submit(t("save")) : "<p>" + t("readOnly") + "</p>") +
-          '</form></article><article class="card"><h2>' +
+          '</form></article><details class="card"><summary>' +
           t("sharing") +
-          "</h2>" +
+          "</summary>" +
           opps
             .map((o) =>
               o.workspace_id === user.workspace_id
@@ -857,9 +855,9 @@ const appScript = String.raw`
                 : "<p>" + t("shared") + " · " + esc(o.title) + "</p>",
             )
             .join("") +
-          '<div id="sharing"></div></article></div><aside class="card"><h2>' +
+          '<div id="sharing"></div></details></div><aside class="card"><h2>' +
           t("setup") +
-          "</h2><p>" + t("setupHint") + "</p>" +
+          "</h2><p>" + t("setupHint") + "</p><h3>" + t("trust.health") + "</h3><p>" + t("trustLink") + "</p>" +
           coreLink +
           "<hr><b>" +
           t("license") +
