@@ -219,7 +219,7 @@ function* jsonBatches(data: unknown, limit = batching().bytes, collection = fals
   // The rules say which fields only repeat another one.
   if (!collection && !Array.isArray(data)) {
     const omitted = ask("import.omitted", Object.fromEntries(fields.filter(([key]) => deciding.includes(key))
-      .map(([key, value]) => [key, !!value])), list(str));
+      .map(([key, value]) => [key, !value ? "empty" : typeof value === "string" ? "string" : "other"])), list(str));
     const kept = fields.filter(([key]) => !omitted.includes(key));
     if (kept.length < fields.length) {
       yield* jsonBatches(Object.fromEntries(kept), limit, false, depth + 1);

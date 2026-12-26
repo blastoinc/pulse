@@ -81,10 +81,11 @@ export function projectInstructions(row: Map<string, string>): string {
 
 // Fields of a large message that the host leaves out before it divides the
 // message. messageText reads the text first, so content and parts are only
-// another copy of it. The host tells which deciding fields hold a value.
+// another copy of it. The host tells whether each
+// deciding field holds a string, something else or nothing.
 export function importOmitted(a: Map<string, string>): string {
-    const authored = yes(a, "role") || yes(a, "sender") || yes(a, "author");
-    return authored && yes(a, "text") ? texts(["content", "parts"]) : "[]";
+    const authored = a.has("role") || a.has("sender") || a.has("author");
+    return authored && text(a, "text") === "string" ? texts(["content", "parts"]) : "[]";
 }
 
 // ChatGPT stores text in message.content.parts. Claude may include both

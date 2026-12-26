@@ -490,6 +490,12 @@ test("one long text in an export is divided, and a message with two copies is re
       JSON.stringify([{ chat_messages: [{ sender: "human", text, content: [{ type: "text", text }], ...extra }] }])));
     assert.deepEqual(rows(twice), [["preference", "I prefer tea."]]);
   }
+  // Only a text that is read replaces the content.
+  for (const unread of ["", [], {}, 7]) {
+    const other = await api(preview, upload("conversations.json", JSON.stringify([{ chat_messages: [
+      { sender: "human", text: unread, content: [{ type: "text", text: "I prefer tea." }], note: "x".repeat(38000) }] }])));
+    assert.deepEqual(rows(other), [["preference", "I prefer tea."]]);
+  }
 });
 
 test("a review close to its size limit is returned, and a larger one is refused", async () => {
