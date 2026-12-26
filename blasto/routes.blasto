@@ -145,6 +145,7 @@ export function actionFor(method: string, path: string, kind: string, at: Place)
     const post = method === "POST";
     if (kind === "waitlist" && method === "OPTIONS") return "preflight";
     if (get && path.startsWith("/repo-icons/")) return "icon";
+    if (get && path.startsWith("/assets/")) return "asset";
     if (get && path === "/") return "page";
     if (get && (kind === "health" || kind === "capabilities")) return kind;
     if (path.startsWith("/api/auth/sso/")) {
@@ -171,6 +172,7 @@ export function actionFor(method: string, path: string, kind: string, at: Place)
             : path === "/api/recovery/crash-report" ? "recovery.report" : "recovery.missing";
     }
     if (get && path === "/api/auth/me") return "me";
+    if (get && path === "/api/bootstrap") return "bootstrap";
     if (get && path === "/api/help/docs") return "docs";
     if (post && kind === "help") return "help";
     if (kind === "settings") return get ? "settings.read" : method === "PATCH" ? "settings.save" : "missing";
@@ -231,7 +233,7 @@ export function gate(a: Map<string, string>): string {
     const expected = text(a, "expected");
     if (expected !== "" && expected !== id && (theme || ["trust", "switcher", "help", "settings"].includes(kind)))
         return fault(401, "Sign in required");
-    if (action === "switcher") {
+    if (action === "switcher" || action === "bootstrap") {
         const session = packed(raw(a, "session"));
         if (text(session, "email") === "" || raw(session, "email") !== raw(user, "email")
             || raw(session, "revision") !== raw(user, "revision")) return fault(401, "Sign in required");

@@ -48,6 +48,8 @@ for the current-app row. A signed license manifest can supply tenant
 without paths, credentials, queries or fragments. With `BLASTO_LOCAL_MODE=true`,
 HTTP also works on localhost and 127.0.0.1.
 
+Pulse serves its own scripts and styles from `/assets`. Each address names its content, so a browser downloads a file once and again only after an update. A proxy in front of Pulse should keep the `Cache-Control` headers as they are. The page and every API answer use `no-store` and must not be cached.
+
 The authenticated `GET /api/app-switcher` returns the six Blasto apps in
 canonical order when each destination URL resolves. Signed `instance_urls`
 win, then the environment origins above. On `*.dev.blasto.dev` or

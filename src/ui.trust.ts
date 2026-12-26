@@ -1,4 +1,4 @@
-// Part of the self-contained script served by html().
+// Part of appScript in src/ui.ts.
 export const trustUI = String.raw`
       let trustFlags, monitoredBot, health, discovery = 0;
       async function discoverTrust() {
