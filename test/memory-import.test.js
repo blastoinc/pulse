@@ -455,6 +455,68 @@ test("many short entries inside a small export are split like a bare list", asyn
   assert.equal((await api(preview, upload("projects.json", JSON.stringify({ projects })))).items.length, 1100);
 });
 
+test("one long text in an export is divided, and a message with two copies is read once", async () => {
+  const { owner: { api } } = await fixture();
+  const statements = Array.from({ length: 1100 }, (_, i) => "Rule " + i);
+  const content = statements.join("\n");
+  const pasted = (await api(preview, { text: content })).items;
+  assert.equal(pasted.length, 1100);
+  const contents = result => result.items.map(item => item.content);
+  assert.deepEqual(contents(await api(preview, { text: JSON.stringify({ content }) })), contents({ items: pasted }));
+  assert.deepEqual(contents(await api(preview, { text: JSON.stringify([{ content: content.replaceAll("\n", "\r\n") }]) })), contents({ items: pasted }));
+
+  const liked = statements.map((_, i) => "I love tea " + i + ".");
+  for (const separator of ["\n", " "]) {
+    const chat = await api(preview, upload("conversations.json",
+      JSON.stringify([{ mapping: { a: message("user", liked.join(separator)) } }])));
+    assert.deepEqual(rows(chat), liked.map(text => ["interest", text]));
+  }
+
+  // The end of a divided line is still read as sentences, and the lines after it stay whole.
+  const rules = Array.from({ length: 930 }, (_, i) => "Rule " + i + ".");
+  const divided = await api(preview, { text: JSON.stringify({ content: rules.join(" ") + "\nUse tabs. Never spaces." }) });
+  assert.deepEqual(contents(divided), [...rules, "Use tabs. Never spaces."]);
+
+  // A private key stays hidden where the text is divided inside it.
+  const key = "-----BEGIN PRIVATE KEY-----\n" + "c2VjcmV0\n".repeat(50) + "-----END PRIVATE KEY-----";
+  const lines = [...statements.slice(0, 880), key, ...statements.slice(880)].join("\n");
+  const hidden = await api(preview, { text: JSON.stringify({ content: lines }) });
+  assert.ok(!JSON.stringify(hidden).includes("c2VjcmV0"));
+  assert.ok(contents(hidden).includes("Rule 1099"));
+
+  // A credential on the line after its label stays hidden, wherever a batch or a call ends.
+  const secret = "correct-horse-battery-staple";
+  for (const at of [195, 199, 200, 201, 399, 898, 900, 999, 1000]) {
+    for (const label of ["password:", "password:\n", "bearer"]) {
+      const lines = [...statements.slice(0, at), label, secret, ...statements.slice(at)].join("\n");
+      for (const body of [{ text: lines }, { text: JSON.stringify({ content: lines }) }]) {
+        const result = await api(preview, body);
+        assert.ok(!JSON.stringify(result).includes(secret), at + " " + label);
+        const found = new Set(contents(result));
+        assert.ok(statements.every(value => found.has(value)), "missing at " + at);
+      }
+    }
+  }
+
+  // A heading is skipped to its end, however long it is.
+  const heading = "# " + statements.slice(0, 930).map((_, i) => "Heading " + i + ".").join(" ") + "\nKeep this rule";
+  for (const body of [{ text: JSON.stringify({ content: heading }) }])
+    assert.deepEqual(contents(await api(preview, body)), ["Keep this rule"]);
+
+  const text = "I prefer tea. " + "x".repeat(22000);
+  for (const extra of [{}, { note: "y".repeat(22000) }]) {
+    const twice = await api(preview, upload("conversations.json",
+      JSON.stringify([{ chat_messages: [{ sender: "human", text, content: [{ type: "text", text }], ...extra }] }])));
+    assert.deepEqual(rows(twice), [["preference", "I prefer tea."]]);
+  }
+  // Only a text that is read replaces the content.
+  for (const unread of ["", [], {}, 7]) {
+    const other = await api(preview, upload("conversations.json", JSON.stringify([{ chat_messages: [
+      { sender: "human", text: unread, content: [{ type: "text", text: "I prefer tea." }], note: "x".repeat(38000) }] }])));
+    assert.deepEqual(rows(other), [["preference", "I prefer tea."]]);
+  }
+});
+
 test("a review close to its size limit is returned, and a larger one is refused", async () => {
   const { owner: { api } } = await fixture();
   const lines = count => ({ text: Array.from({ length: count }, (_, i) => "\"Note\" " + i + " " + "\\\"".repeat(70)).join("\n") });

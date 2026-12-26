@@ -174,7 +174,7 @@ function* textBatches(text: string, limit = Infinity) {
         stop = start + ((stop - start) >> 1);
       if (stop < end && /[\ud800-\udbff]/.test(lines[stop - 1])) stop--;
       frame = ask("import.frame", {
-        value: lines.slice(start, stop), more: stop < end, inside: frame.inside, tail: frame.tail,
+        value: lines.slice(start, stop), more: stop < end, rest: end < lines.length, inside: frame.inside, tail: frame.tail,
       }, shape);
       if (frame.value) yield frame.value;
       start = stop;
@@ -183,7 +183,7 @@ function* textBatches(text: string, limit = Infinity) {
 }
 
 const batching = () => constant("import.batches", object({
-  bytes: num, rows: num, context: list(str), collections: list(str),
+  bytes: num, rows: num, context: list(str), collections: list(str), deciding: list(str),
 }));
 
 // The rules also bound how many entries one call may hold, at any depth, so
@@ -203,7 +203,7 @@ function weightOf(value: unknown, share: number, depth = 0): number {
 // that give a message its meaning, like its author, go with each piece. All
 // other content is sent exactly once, so no memory shows up twice.
 function* jsonBatches(data: unknown, limit = batching().bytes, collection = false, depth = 0): Generator<unknown> {
-  const { bytes, rows, context, collections } = batching();
+  const { bytes, rows, context, collections, deciding } = batching();
   const weigh = (value: unknown) => weightOf(value, bytes / rows);
   if (depth > 32 || limit < 2048) refuse("large");
   const fields = data && typeof data === "object" && !Array.isArray(data) ? Object.entries(data) : [];
@@ -216,6 +216,16 @@ function* jsonBatches(data: unknown, limit = batching().bytes, collection = fals
     return;
   }
   if (!data || typeof data !== "object") refuse("large");
+  // The rules say which fields only repeat another one.
+  if (!collection && !Array.isArray(data)) {
+    const omitted = ask("import.omitted", Object.fromEntries(fields.filter(([key]) => deciding.includes(key))
+      .map(([key, value]) => [key, !value ? "empty" : typeof value === "string" ? "string" : "other"])), list(str));
+    const kept = fields.filter(([key]) => !omitted.includes(key));
+    if (kept.length < fields.length) {
+      yield* jsonBatches(Object.fromEntries(kept), limit, false, depth + 1);
+      return;
+    }
+  }
   // Two brackets around the piece, and a comma after each part of it.
   if (Array.isArray(data)) {
     let batch: unknown[] = [], size = 2;
@@ -348,21 +358,26 @@ export async function makePreview(body: Body, user: string, scope: string, admin
   let waiting: Answer<typeof part>[] = [], lines = 0, weight = 0;
   const review = () => {
     if (!waiting.length) return;
-    const batch = ask("import.prepare", { scope, parts: waiting }, object({ rows: list(prepared), skipped: num }));
+    const parts = waiting;
     waiting = [];
     lines = weight = 0;
-    skipped += batch.skipped;
-    for (let j = 0; j < batch.rows.length; j += 250) {
-      const rows = batch.rows.slice(j, j + 250);
-      const matches = rows.map(row => {
-        const old = match(row);
-        return old && { id: old.id, active: old.active };
-      });
-      const reviewed = ask("import.review", { rows, matches, admin, start: items.length, size }, list(candidate));
-      if (reviewed.length !== rows.length) throw new RulesFailure();
-      size += encoder.encode(JSON.stringify(reviewed)).length;
-      items.push(...reviewed);
-    }
+    let from = 0;
+    do {
+      const batch = ask("import.prepare", { scope, parts, from }, object({ rows: list(prepared), skipped: num, next: num }));
+      from = batch.next;
+      skipped += batch.skipped;
+      for (let j = 0; j < batch.rows.length; j += 250) {
+        const rows = batch.rows.slice(j, j + 250);
+        const matches = rows.map(row => {
+          const old = match(row);
+          return old && { id: old.id, active: old.active };
+        });
+        const reviewed = ask("import.review", { rows, matches, admin, start: items.length, size }, list(candidate));
+        if (reviewed.length !== rows.length) throw new RulesFailure();
+        size += encoder.encode(JSON.stringify(reviewed)).length;
+        items.push(...reviewed);
+      }
+    } while (from);
   };
   for await (const doc of documents(body)) {
     let data: unknown = doc.text;

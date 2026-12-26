@@ -50,6 +50,11 @@ test(answer("memory.reply", "{\"body\":\"{\\\"ok\\\":true,\\\"next_cursor\\\":\\
 test(answer("memory.reply", "{\"body\":\"{\\\"ok\\\":true,\\\"next_cursor\\\":\\\"6\\\"}\",\"scope\":\"\\\"user\\\"\",\"round\":\"100\"}").includes("\"ok\":false") === true);
 test(answer("route.body", "{\"kind\":\"\\\"memory\\\"\",\"action\":\"\\\"memory.sync\\\"\",\"length\":\"3000000\",\"valid\":\"true\"}") === "true");
 test(answer("route.body", "{\"kind\":\"\\\"memory\\\"\",\"action\":\"\\\"memory.learn\\\"\",\"length\":\"3000000\",\"valid\":\"true\"}") === "!413 Request too large");
+test(answer("import.omitted", "{\"sender\":\"\\\"string\\\"\",\"text\":\"\\\"string\\\"\"}") === "[\"content\",\"parts\"]");
+test(answer("import.omitted", "{\"sender\":\"\\\"string\\\"\",\"text\":\"\\\"other\\\"\"}") === "[]");
+test(answer("import.omitted", "{\"role\":\"\\\"string\\\"\",\"text\":\"\\\"empty\\\"\"}") === "[]");
+test(answer("import.omitted", "{\"text\":\"\\\"string\\\"\"}") === "[]");
+test(answer("import.omitted", "{}") === "[]");
 test(answer("import.archive", "{\"found\":\"true\",\"disk\":\"0\",\"here\":\"2\",\"count\":\"2\",\"start\":\"10\",\"size\":\"90\",\"end\":\"100\"}") === "{\"count\":2}");
 test(answer("import.archive", "{\"found\":\"false\",\"disk\":\"0\",\"here\":\"2\",\"count\":\"2\",\"start\":\"10\",\"size\":\"90\",\"end\":\"100\"}") === "!400 IMPORT_ARCHIVE_INVALID");
 test(answer("import.archive", "{\"found\":\"true\",\"disk\":\"1\",\"here\":\"2\",\"count\":\"2\",\"start\":\"10\",\"size\":\"90\",\"end\":\"100\"}") === "!400 IMPORT_ARCHIVE_INVALID");

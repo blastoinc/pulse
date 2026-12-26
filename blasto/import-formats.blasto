@@ -77,6 +77,15 @@ export function projectInstructions(row: Map<string, string>): string {
     return textOf(either(raw(row, "project_instructions"), either(raw(row, "instructions"), raw(row, "prompt_template"))));
 }
 
+// Fields of a large message that the host leaves out before it divides the
+// message. messageText reads the text first, so content and parts are only
+// another copy of it. The host tells whether each
+// deciding field holds a string, something else or nothing.
+export function importOmitted(a: Map<string, string>): string {
+    const authored = a.has("role") || a.has("sender") || a.has("author");
+    return authored && text(a, "text") === "string" ? texts(["content", "parts"]) : "[]";
+}
+
 // ChatGPT stores text in message.content.parts. Claude may include both
 // message.text and an equivalent array of text blocks. Read it just once.
 export function messageText(row: Map<string, string>): string {
@@ -122,7 +131,7 @@ export function conversationMessages(row: Map<string, string>, doc: string): Ite
 // A collection maps IDs to messages, so its members are independent.
 export function importBatches(): string {
     const context = "role|sender|author|type|content_type|scope|source_service|category|pinned";
-    return `{"bytes":38000,"rows":500,"collections":["mapping"],"context":${texts(context.split("|"))}}`;
+    return `{"bytes":38000,"rows":500,"collections":["mapping"],"deciding":["role","sender","author","text"],"context":${texts(context.split("|"))}}`;
 }
 
 export function exportParts(hint: string, file: string, doc: string, continued: boolean): string {
