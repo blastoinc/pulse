@@ -405,7 +405,8 @@ ${ui.js}
           headers: {
             "Accept-Language": lang,
             "Content-Type": "application/json",
-            ...(user && (path === "help/ask" || path === "settings" || path === "profile/theme" || path.startsWith("trust/"))
+            ...(user && (path === "help/ask" || path === "settings" || path === "profile/theme" || path.startsWith("trust/")
+              || /^(research|opportunities|worksheets|context)\b/.test(path))
               ? { "X-Pulse-User": user.id } : {}),
           },
           body: data ? JSON.stringify(data) : undefined,
@@ -747,9 +748,10 @@ ${ui.js}
         if (tab === 4) return helpView(key, article);
         if (tab === 5) return healthView(previousHealth);
         if (tab === 0) {
-          const { runs } = await api("research/runs");
+          const account = user;
+          const { runs, prefill = {} } = await api("research/runs");
           const { settings: discoverSettings } = await api("settings");
-          if (currentTab !== tab) return;
+          if (currentTab !== tab || user !== account) return;
           main.innerHTML =
             "<small>" +
             t("discovery") +
@@ -762,10 +764,10 @@ ${ui.js}
             (canEdit() ? '<form id="run"><h2>' +
             t("newRun") +
             '</h2><div class="fields">' +
-            field(t("industry"), "industry", t("health")) +
-            field(t("persona"), "persona", t("manager")) +
+            field(t("industry"), "industry", t("health"), "text", prefill.industry) +
+            field(t("persona"), "persona", t("manager"), "text", prefill.persona) +
             "</div>" +
-            longField(t("workflow"), "workflow", t("referrals")) +
+            longField(t("workflow"), "workflow", t("referrals"), prefill.workflow) +
             "<fieldset><legend>" +
             t("lenses") +
             "</legend>" +

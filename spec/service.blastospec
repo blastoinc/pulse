@@ -59,6 +59,9 @@
       "blasto/help.blasto": "articleIds and the release stamp, folded-text BM25 ranking, conversation limits and the reply with citations for src/help.ts.",
       "blasto/json.blasto": "Reads the packed facts from the host and writes answers, refusals and catalog copy references. compactJson strips formatting whitespace outside strings.",
       "blasto/licensing.blasto": "licenseConfig, checkIn, validManifest and grant decide the signed license, its offline grace, cache invalidation and the next check for src/licensing.ts. exempt keeps public icons and Sign out reachable during a suspension. suspended selects a safe signed renewal link and shapes the 402 lock screen or the retryable 503 response.",
+      "blasto/memory.blasto": "systemContextRoute, globalContextAdmin, contextEntry, contextTopic and contextNewer govern routing, authorization, input validation and merging for src/system-context.ts. The rules control filtering, settings, peer access, approval, export and scoped clearing.",
+      "blasto/memory_research.blasto": "Relevance, prompt budgets, ranking, prefill, learning and Vibe handoff selection for research.",
+      "blasto/redaction.blasto": "Screen context for credentials and sensitive data before company writes, research, Vibe handoff and export.",
       "blasto/origins.blasto": "Loopback, public origin, local CORS, cookie attributes, allowed service origins and which origin may receive a deployment token and the identity of the sender, for src/local.ts and src/core_client.ts.",
       "blasto/feeds.blasto": "Opt-in gate, allowlisted public feed URLs, compact JSON parsers, citation shape, fair 24-item collection across enabled sources, Core citation fallback and partial-failure notes for src/feeds.ts and src/core_client.ts.",
       "blasto/research.blasto": "Prompts, input checks, projects, score cards, offline drafts, stress tests, worksheets and Markdown for src/research.ts.",
@@ -85,7 +88,7 @@
     "refusals": "A rule refuses with !status message, which ask throws as Failure. The host localizes the message from the locale catalogs.",
     "fail_closed": "A trap, missing output, invalid JSON or unexpected answer shape is a RulesFailure. Requests return 503 with the localized rulesUnavailable message. License checks return 402 LICENSE_SUSPENDED. Answers that grant access or skip a check use their own words or an explicit null, so a missing field or a bare true never passes. Error answers must carry a 4xx or 5xx status. Neither fallback needs the module.",
     "host": "TypeScript keeps WebCrypto, fetch, URL and date parsing, Unicode case folding, storage reads and writes, database migrations and adapters, locale catalogs and the UI templates.",
-    "verification": ["npm run test:blasto", "npm run build:blasto", "node scripts/build-blasto.mjs --check", "test/blasto.test.js", "test/rules.test.js", "test/blasto-worker.test.js"]
+    "verification": ["npm run test:blasto", "npm run build:blasto", "node scripts/build-blasto.mjs --check", "test/blasto.test.js", "test/rules.test.js", "test/blasto-worker.test.js", "test/system-context.test.js", "test/memory-redaction.test.js", "test/memory-research.test.js"]
   },
   "distribution": {
     "policy": "compiled-only",
@@ -142,7 +145,7 @@
   "core_sso": {
     "switcher": "The top bar lists sibling apps with resolved URLs. Destination apps enforce their own Access. Pulse ownership alone never grants Admin.",
     "enabled_by": "CORE_SSO_URL",
-    "settings": { "CORE_SSO_URL": "Core issuer origin", "CORE_SSO_CLIENT_ID": "pulse", "CORE_SSO_CLIENT_SECRET": "Worker secret" },
+    "settings": { "CORE_SSO_URL": "Core issuer origin", "CORE_SSO_CLIENT_ID": "pulse", "CORE_SSO_CLIENT_SECRET": "Worker secret", "CORE_CONTEXT_SERVICE_TOKEN": "Optional Core-issued sync bearer restricted to the SSO origin" },
     "service_binding": "CORE (optional)",
     "contract": "identity_provider in blastoinc/core/spec/sso-broker.blasto.json",
     "app": "pulse",
@@ -153,7 +156,7 @@
       "backchannel_logout_uri": "/api/auth/sso/backchannel-logout"
     },
     "roles": { "admin": "owner", "analyst": "member", "viewer": "viewer" },
-    "access": "Core permissions decide the role: pulse:admin is owner, pulse:research or pulse:manage is member, anything else is viewer. Viewers can read, ask Help and change their language and theme.",
+    "access": "Core permissions decide the role: pulse:admin is owner, pulse:research or pulse:manage is member, anything else is viewer. Viewers can read, ask Help, manage their own personal context and change their language and theme.",
     "theme": "GET and PUT /api/profile/theme use the stored Core session. Never return or log it.",
     "session": "Introspected with Core at most every 15 seconds. Ended when Core reports it inactive. An unreachable Core returns 503.",
     "bearer": "Pulse session tokens and Core access tokens issued to a client whose app is pulse",
@@ -236,6 +239,11 @@
     "planning_worksheets",
     "markdown_export",
     "vibe_handoff",
+    "system_context",
+    "context_global",
+    "memory_clear",
+    "memory_export",
+    "clear_epoch",
     "email_notifications",
     "licensing",
     "versioned_migrations",
@@ -245,6 +253,15 @@
     "trust_guardrails_client"
   ],
   "dependencies": [
+    {
+      "service": "blasto-core",
+      "method": "POST",
+      "path": "/api/context/system/sync",
+      "authentication": "Bearer token for the configured Core peer",
+      "contract": "core.context.v1",
+      "optional": true,
+      "fallback": "Keep Pulse's local stores and report the peer's sync result."
+    },
     {
       "service": "blasto-core",
       "method": "POST",
@@ -328,6 +345,160 @@
     "auth": "bearer",
     "api_version": "1"
   },
+  "provides": [
+    {
+      "id": "pulse.context.v1",
+      "api_version": "2026-12-22",
+      "discovery_endpoint": "/api/capabilities",
+      "capabilities": ["system_context", "context_global", "memory_clear", "memory_export", "memory_import", "clear_epoch"],
+      "compatibility": {"additive_only": true, "defaults_for_missing_fields": true},
+      "envelope": {
+        "content_type": "application/json",
+        "success_fields": ["ok", "api_version", "service", "scope", "can_edit_global", "capabilities", "revision", "global_revision", "clear_epoch", "cleared_at", "global_clear_epoch", "global_cleared_at", "auto_learn", "global_auto_learn"],
+        "error_fields": ["ok", "api_version", "error", "code"]
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/api/context/system",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "scope": {"type": "string", "default": "user"}, "source_service": {"type": "string"}, "category": {"type": "string"},
+            "pinned": {"type": "boolean"}, "q": {"type": "string"}, "include_inactive": {"type": "boolean"},
+            "include_suggested": {"type": "boolean"}
+          },
+          "response_fields": {"entries": {"type": "array"}, "peers": {"type": "object"}, "peer_auth": {"type": "object"}},
+          "notes": "Default to active approved personal entries. A scope query of all includes visible company entries. Only owners may include suggestions."
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/learn",
+          "auth": "bearer_or_session",
+          "request_fields": {"scope": {"type": "string", "default": "user"}, "required": {"type": "boolean"}, "explicit": {"type": "boolean"}, "entry": {"type": "object"}, "entries": {"type": "array"}},
+          "response_fields": {"entry": {"type": "object", "required": false}, "entries": {"type": "array"}, "learned": {"type": "array"}},
+          "notes": "Accept a flat entry, a nested entry or a batch. Only an owner may target global scope or mark a company rule required. Explicit saves can restore forgotten content. Set explicit false to apply the auto-learning rules."
+        },
+        {
+          "method": "PATCH",
+          "path": "/api/context/system/{id}",
+          "auth": "bearer_or_session",
+          "request_fields": {"scope": {"type": "string", "default": "user"}, "category": {"type": "string"}, "content": {"type": "string"}, "confidence": {"type": "number"}, "pinned": {"type": "boolean"}, "active": {"type": "boolean"}, "required": {"type": "boolean"}},
+          "response_fields": {"entry": {"type": "object"}},
+          "notes": "Edit the entry in the query scope. Set active to true to restore it."
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/context/system/{id}",
+          "auth": "bearer_or_session",
+          "request_fields": {"scope": {"type": "string", "default": "user"}},
+          "response_fields": {"entry": {"type": "object"}, "forgotten": {"type": "boolean"}},
+          "notes": "Forget the entry in the query scope and keep its unpinned tombstone for sync."
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/{id}/pin",
+          "auth": "bearer_or_session",
+          "request_fields": {"scope": {"type": "string", "default": "user"}, "pinned": {"type": "boolean", "default": true}},
+          "response_fields": {"entry": {"type": "object"}},
+          "notes": "Pin the entry in the query scope. Send pinned false to unpin."
+        },
+        {
+          "method": "PUT",
+          "path": "/api/context/system/settings",
+          "auth": "bearer_or_session",
+          "request_fields": {"auto_learn": {"type": "boolean"}, "global_auto_learn": {"type": "boolean"}, "peers": {"type": "object"}, "peer_tokens": {"type": "object"}},
+          "response_fields": {"peers": {"type": "object"}, "peer_auth": {"type": "object"}},
+          "notes": "Every user may set personal auto_learn. Only owners can change global_auto_learn, peers or peer_tokens."
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/clear",
+          "auth": "bearer_or_session",
+          "request_fields": {"confirm": {"type": "string", "required": true, "description": "Must be CLEAR."}, "scope": {"type": "string", "default": "user"}, "disable_auto_learn": {"type": "boolean"}},
+          "response_fields": {"cleared_count": {"type": "integer"}, "results": {"type": "array"}, "peer_status": {"type": "object"}, "unsupported_scopes": {"type": "array"}},
+          "notes": "Advance the chosen epoch and set its clear time. For each active entry in that scope increment the version and store revision once, forget and unpin it, and stamp the new epoch and time. Optionally stop learning for that scope. Push the snapshot to configured peers."
+        },
+        {
+          "method": "GET",
+          "path": "/api/context/system/export",
+          "auth": "bearer_or_session",
+          "request_fields": {"scope": {"type": "string", "default": "user"}, "format": {"type": "string", "default": "json"}},
+          "response_fields": {"entries": {"type": "array"}},
+          "notes": "Apply read permissions and scrub secrets in both JSON and Markdown. Use scope user, global or all."
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/global/approve",
+          "auth": "bearer_or_session",
+          "request_fields": {"ids": {"type": "array", "required": true}},
+          "response_fields": {"approved": {"type": "array"}},
+          "notes": "Only an owner can move the selected company entries from suggested to approved."
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/sync",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "scope": {"type": "string"}, "source_service": {"type": "string"}, "revision": {"type": "integer"},
+            "entries": {"type": "array"}, "clear_epoch": {"type": "integer"}, "cleared_at": {"type": "string|null"},
+            "user_ref": {"type": "string"}, "global_entries": {"type": "array"}, "global_clear_epoch": {"type": "integer"},
+            "global_cleared_at": {"type": "string|null"}, "org_id": {"type": "string"}
+          },
+          "response_fields": {
+            "entries": {"type": "array"}, "global_entries": {"type": "array"}, "user_ref": {"type": "string"}, "org_id": {"type": "string"},
+            "merged_count": {"type": "integer"}, "results": {"type": "array"}, "peer_status": {"type": "object"}, "unsupported_scopes": {"type": "array"}
+          },
+          "notes": "Merge a snapshot, including tombstones, or send an empty object to exchange snapshots with configured peers. Only an owner or a trusted peer of this organization can push global changes."
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core",
+      "interface": "core.context.v1",
+      "api_version": "v1",
+      "required_capabilities": ["bidirectional_sync"],
+      "required_endpoints": [
+        {"method": "POST", "path": "/api/context/system/sync", "required_request_fields": ["source_service", "revision", "entries"], "required_response_fields": ["entries"]}
+      ],
+      "fallback_behavior": "Keep Pulse's local stores if a peer is unavailable. Report global as unsupported for older peers."
+    }
+  ],
+  "system_context": {
+    "interface": "pulse.context.v1",
+    "base": "/api/context/system",
+    "reserved_ids": ["learn", "settings", "sync", "clear", "export", "import", "global"],
+    "memory_import": "Reserved for compatibility. Import endpoints are unavailable.",
+    "errors": {"400": ["invalid_request", "confirmation_required", "secret_detected", "user_required"], "401": "Sign in required", "403": "forbidden", "404": "not_found"},
+    "scope": {
+      "user": "Default. The signed-in user's private KV store follows the Pulse user ID across workspaces. Browser requests cannot select another user, even with owner access.",
+      "global": "One company store per installation with server-assigned org_id default. All signed-in users may read and export approved entries. Only owners may write company entries, review suggestions or change company and peer settings.",
+      "all": "Combine the caller's personal entries with visible company entries. Each entry retains its own scope."
+    },
+    "entry": {
+      "fields": ["id", "category", "content", "source_service", "source_ref", "confidence", "pinned", "active", "updated_at", "version", "scope", "required", "status", "clear_epoch", "org_id", "updated_by"],
+      "category": ["background", "interest", "preference", "convention", "project_learning", "goal"],
+      "source_service": ["core", "vibe", "bots", "vibe-mobile", "bots-mobile", "vibe-app", "bots-app", "pulse", "command-center", "pulse-mobile", "pulse-app", "command-center-mobile", "command-center-app", "core-desktop", "vibe-desktop", "bots-desktop", "pulse-desktop", "command-center-desktop"],
+      "limits": "Confidence ranges from 0 to 1. Version starts at 1. Each scope starts at clear_epoch 0. Dates use UTC.",
+      "defaults": {"scope": "user", "required": false, "status": "approved", "clear_epoch": 0},
+      "global": "Only a company rule may be required. The server assigns org_id and updated_by. Only owners see updated_by. Reject company writes containing secrets or personal contact details. Suggestions remain private to owners until approved."
+    },
+    "sync": {
+      "identity": "Pulse syncs local stores through Core. A trusted bearer may address a personal store by Core subject, falling back to the local ID for an unlinked account. A service token alone conveys no owner identity. Require matching org_id for a company snapshot.",
+      "peers": ["core_url", "vibe_url", "bots_url", "pulse_url", "command_center_url"],
+      "peer_tokens": ["core_token", "vibe_token", "bots_token", "pulse_token", "command_center_token"],
+      "peer_auth": "Boolean token presence for core, vibe, bots, pulse and command_center. Never include token values in responses, logs or exports. Omitted settings retain their values. Empty token strings remove credentials. Replacing a peer origin invalidates the old credential.",
+      "merge": "Within each scope, treat live entries from older epochs as forgotten if updated_at is at or before the clear time. Higher versions win. At equal version a tombstone wins over a live entry regardless of time. For the same state use latest updated_at, then prefer pinned. Tombstones are always unpinned. Explicit restoration advances the version at the current epoch. Automatic learning cannot restore tombstones.",
+      "transport": "Send Authorization Bearer credentials only to configured peers. For the configured peer at CORE_SSO_URL, prefer a Core-issued CORE_CONTEXT_SERVICE_TOKEN when present. Never follow redirects. Push changes and scoped clears without echoing inbound sync. Each results item carries peer, ok and unsupported. The peer_status map indexes the same outcomes by peer.",
+      "compatibility": "Keep entries personal for older peers. Send company data separately in global_entries. Report unsupported_scopes for peers lacking company support."
+    },
+    "research": {
+      "read": "Only active, approved entries reach Core input.system_context as labeled data. Use 40 percent for company context and 60 percent for personal context, transferring unused budget. Rank pinned entries first, then relevance and recency. Required company rules win on shared topics. Otherwise personal preferences and conventions override company conventions on those topics. System and safety rules retain priority.",
+      "suggestions": "Use background entries as editable suggestions for empty industry, persona and workflow fields. Promote matches to pinned interests and goals without changing pulse_score. Include only relevant, scrubbed memory in Vibe handoffs. For research and handoff, restrict memory to the deployed service origin or, if unset, the origin saved by the signed-in account. A workspace URL change cannot redirect another account’s memory.",
+      "write": "Personal auto_learn defaults on. Repeated research or saves produce interest entries. Worksheet decisions and promoted ideas produce project_learning entries. Use source_service pulse and source_ref pulse:<project or run id>. Never learn from refusals or safety blocks. Company auto-learning defaults off and produces only suggested entries until the owner approves them."
+    }
+  },
   "endpoints": [
     { "method": "GET", "path": "/healthz", "authenticated": false, "produces": "application/json" },
     {
@@ -370,7 +541,13 @@
         "waitlist_enabled": true,
         "in_app_docs": true,
         "help_assistant": true,
-        "trust_guardrails_client": true
+        "trust_guardrails_client": true,
+        "system_context": true,
+        "context_global": true,
+        "memory_clear": true,
+        "memory_export": true,
+        "memory_import": false,
+        "clear_epoch": true
       }
     },
     {
@@ -519,11 +696,22 @@
       "produces": "application/json",
       "additional_fields": ["database.backend", "database.options"]
     },
+    {"method": "GET", "path": "/api/context/system", "authenticated": true, "produces": "application/json", "interface": "pulse.context.v1"},
+    {"method": "POST", "path": "/api/context/system/learn", "authenticated": true, "produces": "application/json", "interface": "pulse.context.v1"},
+    {"method": "PATCH", "path": "/api/context/system/:id", "authenticated": true, "produces": "application/json", "interface": "pulse.context.v1"},
+    {"method": "DELETE", "path": "/api/context/system/:id", "authenticated": true, "produces": "application/json", "interface": "pulse.context.v1"},
+    {"method": "POST", "path": "/api/context/system/:id/pin", "authenticated": true, "produces": "application/json", "interface": "pulse.context.v1"},
+    {"method": "PUT", "path": "/api/context/system/settings", "authenticated": true, "produces": "application/json", "interface": "pulse.context.v1"},
+    {"method": "POST", "path": "/api/context/system/clear", "authenticated": true, "produces": "application/json", "interface": "pulse.context.v1"},
+    {"method": "GET", "path": "/api/context/system/export", "authenticated": true, "produces": "application/json or text/markdown", "interface": "pulse.context.v1"},
+    {"method": "POST", "path": "/api/context/system/global/approve", "authenticated": true, "role": "owner", "produces": "application/json", "interface": "pulse.context.v1"},
+    {"method": "POST", "path": "/api/context/system/sync", "authenticated": true, "produces": "application/json", "interface": "pulse.context.v1"},
     {
       "method": "GET",
       "path": "/api/research/runs",
       "authenticated": true,
-      "produces": "application/json"
+      "produces": "application/json",
+      "additional_fields": ["prefill.industry", "prefill.persona", "prefill.workflow"]
     },
     {
       "method": "POST",
@@ -554,6 +742,7 @@
       "method": "POST",
       "path": "/api/opportunities",
       "authenticated": true,
+      "optional_body": {"promoted": "boolean, marks an idea as promoted for context learning"},
       "produces": "application/json"
     },
     {
@@ -566,6 +755,7 @@
       "method": "PATCH",
       "path": "/api/opportunities/:id",
       "authenticated": true,
+      "optional_body": {"promoted": "boolean, marks an idea as promoted for context learning"},
       "produces": "application/json"
     },
     {

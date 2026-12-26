@@ -637,3 +637,31 @@ test("theme preference uses the Core session without exposing it", async (t) => 
   assert.equal((await call("profile/theme", { token })).theme_preference, "system");
   assert.deepEqual(bound, ["Bearer " + sid]);
 });
+
+test("memory sync prefers a dedicated Core service token only at the SSO issuer", async t => {
+  const issued = crypto.randomUUID(), manual = crypto.randomUUID();
+  const { signIn, call, serve, state } = fixture(t, { role: "admin", env: { CORE_CONTEXT_SERVICE_TOKEN: issued } });
+  const cookie = await signIn();
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (new URL(url).pathname !== "/api/context/system/sync") return serve(url, init);
+    sent.push({ url, headers: new Headers(init.headers), data: JSON.parse(init.body) });
+    return Response.json({ ok: true });
+  });
+  const configure = core_url => call("context/system/settings", { cookie, method: "PUT", data: {
+    peers: { core_url }, peer_tokens: { core_token: manual },
+  } });
+  const settings = await configure(core);
+  const sync = await call("context/system/sync", { cookie, data: {} });
+  assert.equal(sync.peer_status.core.ok, true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].data.user_ref, state.user.sub);
+  assert.ok(sent[0].headers.get("authorization") === "Bearer " + issued);
+  assert.ok(!sent[0].headers.has("cookie"));
+  await configure("https://other.example.org");
+  await call("context/system/sync", { cookie, data: {} });
+  assert.equal(sent.length, 2);
+  assert.ok(sent[1].headers.get("authorization") === "Bearer " + manual);
+  const visible = JSON.stringify([settings, sync, ...sent.map(row => row.data)]);
+  for (const credential of [issued, manual, secret]) assert.ok(!visible.includes(credential));
+});

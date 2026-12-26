@@ -1,3 +1,4 @@
+import { memoryResearch } from "./memory_research.blasto";
 import {
     Items, array, copy, either, failed, fault, firstFault, isText, joined, list, merge, nullish, object, packed,
     pair, parts, quote, raw, text, textOf, texts, whole
@@ -388,6 +389,8 @@ export function runRecord(a: Map<string, string>): string {
 
 export function researchOps(op: string, a: Map<string, string>): string {
     return match (op) {
+        "research.destinations" | "research.notes" | "research.budget" | "research.learn" | "research.learnable" | "research.prefill" | "research.boost"
+            => memoryResearch(op, a),
         "research.input" => researchInput(a),
         "research.project" => project(a),
         "research.defaults" => projectDefaults(),

@@ -16,6 +16,14 @@ function run(...args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+// The compiler follows imports from main.blasto. Check the shipped module
+// as well as the source manifest so an unlinked rule file cannot pass CI.
+async function checkContext() {
+  const { ask, oneOf, invoke } = await import("../src/blasto-runtime.ts");
+  if (invoke("route", "/api/context/system") !== "memory") throw new Error("Missing System Context route");
+  ask("memory.topic", { category: "convention", words: "always use utc for logs" }, oneOf("utc"));
+}
+
 // CI checks the source and module pair without a Rust toolchain.
 const manifest = "generated/blasto/SHA256SUMS";
 function checksums() {
@@ -28,6 +36,7 @@ function checksums() {
 if (process.argv.includes("--check")) {
   if (readFileSync(manifest, "utf8") !== checksums())
     throw new Error("Blasto files changed. Run npm run build:blasto and commit generated/blasto.");
+  await checkContext();
 } else if (process.argv.includes("--test-only")) {
   run("test", entry);
   run("test", entry, ...target);
@@ -35,5 +44,6 @@ if (process.argv.includes("--check")) {
   mkdirSync("generated/blasto", { recursive: true });
   run("build", entry, ...target, "--release", "-o", output);
   chmodSync(output, 0o644);
+  await checkContext();
   writeFileSync(manifest, checksums());
 }

@@ -1,3 +1,4 @@
+import { contextEntries, contextPeer, systemContext } from "./system-context.ts";
 import {
   ask, bool, constant, copy, either, errorStatus, flags, list as listOf, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts, yes,
   discovery, type Answer,
@@ -24,6 +25,7 @@ import {
   stress,
   worksheet,
 } from "./research.ts";
+import { contextPrompt, prioritized, remember, researchPrefill } from "./memory-research.ts";
 import { collectFeeds } from "./feeds.ts";
 import {
   Failure,
@@ -61,6 +63,8 @@ import { verifyTurnstile } from "./turnstile.ts";
 const target = object({
   kind: str, key: str, sub: str, body: bool, write: bool, report: bool,
   action: oneOf(
+    "memory.list", "memory.export", "memory.learn", "memory.settings", "memory.clear", "memory.sync",
+    "memory.approve", "memory.forget", "memory.pin", "memory.edit", "memory.reserved", "memory.missing",
     "preflight", "icon", "page", "health", "capabilities", "sso.login", "sso.callback", "sso.logout", "sso.missing",
     "waitlist", "auth.setup", "auth.register", "auth.login", "auth.logout", "auth.forgot-password", "auth.reset-password",
     "session", "switcher", "theme.read", "theme.save", "theme.missing", "trust", "recovery.status", "recovery.list",
@@ -269,6 +273,8 @@ export class PulseApp {
       if (wait) response.headers.append("Set-Cookie", wait);
       return response;
     }
+    if (kind === "memory" && await contextPeer(db, req, action, b))
+      return systemContext(db, undefined, action.slice("memory.".length), key, url, b, lang, env, policy());
     const u = await this.auth.current(req);
     const sso = !!coreOrigin(env);
     if (action === "session")
@@ -294,6 +300,7 @@ export class PulseApp {
         401,
       );
     }
+    if (kind === "memory") return systemContext(db, u, action.slice("memory.".length), key, url, b, lang, env, policy());
     if (action.startsWith("recovery.")) return this.recovery(u, action, b);
     const ws = u.workspace_id;
     const project = (key: string, need: "read" | "edit" | "own" = "read") => {
@@ -353,24 +360,33 @@ export class PulseApp {
       case "runs.list": {
         const runs = this.list<ResearchRun>("run:");
         const mine = this.visible(runs.map((r) => ({ owner: r.workspace_id })), ws);
-        return json({ runs: this.ordered(runs.filter((_, i) => mine[i]), run => run.created_at) });
+        const prefill = researchPrefill(contextEntries(db, u));
+        return json({ runs: this.ordered(runs.filter((_, i) => mine[i]), run => run.created_at), prefill });
       }
       case "runs.create": {
         const data = input(b), settings = this.preferences(ws);
         const feeds = await collectFeeds(settings, data, lang);
-        const { source, items, incident } = await this.client.research(data, ws, settings, lang, feeds.items);
+        const entries = contextEntries(db, u);
+        const context = settings.core_url && contextPrompt(entries,
+          [data.industry, data.persona, data.workflow, ...Object.values(data.notes)].join(" "), lang,
+          { origin: settings.core_url, home: env.CORE_URL, chosen: this.destinations(u)?.core_url });
+        const { source, items, incident } = await this.client.research(data, ws, settings, lang, feeds.items, context);
         const suspended = await env.beforeResearchCommit?.(req);
         if (suspended) return suspended;
         if (incident) await this.incident(u, incident);
         const run = researchRun(data, ws, source, items.map((o: Opportunity) => o.id), feeds.items, feeds.notes);
+        const opportunities = prioritized(entries, items);
+        const learnable = ask("research.learnable", { source, core: settings.core_url }, bool);
+        if (!learnable) db.put("research-blocked:" + run.id, true);
         db.put("run:" + run.id, run);
         for (const o of items) {
           o.run_id = run.id;
           db.put("opp:" + o.id, o);
         }
+        if (learnable) await remember(db, env, u, "run", run.id, data);
         if (settings.email_notifications)
           await this.client.notify(u.email, items.length, lang).catch(() => console.warn("Notification failed"));
-        return json({ run, opportunities: items }, 201);
+        return json({ run, opportunities }, 201);
       }
       case "run.read":
       case "run.stress":
@@ -388,7 +404,7 @@ export class PulseApp {
           }
           db.put("run:" + key, run);
         }
-        return json({ run, opportunities });
+        return json({ run, opportunities: prioritized(contextEntries(db, u), opportunities) });
       }
       case "shares.list":
       case "shares.create":
@@ -405,10 +421,11 @@ export class PulseApp {
         return json({ shares: this.list<ProjectShare>(prefix) });
       }
       case "opps.list":
-        return json({ opportunities: this.search(u, url.searchParams) });
+        return json({ opportunities: prioritized(contextEntries(db, u), this.search(u, url.searchParams)) });
       case "opps.create": {
         const o = opportunity(b, ws, undefined, lang);
         db.put("opp:" + o.id, o);
+        await remember(db, env, u, "save", o.id, o, { promoted: b.promoted });
         return json({ opportunity: o }, 201);
       }
       case "opp.read":
@@ -417,12 +434,17 @@ export class PulseApp {
         project(key, req.method === "GET" ? "read" : "edit");
         throw missing();
       case "opp.send": {
-        const o = project(key, "own"), run = this.runOf(o);
+        const o = project(key, "own"), run = this.runOf(o), settings = this.preferences(ws);
+        const context = contextPrompt(contextEntries(db, u),
+          [o.title, o.problem, o.target_customer, ...o.tags, run?.industry, run?.workflow].join(" "), lang,
+          { origin: settings.vibe_url, home: env.VIBE_URL, chosen: this.destinations(u)?.vibe_url, project: o.id });
         try {
-          return json(await this.client.send(
-            bundle(o, sheets(), run && input({ ...run }), lang), this.preferences(ws),
+          const result = await this.client.send(
+            bundle(o, sheets(), run && input({ ...run }), lang, context), settings,
             { id: u.id, email: u.email, name: u.name },
-          ));
+          );
+          await remember(db, env, u, "send", o.id, o, { run: o.run_id });
+          return json(result);
         } catch (e) {
           if (e instanceof Failure && e.status === 502) {
             console.warn(e.message);
@@ -445,6 +467,7 @@ export class PulseApp {
           db.put("run:" + run.id, run);
         }
         db.put("opp:" + key, updated);
+        await remember(db, env, u, "save", key, updated, { run: o.run_id, promoted: b.promoted });
         return json({ opportunity: updated });
       }
       case "opp.delete": {
@@ -466,8 +489,10 @@ export class PulseApp {
         return json({ worksheets: all.filter((_, i) => shown[i]) });
       }
       case "sheets.create": {
-        const w = worksheet(project(ask("workspace.required", { input: b.opportunity_id }, str), "edit"), b);
+        const o = project(ask("workspace.required", { input: b.opportunity_id }, str), "edit");
+        const w = worksheet(o, b);
         db.put("sheet:" + w.id, w);
+        await remember(db, env, u, "worksheet", o.id, w, { run: o.run_id, title: o.title });
         return json({ worksheet: w }, 201);
       }
       case "sheet.read":
@@ -483,6 +508,7 @@ export class PulseApp {
         if (action === "sheet.read") return json({ worksheet: w, citations: o.citations ?? [], evidence: o.evidence });
         const updated = worksheet(o, b, w!);
         db.put("sheet:" + key, updated);
+        await remember(db, env, u, "worksheet", o.id, updated, { run: o.run_id, title: o.title });
         return json({ worksheet: updated });
       }
     }
@@ -519,6 +545,9 @@ export class PulseApp {
     }, settingsShape);
     return ask("feeds.prefs", { settings: pack(saved) }, settingsShape);
   }
+  private destinations(u: User) {
+    return this.db.get<Partial<Pick<Settings, "core_url" | "vibe_url">>>("context_origins:" + u.id);
+  }
   private settings(u: User, lang: Language, b?: Body) {
     const { db } = this;
     let settings = this.preferences(u.workspace_id);
@@ -531,6 +560,10 @@ export class PulseApp {
         link: nullable(object({ origin: str, token: str, bot_id: str })),
       }));
       ({ settings, link } = saved);
+      const destinations = ask("research.destinations", {
+        previous: this.destinations(u), settings, core_url: b.core_url, vibe_url: b.vibe_url,
+      }, object({ core_url: maybe(str), vibe_url: maybe(str) }));
+      db.put("context_origins:" + u.id, destinations);
       if (saved.preferred) {
         lang = u.preferred_language = saved.preferred;
         db.put("user:" + u.email, u);

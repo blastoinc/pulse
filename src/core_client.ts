@@ -17,7 +17,7 @@ import {
   type User,
   type VibeHandoffBundle,
 } from "./types.ts";
-import { generate, opportunity } from "./research.ts";
+import { citation, generate, opportunity, researchFields } from "./research.ts";
 
 const origins = new Map<unknown, string>();
 /** An allowed service origin, or an empty string when none is given. */
@@ -83,9 +83,17 @@ function refuse({ error }: { error: { status: number; code: string; retry?: stri
   throw failure;
 }
 const task = object({
-  api_version: oneOf("1"), task: oneOf("pulse.research"), locale: oneOf("en", "es"), model: str, input: dict,
-  public_evidence: maybe(list(dict)),
+  api_version: oneOf("1"), task: oneOf("pulse.research"), locale: oneOf("en", "es"), model: str,
+  input: object({ ...researchFields, system_context: maybe(str) }), public_evidence: list(citation),
 });
+
+// Core may return a large collection of opportunities. Check the envelope
+// independently of the records, which are passed to Blasto one at a time.
+function researchEnvelope(body?: Body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const { result, opportunities, ...envelope } = body;
+  return pack(envelope);
+}
 const done = object({ done: yes });
 const pending = object({ request: object({ id: str, status: oneOf("pending") }) });
 
@@ -152,13 +160,16 @@ export class Client {
       answer: str, ai_configured: yes, provider: nullable(str), model: nullable(str),
     })));
   }
-  async research(r: ResearchInput, workspace: string, s: Settings, lang: Language, evidence: PublicCitation[] = []) {
+  async research(
+    r: ResearchInput, workspace: string, s: Settings, lang: Language,
+    evidence: PublicCitation[] = [], context = "",
+  ) {
     let incident: "error" | "invariant" | undefined;
     if (s.core_url) {
       let status = 0;
       let body: any;
       try {
-        const payload = ask("client.task", { data: pack(r), input: r, lang, evidence }, task);
+        const payload = ask("client.task", { data: pack(r), lang, evidence, context }, task);
         const response = await serviceRequest(
           s.core_url, "/api/v1/ai/route", this.env.CORE_API_TOKEN, payload, false, this.env.CORE_URL ?? "");
         status = response.status;
@@ -169,6 +180,7 @@ export class Client {
       const items = (body?.result ?? body)?.opportunities;
       const plan = ask("client.research", {
         status, ok: status >= 200 && status < 300, count: Array.isArray(items) ? items.length : 0,
+        body: researchEnvelope(body), result: researchEnvelope(body?.result),
       }, object({ use: bool, incident: maybe(oneOf("error", "invariant")) }));
       if (plan.use) {
         try {

@@ -18,7 +18,7 @@
     "deploy": "npx wrangler deploy --minify",
     "typecheck": "tsc --noEmit",
     "test:i18n": "node --test test/i18n.test.js",
-    "test": "node --test test/blasto.test.js test/rules.test.js test/pulse.test.js test/feeds.test.js test/theme.test.js test/switcher.test.js test/switcher-browser.test.js test/sso.test.js test/migrations.test.js test/runtime.test.js test/database.test.js test/blasto-worker.test.js"
+    "test": "node --test test/blasto.test.js test/rules.test.js test/pulse.test.js test/feeds.test.js test/theme.test.js test/switcher.test.js test/switcher-browser.test.js test/sso.test.js test/migrations.test.js test/runtime.test.js test/database.test.js test/blasto-worker.test.js test/system-context.test.js test/memory-redaction.test.js test/memory-research.test.js"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",

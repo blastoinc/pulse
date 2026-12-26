@@ -1,3 +1,5 @@
+import { memoryOps, systemContextRoute, contextSource, contextNewer, globalContextAdmin, contextTopic } from "./memory.blasto";
+import { redactionOps } from "./redaction.blasto";
 import { route, recovery, migration, health, features, routeOps } from "./routes.blasto";
 import { locale, slug, Access, entitled, languageOps, preferredLocale, switcherApps, siblingEnv } from "./validation.blasto";
 import { authOps } from "./auth.blasto";
@@ -9,7 +11,7 @@ import { feedsOps } from "./feeds.blasto";
 import { researchOps } from "./research.blasto";
 import { ssoOps } from "./sso.blasto";
 import { appIds, blastoApps, fingerprint, listed, offersProduct, switcherOps } from "./switcher.blasto";
-import { crowded } from "./json.blasto";
+import { crowded, members } from "./json.blasto";
 import { iso } from "./text.blasto";
 import { themeOps } from "./theme.blasto";
 import { credentialName, trustOps } from "./trust.blasto";
@@ -17,6 +19,21 @@ import { turnstileOps } from "./turnstile.blasto";
 import { workspaceOps } from "./workspace.blasto";
 import { profiles, score, verdict, completion, rank, artifact } from "./scoring.blasto";
 
+test(systemContextRoute("POST", "/api/context/system/global/approve") === "approve");
+test(systemContextRoute("POST", "/api/context/system/global/pin") === "missing");
+test(systemContextRoute("POST", "/api/context/system/example/pin") === "pin");
+test(contextSource("command-center-desktop") === true);
+test(contextSource("unknown") === false);
+test(globalContextAdmin(members("{\"role\":\"owner\"}")) === true);
+test(globalContextAdmin(members("{\"role\":\"viewer\"}")) === false);
+test(contextTopic("preference", "i prefer metric units for distance") === "metric units");
+test(contextTopic("goal", "always use metric units") === "");
+test(contextNewer(members("{\"id\":\"a\",\"version\":2,\"active\":false}"),
+    members("{\"version\":2,\"active\":true}"), members("{\"time\":99,\"old_time\":1}")) === false);
+test(contextNewer(members("{\"id\":\"a\",\"version\":2,\"active\":false}"),
+    members("{\"version\":3,\"active\":true}"), members("{}")) === true);
+test(contextNewer(members("{\"id\":\"a\",\"scope\":\"global\",\"version\":1}"),
+    members("{\"version\":3,\"active\":true}"), members("{}")) === false);
 test(score([0.0, 0.0, 0.0, 0.0, 0.0]) === 0.0);
 test(score([100.0, 100.0, 100.0, 100.0, 100.0]) === 100.0);
 test(score([100.0, 0.0, 0.0, 0.0, 0.0]) === 30.0);
@@ -237,6 +254,8 @@ function answer(op: string, input: string): string {
             "help" => helpOps(op, a),
             "language" => languageOps(op, a),
             "license" => licenseOps(op, a),
+            "memory" => memoryOps(op, a),
+            "redaction" => redactionOps(op, a),
             "origin" => originOps(op, a),
             "feeds" => feedsOps(op, a),
             "research" => researchOps(op, a),
