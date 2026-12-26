@@ -221,7 +221,35 @@ export const style = String.raw`
       #helpPanel { max-width: 790px; margin: auto; }
       #helpPanel summary { font-size: 18px; }
       #helpPanel summary p { font-size: 14px; font-weight: 400; margin-bottom: 0; }
-      .helpText { white-space: pre-wrap; margin-top: 12px; }
+      .helpText { margin-top: 12px; }
+      .helpText.plain { white-space: pre-wrap; }
+      .markdown, .helpText.markdown { white-space: normal; }
+      .markdown > :first-child, .helpText.markdown > :first-child { margin-top: 0; }
+      .markdown > :last-child, .helpText.markdown > :last-child { margin-bottom: 0; }
+      .markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6,
+      .helpText h1, .helpText h2, .helpText h3, .helpText h4, .helpText h5, .helpText h6 {
+        margin: 0.7em 0 0.35em; line-height: 1.3;
+      }
+      .markdown h1, .helpText h1 { font-size: 1.35rem; }
+      .markdown h2, .helpText h2 { font-size: 1.2rem; }
+      .markdown h3, .helpText h3 { font-size: 1.08rem; }
+      .markdown p, .helpText p, .markdown ul, .markdown ol, .helpText ul, .helpText ol,
+      .markdown blockquote, .helpText blockquote, .markdown pre, .helpText pre,
+      .markdown table, .helpText table { margin: 0.55em 0; }
+      .markdown ul, .markdown ol, .helpText ul, .helpText ol { padding-left: 1.4em; }
+      .markdown blockquote, .helpText blockquote {
+        padding: 0 0 0 12px; border-left: 3px solid var(--blasto-line-strong); color: var(--blasto-muted);
+      }
+      .markdown code, .helpText code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
+      .markdown pre, .helpText pre {
+        overflow-x: auto; padding: 10px 12px; border: 1px solid var(--blasto-line);
+        background: var(--blasto-surface-raised);
+      }
+      .markdown pre code, .helpText pre code { font-size: 0.88em; }
+      .markdown table, .helpText table { border-collapse: collapse; width: 100%; display: block; overflow-x: auto; }
+      .markdown th, .markdown td, .helpText th, .helpText td {
+        border: 1px solid var(--blasto-line); padding: 6px 8px; text-align: left;
+      }
       #chat { max-height: 46vh; overflow-y: auto; }
       #chat article:nth-child(odd) { margin-left: 10%; }
       .sources { gap: 6px; }
