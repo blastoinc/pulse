@@ -522,7 +522,7 @@
       "sources": ["auto", "chatgpt", "claude", "cursor", "blasto", "generic"],
       "uploads": "Paste up to 1 MiB or upload up to 20 MiB as .zip, .json, .txt, .md, .cursorrules or .mdc. Limit archives to 2,000 entries and 50 MiB expanded. Ignore unsafe paths, reject nested archives and read only conversations.json, .cursorrules and .cursor/rules/*.mdc.",
       "preview_ttl_seconds": 1800,
-      "batches": "import.batches bounds each piece of a JSON export to 38000 bytes, the enclosing fields included. Role, author, scope and similar context fields go with every piece. All other content is read exactly once, in its original order.",
+      "batches": "import.batches bounds each piece of a JSON export to 38000 bytes, the enclosing fields included. Role, author, scope and similar context fields go with every piece. All other content is read exactly once, in its original order. An authored message with text leaves out its content and parts, which repeat that text. A text with more statements than one review call takes is divided where a line or sentence ends.",
       "archives": "The host reads numbers from the ZIP file. import.archive, import.members, import.locals and import.contents accept or refuse its structure, sizes, encryption, compression and checksums.",
       "review_size": "Parse files in batches. When the scrubbed review exceeds 1 MiB, return 413 and request a smaller batch.",
       "storage": "Store only scrubbed items and metadata under memory_import_preview scoped to the account and target. Expiry is enforced on access. Consume once, in the same transaction that saves the memories. Unknown, expired, wrong-user and wrong-scope previews return 404. Both global operations require owner and otherwise return 403.",
