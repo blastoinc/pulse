@@ -928,9 +928,9 @@
     "cleanup": "Migration 4 deletes leftover settings fields external_sources_enabled, external_sources, core_url and vibe_url, and deletes help-core records. The step is idempotent."
   },
   "trust_guardrails": {
-    "discovery": "GET /api/trust/capabilities returns trust_guardrails or null and the optional monitored bot_id. Require Core 2026-12-22 capabilities.trust_guardrails v1 at /api/trust and literal true per feature.",
+    "discovery": "GET /api/trust/capabilities returns trust_guardrails or null. Pulse does not store a monitored bot_id. Require Core 2026-12-22 capabilities.trust_guardrails v1 at /api/trust and literal true per feature.",
     "boundary": "Pulse API 1. Core owns the principal, tenant, stops, grants, usage and audit. Never forward caller identity headers. Project shares convey no access.",
-    "signals": "One source=pulse signal per mapped occurrence. Research failures and failed imports report error, malformed research and watchdog crashes report invariant. Core handles rolling thresholds and pauses. Never signal on reads or retry writes.",
+    "signals": "Pulse does not map a Core bot, so automatic signals are skipped. Research failures and failed imports still fall back offline. Core handles rolling thresholds and pauses. Never signal on reads or retry writes.",
     "health": "Pulse links to Blasto Core for approvals and emergency stop. Core owns pauses, usage and audit.",
     "review": "Approvals stay in Blasto Core. Pulse does not show a local review console.",
     "leases": "Temporary task permissions stay in Blasto Core. Pulse never stores or returns those tokens."
