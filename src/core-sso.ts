@@ -176,6 +176,19 @@ async function openSession(db: SyncKvStorage, env: Config, sid: string) {
   return { token, user: saveSession(db, key, access, Date.now() + DAY_SECONDS * 1000) };
 }
 
+// Views load several parts side by side. Requests for one session that wait for Core at the same time share its answer.
+const checks = new WeakMap<SyncKvStorage, Map<string, Promise<Access | null>>>();
+function checkOnce(db: SyncKvStorage, env: Config, sid: string) {
+  let open = checks.get(db);
+  if (!open) checks.set(db, open = new Map());
+  let check = open.get(sid);
+  if (!check) {
+    check = introspect(env, sid).finally(() => open.delete(sid));
+    open.set(sid, check);
+  }
+  return check;
+}
+
 /** Check a stored session with Core at most every 15 seconds. An outage throws and keeps it. */
 export async function validateSession(db: SyncKvStorage, key: string, env: Config) {
   const state = (facts: object = {}) => {
@@ -188,7 +201,7 @@ export async function validateSession(db: SyncKvStorage, key: string, env: Confi
   let next = state();
   let access: Access | null = null;
   if (next === "check") {
-    access = await introspect(env, db.get<Session>(key)!.core_sid!);
+    access = await checkOnce(db, env, db.get<Session>(key)!.core_sid!);
     next = state({ answered: true, sid: access?.sid });
   }
   if (next === "keep") return true;

@@ -2,6 +2,7 @@ import { route, recovery, migration, health, features, routeOps } from "./routes
 import { locale, slug, Access, entitled, languageOps, preferredLocale, switcherApps, siblingEnv } from "./validation.blasto";
 import { authOps } from "./auth.blasto";
 import { clientOps } from "./client.blasto";
+import { deliveryOps } from "./delivery.blasto";
 import { helpOps } from "./help.blasto";
 import { licenseOps, withinGrant } from "./licensing.blasto";
 import { originOps } from "./origins.blasto";
@@ -233,6 +234,26 @@ test(answer("feeds.core", "{\"item\":\"{\\\"title\\\":\\\"\\\\\\\"Delay logs\\\\
 test(answer("feeds.core", "{\"item\":\"{\\\"title\\\":\\\"\\\\\\\"Delay logs\\\\\\\"\\\",\\\"citations\\\":\\\"[{\\\\\\\"source\\\\\\\":\\\\\\\"github\\\\\\\",\\\\\\\"title\\\\\\\":\\\\\\\"Core cite\\\\\\\",\\\\\\\"snippet\\\\\\\":\\\\\\\"From Core\\\\\\\",\\\\\\\"author\\\\\\\":\\\\\\\"sam\\\\\\\",\\\\\\\"timestamp\\\\\\\":\\\\\\\"2026-01-03T00:00:00.000Z\\\\\\\",\\\\\\\"url\\\\\\\":\\\\\\\"https://github.com/example/clinic/issues/9\\\\\\\",\\\\\\\"score\\\\\\\":4}]\\\"}\",\"evidence\":\"[{\\\"source\\\":\\\"hacker_news\\\",\\\"title\\\":\\\"Clinic referrals stall\\\",\\\"snippet\\\":\\\"Dispatchers retype referral packets.\\\",\\\"author\\\":\\\"ada\\\",\\\"timestamp\\\":\\\"2026-01-02T00:00:00.000Z\\\",\\\"url\\\":\\\"https://news.ycombinator.com/item?id=11\\\",\\\"score\\\":42}]\"}").includes("\"title\":\"Core cite\"") === true);
 test(answer("feeds.core", "{\"item\":\"{\\\"title\\\":\\\"\\\\\\\"Delay logs\\\\\\\"\\\",\\\"citations\\\":\\\"[{\\\\\\\"source\\\\\\\":\\\\\\\"github\\\\\\\",\\\\\\\"title\\\\\\\":\\\\\\\"Core cite\\\\\\\",\\\\\\\"snippet\\\\\\\":\\\\\\\"From Core\\\\\\\",\\\\\\\"author\\\\\\\":\\\\\\\"sam\\\\\\\",\\\\\\\"timestamp\\\\\\\":\\\\\\\"2026-01-03T00:00:00.000Z\\\\\\\",\\\\\\\"url\\\\\\\":\\\\\\\"https://github.com/example/clinic/issues/9\\\\\\\",\\\\\\\"score\\\\\\\":4}]\\\"}\",\"evidence\":\"[{\\\"source\\\":\\\"hacker_news\\\",\\\"title\\\":\\\"Clinic referrals stall\\\",\\\"snippet\\\":\\\"Dispatchers retype referral packets.\\\",\\\"author\\\":\\\"ada\\\",\\\"timestamp\\\":\\\"2026-01-02T00:00:00.000Z\\\",\\\"url\\\":\\\"https://news.ycombinator.com/item?id=11\\\",\\\"score\\\":42}]\"}").includes("Clinic referrals stall") === false);
 
+test(answer("delivery.asset", "{\"path\": \"\\\"/assets/app.js\\\"\", \"hash\": \"\\\"abc\\\"\", \"version\": \"\\\"abc\\\"\"}").includes("max-age=31536000, immutable") === true);
+test(answer("delivery.asset", "{\"path\": \"\\\"/assets/app.js\\\"\", \"hash\": \"\\\"abc\\\"\", \"version\": \"\\\"old\\\"\"}").includes("max-age=31536000, immutable") === false);
+test(answer("delivery.asset", "{\"path\": \"\\\"/assets/app.css\\\"\", \"hash\": \"\\\"abc\\\"\"}").includes("\"public, max-age=300\"") === true);
+test(answer("delivery.asset", "{\"path\": \"\\\"/assets/kit.js\\\"\", \"hash\": \"\\\"abc\\\"\", \"seen\": \"\\\"\\\\\\\"x\\\\\\\", W/\\\\\\\"abc\\\\\\\"\\\"\"}").includes("\"send\":\"unchanged\"") === true);
+test(answer("delivery.asset", "{\"path\": \"\\\"/assets/kit.js\\\"\", \"hash\": \"\\\"abc\\\"\", \"seen\": \"\\\"\\\\\\\"abcd\\\\\\\"\\\"\"}").includes("\"send\":\"file\"") === true);
+test(answer("delivery.asset", "{\"path\": \"\\\"/api/bootstrap\\\"\", \"hash\": \"\\\"abc\\\"\", \"version\": \"\\\"abc\\\"\"}") === "{\"send\":\"none\",\"file\":\"\",\"headers\":{\"Cache-Control\":\"no-store\"}}");
+test(answer("delivery.asset", "{\"path\": \"\\\"/\\\"\", \"hash\": \"\\\"abc\\\"\", \"version\": \"\\\"abc\\\"\"}") === "{\"send\":\"none\",\"file\":\"\",\"headers\":{\"Cache-Control\":\"no-store\"}}");
+test(answer("delivery.asset", "{\"path\": \"\\\"/assets/\\\"\", \"hash\": \"\\\"abc\\\"\", \"version\": \"\\\"abc\\\"\"}") === "{\"send\":\"none\",\"file\":\"\",\"headers\":{\"Cache-Control\":\"no-store\"}}");
+test(answer("delivery.asset", "{\"path\": \"\\\"/assets/app.js/x\\\"\", \"hash\": \"\\\"abc\\\"\", \"version\": \"\\\"abc\\\"\"}") === "{\"send\":\"none\",\"file\":\"\",\"headers\":{\"Cache-Control\":\"no-store\"}}");
+test(answer("delivery.asset", "{\"path\": \"\\\"/assets/en.json\\\"\", \"hash\": \"\\\"abc\\\"\", \"version\": \"\\\"abc\\\"\"}") === "{\"send\":\"none\",\"file\":\"\",\"headers\":{\"Cache-Control\":\"no-store\"}}");
+test(answer("delivery.asset", "{\"path\": \"\\\"/assets/app.js\\\"\", \"version\": \"\\\"\\\"\"}") === "{\"send\":\"none\",\"file\":\"\",\"headers\":{\"Cache-Control\":\"no-store\"}}");
+test(answer("route.dispatch", "{\"method\": \"\\\"GET\\\"\", \"path\": \"\\\"/assets/app.js\\\"\"}").includes("\"action\":\"asset\"") === true);
+test(answer("route.dispatch", "{\"method\": \"\\\"POST\\\"\", \"path\": \"\\\"/assets/app.js\\\"\"}").includes("\"action\":\"missing\"") === true);
+test(answer("route.dispatch", "{\"method\": \"\\\"GET\\\"\", \"path\": \"\\\"/api/bootstrap\\\"\"}").includes("\"action\":\"bootstrap\"") === true);
+test(answer("route.dispatch", "{\"method\": \"\\\"POST\\\"\", \"path\": \"\\\"/api/bootstrap\\\"\"}").includes("\"action\":\"missing\"") === true);
+test(answer("license.exempt", "{\"method\": \"\\\"GET\\\"\", \"path\": \"\\\"/assets/app.js\\\"\"}") === "\"licensed\"");
+test(answer("route.bootstrap", "{}") === "[\"user\",\"locale\",\"switcher\",\"runs\"]");
+test(answer("license.exempt", "{\"method\": \"\\\"GET\\\"\", \"path\": \"\\\"/api/bootstrap\\\"\"}") === "\"licensed\"");
+test(answer("route.gate", "{\"action\": \"\\\"bootstrap\\\"\", \"kind\": \"\\\"standard\\\"\", \"sso\": \"false\"}") === "{\"signed\":false,\"setup_required\":true}");
+
 // Operations with a dot take packed facts. See src/blasto-runtime.ts.
 function answer(op: string, input: string): string {
     const family = op.slice(0, i64(op.indexOf(".") ?? 0));
@@ -240,6 +261,7 @@ function answer(op: string, input: string): string {
         return match (family) {
             "auth" => authOps(op, a),
             "client" => clientOps(op, a),
+            "delivery" => deliveryOps(op, a),
             "help" => helpOps(op, a),
             "language" => languageOps(op, a),
             "license" => licenseOps(op, a),

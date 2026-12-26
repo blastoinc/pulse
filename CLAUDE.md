@@ -1,6 +1,6 @@
 # Blasto Pulse
 
-Read AGENTS.md for repository conventions and docs/SETUP.md for integration assumptions. The entry point is src/index.ts. All Worker business logic belongs in blasto/*.blasto, as described under Language Requirement below. src/app.ts, src/core_client.ts, src/auth.ts, src/research.ts and the other src modules are host shims that call it and handle I/O. The self-contained UI in src/ui.ts is served directly by PulseApp.
+Read AGENTS.md for repository conventions and docs/SETUP.md for integration assumptions. The entry point is src/index.ts. All Worker business logic belongs in blasto/*.blasto, as described under Language Requirement below. src/app.ts, src/core_client.ts, src/auth.ts, src/research.ts and the other src modules are host shims that call it and handle I/O. PulseApp serves the UI in src/ui.ts: a page that is never stored, and script and style files under /assets that browsers keep by content hash. blasto/delivery.blasto holds the caching rules. Never put account data in pageFiles.
 
 Use test/pulse.test.js for offline regression coverage. Mock external calls and keep production credentials out of fixtures.
 

@@ -67,13 +67,15 @@ const switcher = (() => {
       $("#switcher-status").textContent = t("switcher_error");
     }
   }
-  function reset(next) {
+  /** known is a list that the server just sent for this account, so it needs no request. */
+  function reset(next, known) {
     generation++;
     accountId = next?.id;
-    if (!next) state = null;
+    if (known || !next) state = known ?? null;
+    if (known) last = Date.now();
     render();
     $("#switcher-status").textContent = "";
-    if (accountId) refresh(true);
+    if (accountId && !known) refresh(true);
   }
 
   // Quick jump. The browser traps focus in the dialog, closes it on Escape and restores focus.

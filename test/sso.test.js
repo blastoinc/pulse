@@ -225,6 +225,32 @@ test("Core permissions map to Pulse roles and viewers are read-only", async (t) 
   assert.equal(db.list({ prefix: "user:" }).length, 1);
 });
 
+test("parts of one view that load together share one check with Core", async (t) => {
+  let now = Date.now();
+  const { db, request, signIn, state } = fixture(t);
+  t.mock.method(Date, "now", () => now);
+  const checks = () => state.requests.filter((r) => r.pathname === "/introspect").length;
+  const cookie = await signIn();
+  const together = async () => {
+    const before = checks();
+    const all = await Promise.all(["opportunities", "settings", "license/status", "bootstrap"].map((path) => request("/api/" + path, { cookie })));
+    return [checks() - before, all.map((response) => response.status)];
+  };
+  now += 16000;
+  assert.deepEqual(await together(), [1, [200, 200, 200, 200]]);
+  // An outage refuses all of them, and its failure is never kept.
+  now += 16000;
+  state.online = false;
+  assert.deepEqual((await together())[1], [503, 503, 503, 503]);
+  state.online = true;
+  assert.deepEqual(await together(), [1, [200, 200, 200, 200]]);
+  // Withdrawn access ends every waiting request.
+  now += 16000;
+  state.live.clear();
+  assert.deepEqual(await together(), [1, [401, 401, 401, 401]]);
+  assert.equal(db.list({ prefix: "session:" }).length, 0);
+});
+
 test("sessions are checked every 15 seconds and end when Core withdraws access", async (t) => {
   let now = Date.now();
   const { db, call, signIn, state } = fixture(t);

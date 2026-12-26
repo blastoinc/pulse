@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { KV, runPage } from "./adapter.js";
 const { PulseApp } = await import("../src/app.ts");
+const { pageFiles } = await import("../src/ui.ts");
 const feedHost = (url) => {
   try {
     return ["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"]
@@ -564,7 +565,7 @@ test("embedded UI renders Discover and Opportunities and creates a worksheet", a
   await runPage(html, context);
   assert.equal(sessionStorage["pulse.help.other.en"], undefined);
   assert.match(elements.main.innerHTML, /Run research/);
-  assert.match(html, /textarea \{[^}]*resize: vertical/);
+  assert.match(pageFiles["app.css"], /textarea \{[^}]*resize: vertical/);
   assert.match(
     elements.main.innerHTML,
     /<textarea name="workflow" rows="4" placeholder="Coordinating referrals" required>/,
@@ -1277,7 +1278,7 @@ test("Turnstile stays off when keys are unset", async () => {
   const html = await page.text();
   assert.equal(
     page.headers.get("Content-Security-Policy"),
-    "default-src 'self'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "default-src 'self'; img-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   );
   assert.match(html, /const turnstileSiteKey = ""/);
   assert.doesNotMatch(html, /site-key|secret-key/);
@@ -1292,10 +1293,11 @@ test("Turnstile widget and CSP appear when a site key is configured", async () =
   const html = await page.text();
   const csp = page.headers.get("Content-Security-Policy");
   assert.match(html, /const turnstileSiteKey = "site-key"/);
-  assert.match(html, /https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js/);
-  assert.match(html, /cf-turnstile/);
-  assert.match(html, /data-action/);
-  assert.match(csp, /script-src 'unsafe-inline' https:\/\/challenges\.cloudflare\.com/);
+  assert.match(pageFiles["app.js"], /https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js/);
+  assert.match(pageFiles["app.js"], /cf-turnstile/);
+  assert.match(pageFiles["app.js"], /data-action/);
+  assert.doesNotMatch(pageFiles["app.js"], /site-key/);
+  assert.match(csp, /script-src 'self' 'unsafe-inline' https:\/\/challenges\.cloudflare\.com/);
   assert.match(csp, /frame-src https:\/\/challenges\.cloudflare\.com/);
   assert.match(csp, /connect-src 'self' https:\/\/challenges\.cloudflare\.com/);
   assert.doesNotMatch(html, /secret-key/);
@@ -1360,11 +1362,11 @@ test("failed login shows a prominent red alert banner on every auth screen", asy
   const { app, setup } = fixture();
   await setup();
   const base = "https://pulse.blasto.dev";
-  const html = await (await app.fetch(new Request(base))).text();
-  assert.match(html, /\.login-alert \{/);
-  assert.match(html, /background: #b91c1c/);
-  assert.match(html, /border: 3px solid #7f1d1d/);
-  assert.match(html, /\.login-alert strong \{[\s\S]*font-size: 18px/);
+  const html = await (await app.fetch(new Request(base))).text(), css = pageFiles["app.css"];
+  assert.match(css, /\.login-alert \{/);
+  assert.match(css, /background: #b91c1c/);
+  assert.match(css, /border: 3px solid #7f1d1d/);
+  assert.match(css, /\.login-alert strong \{[\s\S]*font-size: 18px/);
 
   async function open(fetchImpl) {
     const elements = {};

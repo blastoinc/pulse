@@ -300,7 +300,7 @@ test("a suspension leaves only public icons and Sign out reachable", async t => 
   assert.equal((await send("POST", "/api/auth/logout", { Origin: "https://evil.example" })).status, 403);
   for (const [method, path] of [["POST", "/repo-icons/pulse.svg"], ["GET", "/api/auth/logout"], ["DELETE", "/api/auth/logout"],
     ["POST", "/api/auth/logout/"], ["POST", "/api/auth/login"], ["POST", "/api/auth/setup"], ["GET", "/api/auth/session"],
-    ["GET", "/api/app-switcher"], ["GET", "/api/health"], ["POST", "/api/recovery/rollback"]])
+    ["GET", "/api/app-switcher"], ["GET", "/assets/app.js"], ["GET", "/api/bootstrap"], ["GET", "/api/health"], ["POST", "/api/recovery/rollback"]])
     assert.equal((await send(method, path)).status, 402, method + " " + path);
   const page = await send("GET", "/");
   assert.equal(page.status, 402);
