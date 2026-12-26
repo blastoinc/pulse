@@ -32,6 +32,7 @@ function verifyWranglerConfig() {
   const { config, error } = ts.parseConfigFileTextToJson("wrangler.jsonc", readFileSync("wrangler.jsonc", "utf8"));
   assert.ok(!error, "Invalid wrangler.jsonc");
   assert.equal(config.minify, true, "wrangler.jsonc must set minify to true");
+  assert.equal(config.keep_names, false, "wrangler.jsonc must set keep_names to false, or functions copied into the page fail in the browser");
   assert.equal(config.upload_source_maps, false, "wrangler.jsonc must set upload_source_maps to false");
 }
 

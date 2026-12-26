@@ -55,6 +55,7 @@ import { reportIncident, trustRoute, TrustFailure, type CoreLink } from "./trust
 import { appSwitcher, appIcon } from "./switcher.ts";
 import { profileTheme, themePreference } from "./theme.ts";
 import { html } from "./ui.ts";
+import { assetLinks, pageAsset } from "./assets.ts";
 import { databaseSetup } from "./storage_options.ts";
 import { verifyTurnstile } from "./turnstile.ts";
 
@@ -62,7 +63,8 @@ import { verifyTurnstile } from "./turnstile.ts";
 const target = object({
   kind: str, key: str, sub: str, body: bool, write: bool, report: bool,
   action: oneOf(
-    "preflight", "icon", "page", "health", "capabilities", "sso.login", "sso.callback", "sso.logout", "sso.missing",
+    "preflight", "icon", "asset", "page", "bootstrap", "health", "capabilities",
+    "sso.login", "sso.callback", "sso.logout", "sso.missing",
     "waitlist", "auth.setup", "auth.register", "auth.login", "auth.logout", "auth.forgot-password", "auth.reset-password",
     "session", "switcher", "theme.read", "theme.save", "theme.missing", "trust", "recovery.status", "recovery.list",
     "recovery.run", "recovery.snapshot", "recovery.rollback", "recovery.report", "recovery.missing", "me", "docs", "help",
@@ -202,6 +204,9 @@ export class PulseApp {
     if (retry) response.headers.set("Retry-After", retry);
     return cors ? open(response) : response;
   }
+  private capabilities() {
+    return ask("route.capabilities", { extra: capabilities }, capabilitiesShape);
+  }
   private async page(req: Request, lang: Language, error?: Failure) {
     // Only the language is needed, so this skips the check with Core.
     const u = await Auth.lookup(this.db, req, true);
@@ -214,8 +219,8 @@ export class PulseApp {
       return startLogin(req, env, true);
     const { site_key, headers } = ask("route.page", { lang, site: env.TURNSTILE_SITE_KEY },
       object({ site_key: str, headers: mapOf(str) }));
-    return new Response(html(lang, u?.preferred_language, sso ? policy().login_path : "", error?.message, site_key,
-      appSwitcher(env, u, sso, req.url)), {
+    return new Response(html(await assetLinks(), this.capabilities().capabilities, lang, u?.preferred_language,
+      sso ? policy().login_path : "", error?.message, site_key, appSwitcher(env, u, sso, req.url)), {
       status: error?.status ?? 200, headers,
     });
   }
@@ -251,6 +256,7 @@ export class PulseApp {
   private async route(req: Request, at: Target, lang: Language): Promise<Response> {
     const url = new URL(req.url), { kind, action, key } = at, { db, engine } = this, env = this.client.env;
     if (action === "icon") return appIcon(url.pathname);
+    if (action === "asset") return pageAsset(req);
     if (action === "page") return this.page(req, lang);
     if (action === "health")
       return json(ask("route.health", {
@@ -258,7 +264,7 @@ export class PulseApp {
         asked: req.headers.get("X-API-Version"),
       }, healthShape));
     if (action === "capabilities")
-      return json(ask("route.capabilities", { extra: capabilities }, capabilitiesShape));
+      return json(this.capabilities());
     if (action.startsWith("sso.")) return this.sso(req, action, lang);
     const b = at.body ? await this.body(req, kind) : {};
     if (action === "waitlist") {
@@ -323,6 +329,15 @@ export class PulseApp {
       }
       case "me":
         return json({ user: profile(u), locale: lang });
+      // Everything the first view needs, in one answer behind one session check.
+      case "bootstrap": {
+        const parts = {
+          user: () => profile(u), locale: () => lang,
+          switcher: () => appSwitcher(env, session, sso, req.url), runs: () => this.runs(ws),
+        };
+        const names = ask("route.bootstrap", {}, listOf(oneOf("user", "locale", "switcher", "runs")));
+        return json(Object.fromEntries(names.map((name) => [name, parts[name]()])));
+      }
       case "docs": {
         const language = this.language(url.searchParams.get("lang") ?? undefined, lang);
         const docs = articles(language);
@@ -354,11 +369,8 @@ export class PulseApp {
           }, object({ owner: bool, core: bool, vibe: bool, email: bool, license: bool })),
         });
       }
-      case "runs.list": {
-        const runs = this.list<ResearchRun>("run:");
-        const mine = this.visible(runs.map((r) => ({ owner: r.workspace_id })), ws);
-        return json({ runs: this.ordered(runs.filter((_, i) => mine[i]), run => run.created_at) });
-      }
+      case "runs.list":
+        return json({ runs: this.runs(ws) });
       case "runs.create": {
         const data = input(b), settings = this.preferences(ws);
         const feeds = await collectFeeds(settings, data, lang);
@@ -558,6 +570,12 @@ export class PulseApp {
         external_sources_enabled: bool, external_sources: sourceShape,
       })),
     });
+  }
+  /** The research runs of a workspace, newest first. */
+  private runs(ws: string) {
+    const all = this.list<ResearchRun>("run:");
+    const mine = this.visible(all.map((r) => ({ owner: r.workspace_id })), ws);
+    return this.ordered(all.filter((_, i) => mine[i]), run => run.created_at);
   }
   private runOf(o: Opportunity) {
     return o.run_id ? this.db.get<ResearchRun>("run:" + o.run_id) : undefined;

@@ -4,6 +4,7 @@ import { KV, runPage } from "./adapter.js";
 
 const { renderMarkdown } = await import("../src/ui.markdown.ts");
 const { PulseApp } = await import("../src/app.ts");
+const { pageFiles } = await import("../src/ui.ts");
 
 const owner = { email: "owner@example.org", password: "correct horse" };
 
@@ -77,6 +78,31 @@ test("renderMarkdown escapes raw HTML and rejects unsafe links", () => {
   assert.match(html, /\[x\]\(data:text\/html,hi\)/);
 });
 
+test("renderMarkdown finishes on any fence length", () => {
+  assert.equal(renderMarkdown("````js\n```\ninner\n```\n````\nafter"), "<pre><code>```\ninner\n```</code></pre><p>after</p>");
+  assert.equal(renderMarkdown("```\nnever closed"), "<pre><code>never closed</code></pre>");
+  for (const line of ["```a`b", "````a`b", "#", "|", "- ", "1. ", "> ", "***", "```"]) {
+    assert.equal(typeof renderMarkdown(line + "\ntext\n" + line), "string");
+  }
+});
+
+test("renderMarkdown keeps link names and addresses whole", () => {
+  const anchor = (href, label) => '<a href="' + href + '" target="_blank" rel="noopener noreferrer">' + label + "</a>";
+  assert.equal(renderMarkdown("[`Pulse`](https://example.org)"), "<p>" + anchor("https://example.org", "<code>Pulse</code>") + "</p>");
+  assert.equal(renderMarkdown("[https://a.example](https://b.example)"), "<p>" + anchor("https://b.example", "https://a.example") + "</p>");
+  const wiki = "https://example.org/wiki/Pulse_(signal_processing)";
+  assert.equal(renderMarkdown("[reference](" + wiki + ")."), "<p>" + anchor(wiki, "reference") + ".</p>");
+  assert.equal(renderMarkdown("(see " + wiki + ")."), "<p>(see " + anchor(wiki, wiki) + ").</p>");
+});
+
+test("renderMarkdown keeps escaped pipes and list levels", () => {
+  const table = renderMarkdown("| Name | State |\n| --- | --- |\n| A \\| B | Available |\n| `x \\| y` | z \\|");
+  assert.match(table, /<td>A \| B<\/td><td>Available<\/td>/);
+  assert.match(table, /<td><code>x \| y<\/code><\/td><td>z \|<\/td>/);
+  assert.equal(renderMarkdown("- Parent\n  - Child\n    - Grandchild\n  - Sibling\n- Next"),
+    "<ul><li>Parent<ul><li>Child<ul><li>Grandchild</li></ul></li><li>Sibling</li></ul></li><li>Next</li></ul>");
+});
+
 test("Help chat renders assistant Markdown and keeps user messages plain", async () => {
   const db = new KV();
   const app = new PulseApp(db, { BLASTO_INVITE_CODES: "TEST" });
@@ -90,9 +116,9 @@ test("Help chat renders assistant Markdown and keeps user messages plain", async
     headers: { Authorization: "Bearer " + token },
   }))).json();
   const html = await (await app.fetch(new Request("https://pulse.blasto.dev/"))).text();
-  assert.match(html, /function renderMarkdown/);
-  assert.match(html, /markdown\(m\.content\)/);
-  assert.match(html, /m\.role === "user" \? esc\(m\.content\)/);
+  assert.match(pageFiles["app.js"], /function renderMarkdown/);
+  assert.match(pageFiles["app.js"], /markdown\(m\.content\)/);
+  assert.match(pageFiles["app.js"], /m\.role === "user" \? esc\(m\.content\)/);
   const chat = [
     { role: "user", content: "**keep stars** <script>alert(1)</script>" },
     {

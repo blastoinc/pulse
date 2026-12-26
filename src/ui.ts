@@ -31,12 +31,15 @@ const navSheet = (t: Translate, sections = "") => `<div class="blasto-nav-backdr
       <div data-blasto-app-list></div>${sections}
     </div>`;
 
-export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoError = "", turnstileSiteKey = "", switcherPayload: unknown = null) {
+/** Server values as inline script text. */
+const inline = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
+
+/** The page for one visitor. It is never stored, so it carries only what differs between visits and links the rest. */
+export function html(
+  links: Record<PageFile, string>, capabilities: unknown, lang: Language, preferred?: Language,
+  ssoLogin = "", ssoError = "", turnstileSiteKey = "", switcherPayload: unknown = null,
+) {
   const t = (key: string) => translate(lang, key);
-  // Fetch article text through the authenticated endpoint only.
-  const uiCatalogs = JSON.stringify(catalogs, (key, value) =>
-    key.startsWith("doc.") ? undefined : value,
-  ).replaceAll("<", "\\u003c");
   const languages = '<option value="en" lang="en">' + t("english") + '</option><option value="es" lang="es"' +
     (lang === "es" ? " selected" : "") + ">" + t("spanish") + "</option>";
   const themeControl = '<div data-blasto-theme-control data-label="themeLabel" aria-label="' + t("themeLabel") + '"></div>';
@@ -47,11 +50,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>${t("title")}</title>
-    <style>${ui.css}</style>
-    <style>
-      ${style}
-      ${quickJumpStyle}
-    </style>
+    <link rel="stylesheet" href="${links["app.css"]}">
   </head>
   <body>
     ${topbar(t, `
@@ -64,7 +63,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
       ${themeControl}
     </div>
     <nav class="wrap" data-label="pages" aria-label="${t("pages")}"></nav>
-    <main></main>
+    <main><p role="status" data-text="loading">${t("loading")}</p></main>
     <footer>${t("footer")}</footer>
     ${navSheet(t, `
       <div id="sheetPages" class="sheet-section"></div>
@@ -83,9 +82,26 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
       <div aria-live="polite"></div>
     </dialog>
     <script>
-${ui.js}
+      const pageLanguage = ${inline(lang)}, preferredLanguage = ${inline(preferred ?? null)};
+      const initialSwitcher = ${inline(switcherPayload)};
+      const ssoLogin = ${inline(ssoLogin)}, ssoError = ${inline(ssoError)};
+      const turnstileSiteKey = ${inline(turnstileSiteKey)};
+      const cap = ${inline(capabilities)};
     </script>
-    <script>
+    <script src="${links["kit.js"]}"></script>
+    <script src="${links["app.js"]}"></script>
+  </body>
+</html>
+`;
+}
+
+// Fetch article text through the authenticated endpoint only.
+const uiCatalogs = JSON.stringify(catalogs, (key, value) =>
+  key.startsWith("doc.") ? undefined : value,
+).replaceAll("<", "\\u003c");
+
+// The same bytes for every visitor. Values for one visit belong in the inline script of html().
+const appScript = String.raw`
       const $ = (s) => document.querySelector(s),
         main = $("main");
       const esc = (v) =>
@@ -102,16 +118,15 @@ ${ui.js}
       const markdown = ${renderMarkdown};
       const device = globalThis.navigator;
       let lang =
-        ${JSON.stringify(preferred ?? null)} ||
+        preferredLanguage ||
         normalize(localStorage.locale) ||
         [...(device?.languages || []), device?.language]
           .map(normalize)
           .find(Boolean) ||
-        "${lang}";
+        pageLanguage;
       const messageFor = ${messageFor};
       const t = (key, vars) => messageFor(catalogs[lang], key, vars);
       const dateTime = (value) => formatLocalized(value, locales[lang]);
-      const initialSwitcher = ${JSON.stringify(switcherPayload).replaceAll("<", "\\u003c")};
       ${switcherUI}
       function syncLanguage() {
         switcher.render();
@@ -129,8 +144,6 @@ ${ui.js}
         BlastoUI.syncThemeControls();
       }
       syncLanguage();
-      const ssoLogin = ${JSON.stringify(ssoLogin)}, ssoError = ${JSON.stringify(ssoError)};
-      const turnstileSiteKey = ${JSON.stringify(turnstileSiteKey)};
       let turnstileLoading;
       if (ssoError) history.replaceState(null, "", "/");
       let currentTab, currentKey, authMode, pendingLanguage, sharedProject;
@@ -188,12 +201,14 @@ ${ui.js}
           report(e);
         }
       }
-      async function signedIn(account) {
+      /** start is the bootstrap answer, which spares the first view and the app menu their own requests. */
+      async function signedIn(account, start) {
         loginError = "";
         loginErrorKey = "";
         user = account;
         $("#logout").hidden = false;
-        switcher.reset(account);
+        switcher.reset(account, start?.switcher);
+        runs = start?.runs ?? null;
         if (pendingLanguage) {
           await saveLanguage();
           pendingLanguage = null;
@@ -205,7 +220,7 @@ ${ui.js}
         const target = helpTarget();
         discoverTrust();
         loadTheme();
-        return target ? page(3, target) : page(0);
+        return target ? page(3, target) : page(0, undefined, undefined, !!start);
       }
       const human = (v) => esc(t(v));
       // variant: true for the primary action, or the name of another kit variant.
@@ -342,10 +357,13 @@ ${ui.js}
         t("settings"),
         t("helpTitle"),
       ];
-      let cap,
-        user,
+      // Lists stay in memory until sign-out, so a view opened before appears at once. runs is null before the first load.
+      let user,
         opps = [],
+        runs = null,
         sheets = [],
+        views = 0,
+        changes = 0,
         reset = location.hash.match(/^#reset=(.+)$/)?.[1];
       if (reset) history.replaceState(null, "", "/");
       const notice = (message, kind = "success") => BlastoUI.toast(message, { kind });
@@ -389,7 +407,7 @@ ${ui.js}
         const result = await response.json();
         if (!response.ok) {
           if (response.status === 402 && result.code === "LICENSE_SUSPENDED") { switcher.reset(); location.reload(); }
-          if (response.status === 401 && !result.code && !path.startsWith("auth/")) auth("login");
+          if (response.status === 401 && user && !result.code && !path.startsWith("auth/")) auth("login");
           throw Object.assign(new Error(result.error), result, { status: response.status });
         }
         return result;
@@ -440,7 +458,10 @@ ${ui.js}
         leaveHealth();
         trustFlags = null;
         switcher.reset();
-        user = null;
+        user = runs = null;
+        opps = [];
+        sheets = [];
+        views++;
         $("#logout").hidden = true;
         $("#logoutError").hidden = true;
         loadChat();
@@ -698,20 +719,43 @@ ${ui.js}
         $("#pageTitle").textContent = names[currentTab] ?? "";
         $("#sheetAccount").innerHTML = "<p>" + esc(user.email) + "</p>" + btn(t("logout"), "logout");
       }
-      async function page(tab, key, article) {
-        const previousHealth = health;
+      const loading = () => '<p role="status">' + t("loading") + "</p>";
+      const recentRuns = () => runs
+        ? runs
+            .slice(0, 8)
+            .map(
+              (r) =>
+                "<hr><b>" +
+                esc(r.workflow) +
+                "</b><p>" +
+                esc(r.industry) +
+                " · " +
+                human(r.source) +
+                " · " +
+                (r.opportunity_ids.length === 1
+                  ? t("idea")
+                  : t("ideas", { count: r.opportunity_ids.length })) +
+                "<br>" +
+                dateTime(r.created_at) +
+                "</p>" +
+                btn(t("review"), "review", r.id),
+            )
+            .join("") || "<p>" + t("noRuns") + "</p>"
+        : loading();
+      /** Draws what is already in memory, then the current answer. fresh says that memory was just loaded. */
+      async function page(tab, key, article, fresh = false) {
+        // A later view or a sign-out makes the answers of this one irrelevant.
+        const view = ++views, left = () => view !== views, seen = changes;
         leaveHealth();
         main.oninput = null;
         sharedProject = null;
         currentTab = tab;
         currentKey = key;
         renderNav();
-        main.innerHTML = '<p role="status">' + t("loading") + "</p>";
+        main.innerHTML = loading();
         scrollTo(0, 0);
         if (tab === 3) return helpView(key, article);
         if (tab === 0) {
-          const { runs } = await api("research/runs");
-          if (currentTab !== tab) return;
           main.innerHTML =
             "<small>" +
             t("discovery") +
@@ -738,59 +782,55 @@ ${ui.js}
             t("history") +
             "</small><h2>" +
             t("recent") +
-            "</h2>" +
-            (runs
-              .slice(0, 8)
-              .map(
-                (r) =>
-                  "<hr><b>" +
-                  esc(r.workflow) +
-                  "</b><p>" +
-                  esc(r.industry) +
-                  " · " +
-                  human(r.source) +
-                  " · " +
-                  (r.opportunity_ids.length === 1
-                    ? t("idea")
-                    : t("ideas", { count: r.opportunity_ids.length })) +
-                  "<br>" +
-                  dateTime(r.created_at) +
-                  "</p>" +
-                  btn(t("review"), "review", r.id),
-              )
-              .join("") || "<p>" + t("noRuns") + "</p>") +
-            "</aside></div>";
+            '</h2><div id="recentRuns">' + recentRuns() +
+            "</div></aside></div>";
+          if (fresh) return;
+          const latest = (await api("research/runs")).runs;
+          if (left()) return;
+          const same = JSON.stringify(latest) === JSON.stringify(runs);
+          runs = latest;
+          if (!same) $("#recentRuns").innerHTML = recentRuns();
           return;
         }
-        opps = (await api("opportunities")).opportunities;
-        if (currentTab !== tab) return;
         if (tab === 1) {
+          const known = key && opps.find((o) => o.id === key);
+          if (known) {
+            main.innerHTML = opportunityHeader(known) + loading();
+            const [found, plans] = await Promise.all([api("opportunities"), api("worksheets")]);
+            if (left()) return;
+            if (seen === changes) opps = found.opportunities;
+            sheets = plans.worksheets;
+            const detail = opps.find((o) => o.id === key);
+            if (detail) return opportunityDetail(detail, left);
+          }
+          const ready = runs && opps.length && (!key || runs.some((r) => r.id === key));
+          if (ready) opportunityList(key);
+          const before = ready && JSON.stringify([opps, runs]);
+          const [found, latest] = await Promise.all([api("opportunities"), api("research/runs")]);
+          if (left()) return;
+          // A stress test that finished in the meantime is newer than this answer.
+          if (seen === changes) opps = found.opportunities;
+          runs = latest.runs;
           const detail = key && opps.find((o) => o.id === key);
-          if (detail) return opportunityDetail(detail);
-          const { runs } = await api("research/runs");
-          if (currentTab !== tab) return;
-          main.innerHTML =
-            "<small>" +
-            t("ranked") +
-            "</small><h1>" +
-            t("opportunities") +
-            '</h1><div id="runResult"></div><div class="fields">' +
-            field(t("search"), "search", t("searchHint"), "search", "", true) +
-            "<label>" +
-            t("research") +
-            '<select id="source">' +
-            option("", t("allRuns")) +
-            runs
-              .map((r) => option(r.id, r.workflow, key === r.id))
-              .join("") +
-            '</select></label></div><div id="cards"></div>';
-          main.oninput = cards;
-          cards();
+          if (detail) {
+            sheets = (await api("worksheets")).worksheets;
+            if (left()) return;
+            return opportunityDetail(detail, left);
+          }
+          if (before === JSON.stringify([opps, runs])) return;
+          // Something changed since this view was opened before. Keep the filters that are already set.
+          const typed = ready && $("[name=search]").value;
+          opportunityList(ready ? $("#source").value : key);
+          if (typed) {
+            $("[name=search]").value = typed;
+            cards();
+          }
           return;
         }
-        const { settings: s } = await api("settings"),
-          { license } = await api("license/status");
-        if (currentTab !== tab) return;
+        const [found, { settings: s }, { license }] =
+          await Promise.all([api("opportunities"), api("settings"), api("license/status")]);
+        if (left()) return;
+        opps = found.opportunities;
         const coreLink = s.core_url
           ? '<p><a class="btn btn-secondary" href="' + esc(s.core_url) + '" target="_blank" rel="noopener noreferrer">' +
             t("openCore") + "</a></p>"
@@ -837,6 +877,25 @@ ${ui.js}
           btn(t("logout"), "logout") +
           "</aside></div>";
         BlastoUI.syncThemeControls();
+      }
+      function opportunityList(run) {
+        main.innerHTML =
+          "<small>" +
+          t("ranked") +
+          "</small><h1>" +
+          t("opportunities") +
+          '</h1><div id="runResult"></div><div class="fields">' +
+          field(t("search"), "search", t("searchHint"), "search", "", true) +
+          "<label>" +
+          t("research") +
+          '<select id="source">' +
+          option("", t("allRuns")) +
+          runs
+            .map((r) => option(r.id, r.workflow, run === r.id))
+            .join("") +
+          '</select></label></div><div id="cards"></div>';
+        main.oninput = cards;
+        cards();
       }
       function opportunityCard(o) {
         return '<article class="card"><div class="row"><h2>' +
@@ -905,22 +964,22 @@ ${ui.js}
             : "") +
           "</div></article>";
       }
-      async function opportunityDetail(o) {
-        sheets = (await api("worksheets")).worksheets;
-        if (currentTab !== 1) return;
+      const opportunityHeader = (o) =>
+        "<small>" +
+        t("planning") +
+        "</small><h1>" +
+        esc(o.title) +
+        "</h1>" +
+        btn(t("opportunities"), "tab", 1) +
+        '<div id="opportunity">' + opportunityCard(o) + "</div>";
+      async function opportunityDetail(o, left) {
         let w = sheets.find((x) => x.opportunity_id === o.id);
         if (!w && canEdit()) {
           w = (await api("worksheets", { opportunity_id: o.id })).worksheet;
+          if (left()) return;
           sheets = [w, ...sheets];
         }
-        main.innerHTML =
-          "<small>" +
-          t("planning") +
-          "</small><h1>" +
-          esc(o.title) +
-          "</h1>" +
-          btn(t("opportunities"), "tab", 1) +
-          '<div id="opportunity">' + opportunityCard(o) + "</div>" +
+        main.innerHTML = opportunityHeader(o) +
           (w
             ? '<div class="grid"><article class="card"><h2>' +
               t("worksheets") +
@@ -1073,6 +1132,7 @@ ${ui.js}
             {},
           );
           opps[opps.findIndex((o) => o.id === k)] = opportunity;
+          changes++;
           if (currentKey === k) {
             const card = $("#opportunity");
             if (card) card.innerHTML = opportunityCard(opportunity);
@@ -1221,14 +1281,17 @@ ${ui.js}
         }, opts);
       };
       async function init() {
-        cap = (await api("capabilities")).capabilities;
         if (reset) return auth("reset-password");
+        let start;
         try {
-          user = (await api("auth/me")).user;
+          start = await api("bootstrap");
         } catch (e) {
-          return auth(e.setup_required ? "setup" : "login");
+          auth(e.setup_required ? "setup" : "login");
+          // Signed out is a normal start. Anything else needs an explanation.
+          if (e.status !== 401) showLoginError(e);
+          return;
         }
-        await signedIn(user);
+        await signedIn(start.user, start);
       }
       init().catch((error) => {
         if (!user) {
@@ -1237,11 +1300,11 @@ ${ui.js}
         }
         report(error);
       });
-    </script>
-  </body>
-</html>
 `;
-}
+
+/** Files that a browser may keep, by name. blasto/delivery.blasto lists the same names. */
+export const pageFiles = { "app.css": ui.css + "\n" + style + quickJumpStyle, "kit.js": ui.js, "app.js": appScript };
+export type PageFile = keyof typeof pageFiles;
 
 export function billing(lang: Language, renewUrl: string, nonce: string, preferred?: Language, signedIn = false, switcherPayload: unknown = null) {
   const labels = (language: Language) => Object.fromEntries(["title", "billing.lock", "billing.renew", "logout", "menu", "closeMenu",

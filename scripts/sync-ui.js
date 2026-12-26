@@ -11,7 +11,7 @@ export function bundle() {
   return {
     version: JSON.parse(version).version,
     head: head.trim(),
-    // Comments are not needed in the page, which is sent uncached.
+    // Comments are not needed in the browser.
     css: css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\n/gm, "").trim(),
     js: js.trim(),
   };

@@ -26,8 +26,9 @@ export function renderMarkdown(source: unknown): string {
     slots.push(html);
     return token;
   };
-  const restore = (html: string) =>
-    html.replace(/\u0000(\d+)\u0000/g, (_, index) => slots[Number(index)] ?? "");
+  // A slot can hold an earlier one, such as code inside a link label.
+  const restore = (html: string): string =>
+    html.replace(/\u0000(\d+)\u0000/g, (_, index) => restore(slots[Number(index)] ?? ""));
   const link = (label: string, href: string, original: string) => {
     const safe = safeHref(href);
     if (!safe) return original;
@@ -39,19 +40,34 @@ export function renderMarkdown(source: unknown): string {
         "</a>",
     );
   };
-  const inline = (text: string): string => {
+  // The text of a link never holds another link.
+  const inline = (text: string, links = true): string => {
     let out = text.replace(/`([^`\n]+)`/g, (_, code) => hold("<code>" + code + "</code>"));
-    out = out.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (match, alt, href) => link(alt || href, href, match));
-    out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, href) => link(inline(label), href, match));
-    out = out.replace(/&lt;((?:https?:\/\/|mailto:)[^&\s]+(?:&amp;[^&\s]+)*)&gt;/gi, (match, href) =>
-      link(href, href, match),
-    );
-    out = out.replace(/(^|[\s>])((?:https?:\/\/|mailto:)[^\s<]+)/gi, (_, lead, href) => {
-      const decoded = decode(href);
-      const trimmed = decoded.replace(/[),.;:!?]+$/, "");
-      const trail = decoded.slice(trimmed.length);
-      return lead + link(escape(trimmed), escape(trimmed), escape(trimmed)) + escape(trail);
-    });
+    if (links) {
+      out = out.replace(/!\[([^\]]*)\]\(((?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))+)\)/g, (match, alt, href) =>
+        link(alt || href, href, match),
+      );
+      out = out.replace(/\[([^\]]+)\]\(((?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))+)\)/g, (match, label, href) =>
+        link(inline(label, false), href, match),
+      );
+      out = out.replace(/&lt;((?:https?:\/\/|mailto:)[^&\s]+(?:&amp;[^&\s]+)*)&gt;/gi, (match, href) =>
+        link(href, href, match),
+      );
+      out = out.replace(/(^|[\s>])((?:https?:\/\/|mailto:)[^\s<]+)/gi, (_, lead, href) => {
+        const decoded = decode(href);
+        let trimmed = decoded;
+        // A closing parenthesis belongs to the address only when it was opened there.
+        let extra = trimmed.split(")").length - trimmed.split("(").length;
+        let end = trimmed.length;
+        while (end > 0 && (/[,.;:!?]/.test(trimmed[end - 1]) || (extra > 0 && trimmed[end - 1] === ")"))) {
+          if (trimmed[end - 1] === ")") extra -= 1;
+          end -= 1;
+        }
+        trimmed = trimmed.slice(0, end);
+        const trail = decoded.slice(trimmed.length);
+        return lead + link(escape(trimmed), escape(trimmed), escape(trimmed)) + escape(trail);
+      });
+    }
     out = out.replace(/~~([^~\n]+?)~~/g, "<del>$1</del>");
     out = out.replace(/\*\*\*([^*\n]+?)\*\*\*/g, "<strong><em>$1</em></strong>");
     out = out.replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>");
@@ -62,7 +78,8 @@ export function renderMarkdown(source: unknown): string {
     return out;
   };
   const splitRow = (line: string) => {
-    let row = line.trim();
+    // An escaped pipe is text, not the end of a cell.
+    let row = line.trim().replace(/\\\|/g, () => hold("|"));
     if (row.startsWith("|")) row = row.slice(1);
     if (row.endsWith("|")) row = row.slice(0, -1);
     return row.split("|").map((cell) => cell.trim());
@@ -75,7 +92,7 @@ export function renderMarkdown(source: unknown): string {
     return left && right ? "center" : right ? "right" : left ? "left" : "";
   };
   const isBlockStart = (line: string, next = "") =>
-    /^```/.test(line) ||
+    /^`{3,}[^`]*$/.test(line) ||
     /^#{1,6}\s+\S/.test(line) ||
     /^(?:\*\s*){3,}$|^(?:-\s*){3,}$|^(?:_\s*){3,}$/.test(line.trim()) ||
     /^&gt;\s?/.test(line) ||
@@ -91,11 +108,13 @@ export function renderMarkdown(source: unknown): string {
         i += 1;
         continue;
       }
-      const fence = line.match(/^```([^`]*)$/);
+      const fence = line.match(/^(`{3,})[^`]*$/);
       if (fence) {
         const body: string[] = [];
         i += 1;
-        while (i < lines.length && !/^```\s*$/.test(lines[i])) {
+        // Only a fence at least as long as the first one ends the code.
+        const ends = (entry: string) => /^`{3,}\s*$/.test(entry) && entry.trim().length >= fence[1].length;
+        while (i < lines.length && !ends(lines[i])) {
           body.push(lines[i]);
           i += 1;
         }
@@ -192,7 +211,9 @@ export function renderMarkdown(source: unknown): string {
                 }
                 break;
               }
-              itemHtml += renderBlocks(nestedLines.map((entry) => entry.replace(/^\s{1,4}/, "")));
+              // Removing the same width from every line keeps deeper levels deeper.
+              const width = Math.min(...nestedLines.map((entry) => entry.length - entry.trimStart().length));
+              itemHtml += renderBlocks(nestedLines.map((entry) => entry.slice(width)));
             }
           }
           items.push("<li>" + itemHtml + "</li>");
@@ -200,11 +221,12 @@ export function renderMarkdown(source: unknown): string {
         html.push("<" + tag + ">" + items.join("") + "</" + tag + ">");
         continue;
       }
+      // Always takes one line, so text that no block accepts cannot stop the page.
       const para: string[] = [];
-      while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i], lines[i + 1] ?? "")) {
+      do {
         para.push(lines[i]);
         i += 1;
-      }
+      } while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i], lines[i + 1] ?? ""));
       html.push("<p>" + para.map((entry) => inline(entry)).join("<br>") + "</p>");
     }
     return html.join("");

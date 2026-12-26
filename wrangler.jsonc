@@ -3,6 +3,8 @@
   "main": "src/index.ts",
   "upload_source_maps": false,
   "minify": true,
+  // The page script holds the source of some functions. Naming helpers added here would not exist in the browser.
+  "keep_names": false,
   "compatibility_date": "2026-05-01",
   "compatibility_flags": ["global_fetch_strictly_public", "fetch_redirect_error"],
   "durable_objects": { "bindings": [{ "name": "PULSE", "class_name": "PulseDO" }] },
