@@ -55,9 +55,10 @@ export function validManifest(a: Map<string, string>): boolean {
     const tenant = text(a, "tenant");
     const listed = raw(members(raw(m, "entitlements")), "products").startsWith("[");
     const plan = text(m, "plan");
-    // A Free workspace grant is recognized even when Pulse is not entitled.
+    // Signed Free and ended-trial grants stay readable even when Pulse is not entitled.
+    // grant still requires Pulse before the app opens.
     return text(m, "license_id") !== "" && text(m, "tenant_id") !== "" && (tenant === "" || tenant === text(m, "tenant_id"))
-        && listed && knownPlan(plan) && (offersPulse(a) || plan === "free")
+        && listed && knownPlan(plan)
         && !raw(m, "offlineGraceHours").startsWith("\"") && number(raw(m, "offlineGraceHours"), -1.0) >= 0.0
         && timestamp(raw(m, "issuedAt"), raw(times, "issued")) && timestamp(raw(m, "nextCheckInAt"), raw(times, "due"))
         && (raw(m, "expires_at") === "null" || timestamp(raw(m, "expires_at"), raw(times, "expiry")));

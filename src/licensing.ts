@@ -189,7 +189,7 @@ export class License {
         offline, renew: renewalFacts(manifest?.renewUrl), origin: this.config().origin,
         method: req.method, path: new URL(req.url).pathname, lang, nonce,
         plan: manifest?.plan, products: manifest?.entitlements?.products,
-        state: manifest?.state, is_trial: manifest?.is_trial === true || manifest?.plan === "trial",
+        state: manifest?.state, is_trial: manifest?.is_trial === true,
       }, denial);
       const init = { status: "status" in answer ? answer.status : 402, headers: answer.headers };
       if (!("body" in answer)) {

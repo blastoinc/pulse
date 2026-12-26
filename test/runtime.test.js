@@ -360,6 +360,18 @@ test("a Free workspace without Pulse sees a mild evaluation card and keeps the s
   assert.equal(ended.status, 402);
   assert.ok(endedHtml.includes("evaluation of Pulse has ended"));
   assert.ok(endedHtml.includes("Free Vibe workspace continues uninterrupted"));
+  assert.ok(endedHtml.includes('href="https://admin.blasto.dev/billing"'));
+  result = issue({
+    plan: "trial", is_trial: true, entitlements: { products: ["vibe"] },
+    access: "suspended_unpaid", state: "expired",
+    renewUrl: "https://admin.blasto.dev/billing?from=trial",
+  });
+  now += 60000;
+  const endedWithoutPulse = await serve(new Request("http://localhost/", { headers: { "Accept-Language": "en" } }));
+  const endedWithoutPulseHtml = await endedWithoutPulse.text();
+  assert.equal(endedWithoutPulse.status, 402);
+  assert.ok(endedWithoutPulseHtml.includes("evaluation of Pulse has ended"));
+  assert.ok(endedWithoutPulseHtml.includes('href="https://admin.blasto.dev/billing?from=trial"'));
   const catalogs = (await import("../src/i18n/catalog.ts")).catalogs;
   for (const lang of ["en", "es"]) {
     for (const key of ["billing.lock", "billing.upsell", "billing.ended"]) {

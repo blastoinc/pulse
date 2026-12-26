@@ -58,7 +58,7 @@
       "blasto/client.blasto": "Shapes waitlist forms, Admin signup replies, Core Help and research replies, license status, notices and mail for src/core_client.ts. vibeReply turns the status and reason of a failed Vibe import into one safe message.",
       "blasto/help.blasto": "articleIds and the release stamp, folded-text BM25 ranking, conversation limits and the reply with citations for src/help.ts.",
       "blasto/json.blasto": "Reads the packed facts from the host and writes answers, refusals and catalog copy references. compactJson strips formatting whitespace outside strings.",
-      "blasto/licensing.blasto": "licenseConfig, checkIn, validManifest and grant decide the signed license, its offline grace, cache invalidation and the next check for src/licensing.ts. The permanent free plan is recognized without granting Pulse. Pulse stays paid, with an opt-in 14-day evaluation. exempt keeps public icons and Sign out reachable during a suspension. suspended selects a safe signed renewal link and shapes the 402 lock screen, the Free-workspace evaluation card or the retryable 503 response.",
+      "blasto/licensing.blasto": "licenseConfig, checkIn, validManifest and grant decide the signed license, its offline grace, cache invalidation and the next check for src/licensing.ts. The permanent free plan and an ended trial are recognized without granting Pulse. Pulse stays paid, with an opt-in 14-day evaluation. exempt keeps public icons and Sign out reachable during a suspension. suspended selects a safe signed renewal link and shapes the 402 lock screen, the Free-workspace evaluation card, the ended-evaluation card or the retryable 503 response.",
       "blasto/origins.blasto": "Loopback, public origin, local CORS, cookie attributes, allowed service origins and which origin may receive a deployment token and the identity of the sender, for src/local.ts and src/core_client.ts.",
       "blasto/feeds.blasto": "Opt-in gate, allowlisted public feed URLs, compact JSON parsers, citation shape, fair 24-item collection across enabled sources, Core citation fallback and partial-failure notes for src/feeds.ts and src/core_client.ts.",
       "blasto/research.blasto": "Prompts, input checks, projects, score cards, offline drafts, stress tests, worksheets and Markdown for src/research.ts.",
@@ -117,7 +117,7 @@
     "evaluation_days": 14,
     "evaluation": "Opt-in. The clock starts only when the workspace activates it. No card is required.",
     "free_workspace": "A signed free grant without Pulse or an active evaluation does not open Pulse. GET / shows a calm evaluation card. APIs still return 402 LICENSE_SUSPENDED. Copy never lists unannounced prices. The Free Vibe workspace stays free.",
-    "trial_end": "When a 14-day evaluation ends, Pulse projects and data stay intact and the Free Vibe workspace continues uninterrupted.",
+    "trial_end": "When a 14-day evaluation ends, Pulse keeps the signed trial grant even if Pulse is no longer entitled, shows that projects and data stay intact, and the Free Vibe workspace continues uninterrupted. The signed renewUrl is preserved.",
     "upsell": "Mild and dismissible in spirit: no countdown, no interrupting modal, no fake urgency and no switcher upgrade rows. GET / offers Start 14-day evaluation and Upgrade, both linking to the signed Admin renewal URL."
   },
   "storage": {
