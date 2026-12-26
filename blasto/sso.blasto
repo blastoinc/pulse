@@ -168,6 +168,16 @@ export function enterApp(a: Map<string, string>): string {
     return quote("silent");
 }
 
+// How long Pulse waits before it asks Core silently again. Only a finished silent check that came
+// back signed out starts the wait, and a successful sign-in ends it.
+export function silentWait(outcome: string): string {
+    return match (outcome) {
+        "signed_out" => `{"value":"1","age":90}`,
+        "signed_in" => `{"value":"","age":0}`,
+        _ => ssoUnavailable()
+    };
+}
+
 export function authorizeUrl(a: Map<string, string>): string {
     const prompt = loginPrompt(a);
     if (prompt.startsWith("!")) return prompt;
@@ -266,6 +276,7 @@ export function ssoOps(op: string, a: Map<string, string>): string {
         "sso.audience" => flag(whole(a, "parts") === 3 && text(packed(raw(a, "claims")), "app") === "pulse"),
         "sso.prompt" => loginPrompt(a),
         "sso.enter" => enterApp(a),
+        "sso.wait" => silentWait(text(a, "outcome")),
         "sso.authorize" => authorizeUrl(a),
         "sso.callback" => callbackState(a),
         "sso.exchange" => exchangeReply(whole(a, "status")),

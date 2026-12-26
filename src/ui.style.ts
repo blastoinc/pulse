@@ -1,8 +1,17 @@
 // Module styles for the page served by html(). They follow the vendored Blasto UI kit, which owns
 // the tokens, buttons, toasts, status strips and the nav sheet.
+/** Header and menu sheet styles that the app and license pages share. The kit sets the layout. */
+export const headerStyle = String.raw`
+      #menu { font-size: 20px; }
+      #logout { max-width: 46vw; }
+      #logoutError {
+        position: absolute; top: 100%; right: 12px; width: min(420px, 100% - 24px);
+        background: var(--blasto-surface-raised); box-shadow: var(--blasto-shadow-overlay);
+      }
+      .sheet-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+`;
+
 export const style = String.raw`
-      /* Unified Blasto top bar is 56px on every Pulse page. */
-      :root { --blasto-topbar-h: 56px; }
       body { margin: 0; }
       a { color: var(--blasto-accent-text); }
       input,
@@ -218,19 +227,9 @@ export const style = String.raw`
       .sources { gap: 6px; }
 
       /* Header, page navigation and the menu sheet */
-      .blasto-topbar-nav {
-        display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0;
-      }
-      #language { width: auto; margin: 0 0 0 auto; min-height: 36px; padding: 0 8px; }
+${headerStyle}
+      #language { width: auto; margin: 0; min-height: 36px; padding: 0 8px; }
       #theme { margin: 0; font-size: 18px; }
-      .blasto-topbar #theme { min-width: 40px; min-height: 40px; }
-      #logout { padding-inline: 10px; max-width: 46vw; margin-left: auto; }
-      #logoutError {
-        position: absolute; top: 100%; right: 12px; width: min(420px, 100% - 24px);
-        background: var(--blasto-surface-raised); box-shadow: var(--blasto-shadow-overlay);
-      }
-      @media (min-width: 768px) { #logout { min-height: 36px; } }
-      #menu, .topbar-title { display: none; }
       nav.wrap { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
       nav.wrap:not(:empty) { padding-block: 10px; }
       nav .nav-item { width: auto; min-height: 40px; font-size: 14px; }
@@ -249,19 +248,17 @@ export const style = String.raw`
       }
       @supports not selector(:popover-open) { #appearance, #theme { display: none; } }
       #appearance .eyebrow, .sheet-section > .eyebrow { display: block; margin-bottom: 8px; }
-      .sheet-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
       .sheet-section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--blasto-line); }
       .sheet-section:empty { display: none; }
+      /* The kit already draws a line under the app list. */
+      [data-blasto-app-list] + .sheet-section { margin-top: 0; padding-top: 0; border-top: 0; }
       .sheet-section .theme-segmented { display: flex; margin-bottom: 14px; }
-      .blasto-nav-sheet img { flex: none; width: 24px; height: 24px; border-radius: 21.875%; }
 
       @media (max-width: 1023px) {
         .grid { display: block; }
       }
       @media (max-width: 767px) {
-        #language, #theme, nav.wrap, #appearance { display: none; }
-        #menu { display: inline-grid; font-size: 20px; }
-        .topbar-title { display: block; }
+        .blasto-topbar-actions, nav.wrap, #appearance { display: none; }
         .wrap,
         main {
           padding-inline: max(14px, env(safe-area-inset-left, 0px)) max(14px, env(safe-area-inset-right, 0px));
@@ -273,11 +270,6 @@ export const style = String.raw`
         .theme-segmented > button { padding-inline: 6px; }
         #chat article:nth-child(odd) { margin-left: 0; }
         form.row { display: block; }
-      }
-      @media (max-width: 479px) {
-        .blasto-topbar { gap: 4px; }
-        #switcher, #switcher .app-grid { flex: none; }
-        #logout { max-width: 38vw; }
       }
       @media (min-width: 1024px) {
         h1 { font-size: var(--blasto-text-page-title-desktop); }

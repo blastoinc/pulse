@@ -33,7 +33,7 @@ export async function runPage(html, context) {
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
   const { document, localStorage } = context;
   const matchMedia = () => ({ matches: false, addEventListener() {} });
-  const window = { addEventListener() {}, removeEventListener() {}, ...context.window, matchMedia };
+  const window = { addEventListener() {}, removeEventListener() {}, ...context.window, location: context.location, matchMedia };
   delete window.BlastoUI;
   context.window = window;
   context.matchMedia = matchMedia;

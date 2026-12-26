@@ -109,12 +109,19 @@ export function offersProduct(products: string[], id: string): boolean {
     return products.includes(quote("*")) || products.includes(quote(id));
 }
 
-// The top bar lists licensed apps with safe addresses. Destination apps enforce their own Access.
+// Blasto Admin is how a customer manages the license itself, so no license lists it as a product.
+export function listed(app: App, signed: boolean, products: string[]): boolean {
+    return !signed || app.id === "admin" || offersProduct(products, app.id);
+}
+
+// The top bar lists licensed apps and Admin with safe addresses. Destination apps enforce their own Access.
+// A signed-out visitor gets no list, so the page shows every app for its own environment.
 export function switcherView(a: Map<string, string>): string {
     const items: string[] = [];
     const urls = packed(raw(a, "urls"));
     const products = parts(raw(a, "products"));
     const signed = yes(a, "signed");
+    const viewer = yes(a, "viewer");
     const apps = blastoApps();
     for (const app of apps.all) {
         let origin = "";
@@ -126,7 +133,7 @@ export function switcherView(a: Map<string, string>): string {
             return fault(503, "rulesUnavailable");
         }
         // These values need no JSON escapes, so the text matches JSON.stringify.
-        if (origin !== "" && (!signed || offersProduct(products.all, app.id))) items.push(`{"id":"${app.id}","name":"${app.name}","icon_key":"${app.id}","web_url":"${origin}","uri_scheme":${app.scheme === "" ? "null" : "\"" + app.scheme + "\""},"sso_handoff":${yes(a, "sso")}}`);
+        if (viewer && origin !== "" && listed(app, signed, products.all)) items.push(`{"id":"${app.id}","name":"${app.name}","icon_key":"${app.id}","web_url":"${origin}","uri_scheme":${app.scheme === "" ? "null" : "\"" + app.scheme + "\""},"sso_handoff":${yes(a, "sso")}}`);
     }
     const found = "[" + items.join(",") + "]";
     return object([pair("current_app", quote("pulse")),

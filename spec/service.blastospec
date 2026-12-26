@@ -64,8 +64,8 @@
       "blasto/research.blasto": "Prompts, input checks, projects, score cards, offline drafts, stress tests, worksheets and Markdown for src/research.ts.",
       "blasto/routes.blasto": "dispatch turns a method and path into one action for src/app.ts. admit, bodyCheck and gate apply origin, recovery, size, identity and role checks in order. problem and storageProblem shape errors. problemCopy keeps the reason of a failed Vibe import as plain text. pageView and policy supply response headers. recovery and migration supply status to src/migrations.ts.",
       "blasto/scoring.blasto": "Lens profiles, artifact examples, weighted score, rank order, verdict and worksheet completion.",
-      "blasto/sso.blasto": "Core token claims, introspection, role mapping, account linking, session checks, silent entry, callback, password sign-in and back-channel logout for src/core-sso.ts.",
-      "blasto/switcher.blasto": "App names and settings, signed, configured and sibling addresses in order of preference, safe app origins, signed product filtering and the FNV-1a revision for src/switcher.ts.",
+      "blasto/sso.blasto": "Core token claims, introspection, role mapping, account linking, session checks, silent entry, the 90-second silent-check pause, callback, password sign-in and back-channel logout for src/core-sso.ts.",
+      "blasto/switcher.blasto": "App names and settings, signed, configured and sibling addresses in order of preference, safe app origins, signed product filtering, the rule that always lists Admin, the empty list for signed-out visitors and the FNV-1a revision for src/switcher.ts.",
       "blasto/text.blasto": "Trimming, length limits, lists, cookies, URI encoding, numbers and dates that match API v1.",
       "blasto/theme.blasto": "Theme values, the shared cookie and the order of Core credentials for src/theme.ts.",
       "blasto/trust.blasto": "Guardrail discovery, operation planning, lease checks, reply validation and credential removal for src/trust.ts.",
@@ -132,10 +132,11 @@
     "current_app": "pulse",
     "order": ["command-center", "core", "vibe", "pulse", "bots", "admin"],
     "origins": ["COMMAND_CENTER_URL", "CORE_URL", "CORE_SSO_URL", "VIBE_URL", "PULSE_URL", "BOTS_URL", "ADMIN_PUBLIC_URL"],
-    "resolution": "Signed instance_urls take precedence, then configured environment origins. Require HTTPS origins except HTTP localhost or 127.0.0.1 in BLASTO_LOCAL_MODE=true. Omit placeholders and invalid destinations. When the request host is *.dev.blasto.dev or *.blasto.dev and an explicit URL is unset, fall back to the sibling origin on that same environment domain. Localhost and other hosts default to the production *.blasto.dev siblings. Lookalike hosts that only resemble blasto.dev get no sibling fallback. The browser keeps every server-resolved web_url, including an explicit sibling on another Blasto environment, and fills a missing destination from window.location.hostname.",
-    "authorization": "The unified top bar lists resolved apps in canonical order. A verified manifest restricts them to entitlements.products unless it includes *. Destination apps enforce their own Access. The runtime returns 402 LICENSE_SUSPENDED before serving suspended requests, except GET /repo-icons/{id}.svg and POST /api/auth/logout so the lock screen can show the header and sign out.",
+    "resolution": "Signed instance_urls take precedence, then configured environment origins. Require HTTPS origins except HTTP localhost or 127.0.0.1 in BLASTO_LOCAL_MODE=true. Omit placeholders and invalid destinations. When the request host is *.dev.blasto.dev or *.blasto.dev and an explicit URL is unset, fall back to the sibling origin on that same environment domain. Localhost and other hosts default to the production *.blasto.dev siblings. Lookalike hosts that only resemble blasto.dev get no sibling fallback. The browser keeps every server-resolved web_url, including an explicit sibling on another Blasto environment.",
+    "authorization": "The unified top bar lists resolved apps in canonical order. A verified manifest restricts them to entitlements.products unless it includes *. Admin is not a licensed product, so it is always listed when its address resolves. Destination apps enforce their own Access, and a listed link grants none. The runtime returns 402 LICENSE_SUSPENDED before serving suspended requests, except GET /repo-icons/{id}.svg and POST /api/auth/logout so the lock screen can show the header and sign out.",
+    "signed_out": "The page gets an empty entitled_apps list. An empty list, a signed-out visitor, a 401 and a failed refresh without this account's list all show the full six apps from BlastoUI.getDefaultApps. *.dev.blasto.dev pages link only to development and every other host links to production. A failed refresh keeps this account's last list only when it holds two or more apps.",
     "revision": "Unsigned 32-bit FNV-1a over ordered public current_app and entitled_apps. Compare for inequality.",
-    "web": "Sticky 56px unified top bar on every Pulse page, styled with the Blasto UI tokens. Top-left switcher is a compact nine-dot button with aria-label Switch Blasto app, at least 44px on mobile and desktop, and opens a menu of the apps in the server entitled_apps payload with a short description on each row. The control stays in the sticky header on 375px to 430px viewports and is not hidden behind desktop-only navigation. aria-haspopup=menu, aria-expanded, Escape and outside-click close. Pulse marks the current row with aria-current=page. Product links and actions sit in .blasto-topbar-nav. The mobile nav sheet lists the same apps as links. Provide a keyboard menu and, for two or more apps, a Cmd/Ctrl+K local search dialog. Refresh at sign-in, foreground after 60 seconds and entitlements-changed. Signed-in sessions show a localized Sign out control at the far right of the header on every page. The billing lock screen uses the same payload.",
+    "web": "Sticky 56px unified top bar on every Pulse page, styled with the Blasto UI tokens. Desktop order from the left is the nine-dot switcher, the Pulse logo and name, the page title, a spacer, language and appearance, then Sign out. BlastoUI.initAppSwitcher draws the 280px menu with a localized description on each row and a check mark on Pulse, and handles the keyboard, Escape and outside clicks. Below 768px the menu button on the far left replaces the switcher and opens the sheet, which starts with the same app list. BlastoUI.initNavSheet opens a tapped app link explicitly, because iPhone Safari drops the navigation of a link that is hidden during the tap. For two or more apps, Cmd/Ctrl+K opens a local search dialog. Refresh at sign-in, foreground after 60 seconds and entitlements-changed. Signed-in sessions show a localized Sign out control at the far right of the header on every page. The billing lock screen uses the same payload.",
     "icons": "GET /repo-icons/{id}.svg serves the six unchanged branding files as image/svg+xml from the bundle."
   },
   "core_sso": {
@@ -145,7 +146,7 @@
     "service_binding": "CORE (optional)",
     "contract": "identity_provider in blastoinc/core/spec/sso-broker.blasto.json",
     "app": "pulse",
-    "flow": "Authorization code with PKCE S256, state and nonce in the HttpOnly blasto_sso_state cookie for 300 seconds. GET / with a live Pulse session serves the app. Without a Pulse session, Pulse starts one silent Core check with prompt=none unless the HttpOnly blasto_sso_skip cookie is set after sign-out, a failed or declined check, or a silent attempt that did not create a session. A successful callback clears that cookie. login_required from a silent check returns to the sign-in card.",
+    "flow": "Authorization code with PKCE S256, state and nonce in the HttpOnly blasto_sso_state cookie for 300 seconds. GET / with a live Pulse session serves the app. Without a Pulse session, Pulse starts one silent Core check with prompt=none unless the HttpOnly blasto_sso_skip cookie is set. Only a finished silent check that came back with login_required sets it, for 90 seconds, and returns to the sign-in card. Starting a check, signing out, a refusal or an outage never sets it. A successful callback or password sign-in clears it.",
     "client_registration": {
       "redirect_uris": ["/api/auth/sso/callback"],
       "post_logout_redirect_uris": ["/"],
@@ -180,9 +181,9 @@
   },
   "ui": {
     "implementation": {
-      "src/ui.ts": "html and billing load the theme before styles and render the unified top bar from the server switcher payload. syncLanguage updates the header, signedIn shows #logout and auth hides it. renderNav fills the page title and mobile menu.",
-      "src/ui.style.ts": "style applies the kit tokens to desktop and mobile controls, including the 56px header, .blasto-topbar-nav and #logoutError.",
-      "src/ui.switcher.ts": "switcherStyle and switcherUI share the header. The nine-dot switcher stays a dropdown on every page, including mobile web, and lists entitled_apps from the server payload without rewriting configured web_url values. A missing destination can be filled from window.location.hostname. renderSheet lists the same apps in the mobile menu.",
+      "src/ui.ts": "html and billing load the theme before styles and render the unified top bar from the server switcher payload through the shared topbar and navSheet templates. syncLanguage updates the header, signedIn shows #logout and auth hides it. renderNav fills the page title and mobile menu.",
+      "src/ui.style.ts": "style applies the kit tokens to desktop and mobile controls, including #logoutError. headerStyle holds the rules that the license page shares. The kit sets the 56px header layout.",
+      "src/ui.switcher.ts": "switcherList adds localized descriptions to entitled_apps, or to the kit's default apps when the list is empty. switcherUI passes the result to BlastoUI.initAppSwitcher, refreshes it and runs the quick jump dialog styled by quickJumpStyle.",
       "src/ui.trust.ts": "trustUI uses trustButton for management actions. refreshHealth preserves pending actions and errors during polling.",
       "src/theme.ts": "blasto/theme.blasto and blasto/routes.blasto hold the rules for the authenticated Core profile proxy. themePreference validates ThemePreference values. profileTheme uses the signed-in account and falls back to the cached browser preference. PulseApp rejects a mismatched X-Pulse-User before forwarding a request."
     },
@@ -210,7 +211,7 @@
       "saving": "themeSaving serializes PUT requests. themeChanges prevents an old response from overriding a newer preference."
     },
     "feedback": "act runs service calls from buttons through BlastoUI.runAction with localized pending, success and error labels. notice displays toasts and strip shows research or system status. keepsEdits tracks Settings and worksheet forms through unsaved, saving, saved and error states. mayLeave asks before navigation discards edits. Sign-in, registration and requests with a lease token never offer Retry.",
-    "mobile": "Below 768px the sticky 56px bar opens a nav sheet with scroll lock, Escape, backdrop close and focus return. Use 16px inputs and safe-area insets. Below 480px the signed-in header keeps the Pulse icon and accessible name so Sign out fits without horizontal scroll down to 320px.",
+    "mobile": "Below 768px the sticky 56px bar opens a nav sheet with scroll lock, Escape, backdrop close and focus return. Use 16px inputs and safe-area insets. The page title takes the place of the visible app name, so Sign out fits without horizontal scroll down to 320px.",
     "sign_out": "Signed-in users see a localized Sign out control at the far right of the desktop and mobile headers on every page, including the license lock screen. It calls POST /api/auth/logout and follows logout_url when Core SSO is enabled. The control stays hidden while signed out. The mobile menu and Settings / Setup keep the same action."
   },
   "capabilities": [
@@ -481,14 +482,14 @@
       "path": "/api/auth/sso/login",
       "authenticated": false,
       "requires": "CORE_SSO_URL",
-      "produces": "302 to Core /authorize. prompt=none requests a silent check and sets blasto_sso_skip"
+      "produces": "302 to Core /authorize. prompt=none requests a silent check. Never sets blasto_sso_skip"
     },
     {
       "method": "GET",
       "path": "/api/auth/sso/callback",
       "authenticated": false,
       "requires": "CORE_SSO_URL",
-      "produces": "302 to / after a session starts, 302 to / with blasto_sso_skip after a silent login_required reply, or the sign-in page with status 400, 403, 409 or 503 and a prominent login error banner"
+      "produces": "302 to / after a session starts, 302 to / with blasto_sso_skip for 90 seconds after a silent login_required reply, or the sign-in page with status 400, 403, 409 or 503 and a prominent login error banner"
     },
     {
       "method": "POST",
@@ -741,7 +742,7 @@
         "keywords"
       ],
       "snapshot": "blasto/help.blasto holds the release stamp and article IDs. src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json.",
-      "app_version": "2026-12-25.3"
+      "app_version": "2026-12-25.4"
     },
     {
       "method": "POST",

@@ -465,7 +465,12 @@ test("a live Pulse session loads the app and a missing session starts one silent
   assert.equal(silentUrl.searchParams.get("prompt"), "none");
   const silentCookies = silent.headers.getSetCookie();
   assert.match(silentCookies[0], /^blasto_sso_state=.*\.none; Path=\/; HttpOnly; SameSite=Lax; Max-Age=300; Secure$/);
-  assert.match(silentCookies[1], /^blasto_sso_skip=1; Path=\/; HttpOnly; SameSite=Lax; Max-Age=86400; Secure$/);
+  // Core has not answered yet, so neither way to start the check may pause the next one.
+  for (const started of [guest, silent])
+    assert.deepEqual(started.headers.getSetCookie().map((c) => c.split("=")[0]), ["blasto_sso_state"]);
+  // An abandoned check leaves nothing behind, and the next visit asks again.
+  const retry = await request("/", { cookie: silentCookies[0].split(";")[0] });
+  assert.equal(new URL(retry.headers.get("Location")).searchParams.get("prompt"), "none");
 
   const cookie = await signIn();
   const signed = await request("/", { cookie });
@@ -498,15 +503,17 @@ test("a live Pulse session loads the app and a missing session starts one silent
   assert.doesNotMatch(loaded.elements.main.innerHTML, /ssoLogin|Sign in with Blasto Core|class="card login"/);
 });
 
-test("silent Core login_required, sign-out and a spent silent attempt show the sign-in card", async (t) => {
-  const { app, request, begin, signIn } = fixture(t);
+test("only a silent check that comes back signed out pauses the next one, for 90 seconds", async (t) => {
+  const { app, request, begin, signIn, state: fake } = fixture(t);
   const started = await request("/api/auth/sso/login?prompt=none");
   const stateCookie = started.headers.getSetCookie()[0].split(";")[0];
   const state = new URL(started.headers.get("Location")).searchParams.get("state");
   const quiet = await request("/api/auth/sso/callback?error=login_required&state=" + state, { cookie: stateCookie });
   assert.equal(quiet.status, 302);
   assert.equal(quiet.headers.get("Location"), "/");
-  const skip = quiet.headers.getSetCookie().find((c) => c.startsWith("blasto_sso_skip=")).split(";")[0];
+  const wait = quiet.headers.getSetCookie().find((c) => c.startsWith("blasto_sso_skip="));
+  assert.equal(wait, "blasto_sso_skip=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=90; Secure");
+  const skip = wait.split(";")[0];
   const card = await request("/", { cookie: skip });
   assert.equal(card.status, 200);
   const page = await card.text();
@@ -521,10 +528,7 @@ test("silent Core login_required, sign-out and a spent silent attempt show the s
   assert.equal(logout.status, 200);
   const after = logout.headers.getSetCookie();
   assert.match(after[0], /^pulse=;.*Max-Age=0/);
-  assert.match(after[1], /^blasto_sso_skip=1;/);
-  const loggedOut = await request("/", { cookie: "blasto_sso_skip=1" });
-  assert.equal(loggedOut.status, 200);
-  assert.match(await loggedOut.text(), /ssoLogin = "\/api\/auth\/sso\/login"/);
+  assert.equal(after.length, 1);
 
   const deniedStart = await begin();
   const denied = await request("/api/auth/sso/callback?error=access_denied&state=" + deniedStart.params.state, {
@@ -532,7 +536,34 @@ test("silent Core login_required, sign-out and a spent silent attempt show the s
   });
   assert.equal(denied.status, 403);
   assert.match(await denied.text(), /ssoError = "ssoDenied"/);
-  assert.ok(denied.headers.getSetCookie().some((c) => c.startsWith("blasto_sso_skip=1")));
+  // A refusal, a bad callback or an outage says nothing about being signed out.
+  const outage = await request("/api/auth/sso/login?prompt=none");
+  const outageState = new URL(outage.headers.get("Location")).searchParams.get("state");
+  fake.online = false;
+  const failed = await request("/api/auth/sso/callback?code=code&state=" + outageState, {
+    cookie: outage.headers.getSetCookie()[0].split(";")[0],
+  });
+  fake.online = true;
+  assert.equal(failed.status, 503);
+  const forged = await request("/api/auth/sso/callback?error=login_required&state=other", { cookie: stateCookie });
+  assert.equal(forged.status, 400);
+  // The same answer to a sign-in that the visitor started is an error, not a silent check.
+  const asked = await begin();
+  const refused = await request("/api/auth/sso/callback?error=login_required&state=" + asked.params.state, { cookie: asked.cookie });
+  assert.equal(refused.status, 400);
+  for (const response of [denied, failed, forged, refused])
+    assert.ok(!response.headers.getSetCookie().some((c) => c.startsWith("blasto_sso_skip=")));
+
+  // Every way to sign in ends the pause.
+  const resumed = await begin();
+  const callback = await request("/api/auth/sso/callback?code=code&state=" + resumed.params.state, { cookie: resumed.cookie + "; " + skip });
+  const typed = await request("/api/auth/login", { cookie: skip, data: { email: fake.user.email, password } });
+  for (const response of [callback, typed]) {
+    const cookies = response.headers.getSetCookie();
+    assert.ok(cookies.some((c) => /^pulse=./.test(c)));
+    assert.ok(cookies.includes("blasto_sso_skip=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"));
+  }
+  assert.ok(!Object.hasOwn(await typed.json(), "wait"));
 
   async function open(html) {
     const elements = {}, location = { hash: "", search: "", href: base + "/" };

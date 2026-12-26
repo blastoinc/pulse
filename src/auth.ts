@@ -5,6 +5,7 @@ import {
   coreOrigin,
   passwordLogin,
   revokeAndLogout,
+  silentWait,
   validateSession,
 } from "./core-sso.ts";
 import {
@@ -121,13 +122,13 @@ export class Auth {
         const key = await Auth.key(req);
         // Resolve an unseen Core access token to the session it belongs to.
         if (key && !db.get(key)) await this.current(req).catch(() => undefined);
-        const { ok, logout_url, skip } = await revokeAndLogout(db, key, env, req);
-        return { cookie: sessionCookie(req, env, "pulse", "", 0, true), skip, ok, logout_url };
+        return { cookie: sessionCookie(req, env, "pulse", "", 0, true), ...await revokeAndLogout(db, key, env, req) };
       }
       case "sso.login": {
         const { token, user } = await passwordLogin(db, env, b);
         return {
           cookie: sessionCookie(req, env, "pulse", token, 86400, true),
+          wait: silentWait(req, env, "signed_in"),
           ok: true,
           user: profile(user),
           token,

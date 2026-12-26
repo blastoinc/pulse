@@ -12,7 +12,6 @@ import {
   coreOrigin,
   handleBackchannelLogout,
   handleCallback,
-  skipSignIn,
   startLogin,
 } from "./core-sso.ts";
 import {
@@ -212,7 +211,7 @@ export class PulseApp {
     const { site_key, headers } = ask("route.page", { lang, site: env.TURNSTILE_SITE_KEY },
       object({ site_key: str, headers: mapOf(str) }));
     return new Response(html(lang, u?.preferred_language, sso ? policy().login_path : "", error?.message, site_key,
-      appSwitcher(env, undefined, sso, req.url)), {
+      appSwitcher(env, u, sso, req.url)), {
       status: error?.status ?? 200, headers,
     });
   }
@@ -228,7 +227,6 @@ export class PulseApp {
       // People see this response in a browser, so explain it on the sign-in page.
       const response = await this.page(req, lang, e);
       response.headers.append("Set-Cookie", sessionCookie(req, env, STATE_COOKIE, "", 0, true));
-      response.headers.append("Set-Cookie", skipSignIn(req, env, true));
       return response;
     }
   }
@@ -266,9 +264,9 @@ export class PulseApp {
     if (action.startsWith("auth.")) {
       const name = action.slice("auth.".length);
       await verifyTurnstile(b["cf-turnstile-response"], env, req, name);
-      const { cookie, skip, ...result } = await this.auth.action(name, b, req, lang);
+      const { cookie, wait, ...result } = await this.auth.action(name, b, req, lang);
       const response = json(result, 200, cookie);
-      if (skip) response.headers.append("Set-Cookie", skip);
+      if (wait) response.headers.append("Set-Cookie", wait);
       return response;
     }
     const u = await this.auth.current(req);

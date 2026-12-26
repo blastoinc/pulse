@@ -54,11 +54,18 @@ win, then the environment origins above. On `*.dev.blasto.dev` or
 `*.blasto.dev`, missing origins fall back to the sibling host on that
 same environment. Localhost and other hosts default to the production
 siblings. The page keeps those server-resolved destinations, including an
-explicit sibling on another environment. Admin itself still requires one
-of the Core permissions `admin:read`, `admin:operate` or `admin:admin`.
-The top-left nine-dot switcher stays in the header on desktop and mobile
-web and always opens this menu. Use Cmd/Ctrl + K to search when two or
-more destinations exist.
+explicit sibling on another environment. A signed license limits the list
+to its products. Admin is not a licensed product, so it is always listed.
+Opening Admin still requires one of the Core permissions `admin:read`,
+`admin:operate` or `admin:admin`.
+
+People who are signed out see all six apps for the environment in the page
+address. `*.dev.blasto.dev` pages link to development and every other host
+links to production. The same list appears when the apps cannot be loaded.
+
+On desktop, the nine-dot switcher is at the far left of the header. On
+phones, the menu button takes its place and lists the same apps. Use
+Cmd/Ctrl + K to search when two or more destinations exist.
 Sign-in, foreground refresh and the browser event `entitlements-changed`
 reload the list. Switching opens the configured origin and leaves authentication
 to the destination's Core sign-in flow.

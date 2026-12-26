@@ -59,12 +59,17 @@ test("public service and authenticated boundary", async () => {
   assert.equal(c.capabilities.lenses.length, 5);
   const page = await (await app.fetch(new Request("https://pulse.blasto.dev/"))).text();
   assert.match(page, /Blasto Pulse/);
-  assert.match(page.split("</header>")[0], /class="blasto-topbar-nav"/);
-  assert.match(page.split("</header>")[0], /aria-haspopup="menu"/);
-  assert.match(page.split("</header>")[0], /aria-label="Switch Blasto app"/);
-  assert.match(page.split("</header>")[0], /class="app-grid"/);
-  assert.match(page.split("</header>")[0], /<button id="logout" type="button" data-action="logout" class="btn btn-secondary" hidden>Sign out<\/button>/);
-  assert.ok(page.split("</header>")[0].lastIndexOf('id="logout"') > page.split("</header>")[0].indexOf("blasto-topbar-nav"));
+  const header = page.slice(page.indexOf("<header"), page.indexOf("</header>"));
+  assert.match(header, /^<header class="blasto-topbar">/);
+  // The Blasto UI order. The kit hides the menu button on desktop and the switcher on phones.
+  const order = ['id="menu"', "data-blasto-app-switcher", 'class="blasto-topbar-brand"', 'id="pageTitle"', "blasto-topbar-spacer",
+    'class="blasto-topbar-actions"', 'id="language"', 'id="theme"', 'class="blasto-topbar-account"', 'id="logout"'].map(part => header.indexOf(part));
+  assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), order.join());
+  assert.match(header, /<span class="blasto-topbar-name">Blasto Pulse<\/span>/);
+  assert.match(header, /aria-controls="navSheet"[^>]* aria-label="Menu"/);
+  assert.match(header, /data-blasto-app-switcher data-label="switcher_aria_label" aria-label="Switch Blasto app"/);
+  assert.match(header, /<button id="logout" type="button" data-action="logout" class="btn btn-secondary" hidden>Sign out<\/button>/);
+  assert.match(page.slice(page.indexOf('id="navSheet"')), /<div data-blasto-app-list><\/div>\s*<div id="sheetPages"/);
   assert.ok((await call("auth/me", null, null, 401)).setup_required);
   await call("opportunities", null, null, 401);
 });
