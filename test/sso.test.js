@@ -31,7 +31,9 @@ function fixture(t, { role = "analyst", env = {} } = {}) {
   const live = new Set(), codes = new Map(), requests = [];
   const state = { user, live, requests, online: true, tokenClaims: {} };
   async function serve(url, init) {
-    const { pathname, origin } = new URL(url);
+    const { pathname, origin, hostname } = new URL(url);
+    if (["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"].includes(hostname))
+      return new Response("{}", { status: 404 });
     assert.equal(origin, core);
     if (!state.online) throw Error("offline");
     if (pathname === "/.well-known/jwks.json")

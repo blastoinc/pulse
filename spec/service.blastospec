@@ -60,7 +60,7 @@
       "blasto/json.blasto": "Reads the packed facts from the host and writes answers, refusals and catalog copy references. compactJson strips formatting whitespace outside strings.",
       "blasto/licensing.blasto": "licenseConfig, checkIn, validManifest and grant decide the signed license, its offline grace, cache invalidation and the next check for src/licensing.ts. exempt keeps public icons and Sign out reachable during a suspension. suspended selects a safe signed renewal link and shapes the 402 lock screen or the retryable 503 response.",
       "blasto/origins.blasto": "Loopback, public origin, local CORS, cookie attributes, allowed service origins and which origin may receive a deployment token and the identity of the sender, for src/local.ts and src/core_client.ts.",
-      "blasto/feeds.blasto": "Opt-in gate, allowlisted public feed URLs, compact JSON parsers, citation shape, fair 24-item collection across enabled sources, Core citation fallback and partial-failure notes for src/feeds.ts and src/core_client.ts.",
+      "blasto/feeds.blasto": "Always-on public sources, allowlisted public feed URLs, compact JSON parsers, citation shape, fair 24-item collection across the four sources, Core citation fallback and partial-failure notes for src/feeds.ts and src/core_client.ts.",
       "blasto/research.blasto": "Prompts, input checks, projects, score cards, offline drafts, stress tests, worksheets and Markdown for src/research.ts.",
       "blasto/routes.blasto": "dispatch turns a method and path into one action for src/app.ts. admit, bodyCheck and gate apply origin, recovery, size, identity and role checks in order. problem and storageProblem shape errors. problemCopy keeps the reason of a failed Vibe import as plain text. pageView and policy supply response headers. recovery and migration supply status to src/migrations.ts.",
       "blasto/scoring.blasto": "Lens profiles, artifact examples, weighted score, rank order, verdict and worksheet completion.",
@@ -184,11 +184,11 @@
       "src/ui.ts": "html and billing load the theme before styles and render the unified top bar from the server switcher payload through the shared topbar and navSheet templates. syncLanguage updates the header, signedIn shows #logout and auth hides it. renderNav fills the page title and mobile menu.",
       "src/ui.style.ts": "style applies the kit tokens to desktop and mobile controls, including #logoutError. headerStyle holds the rules that the license page shares. The kit sets the 56px header layout.",
       "src/ui.switcher.ts": "switcherList adds localized descriptions to entitled_apps, or to the kit's default apps when the list is empty. switcherUI passes the result to BlastoUI.initAppSwitcher, refreshes it and runs the quick jump dialog styled by quickJumpStyle.",
-      "src/ui.trust.ts": "trustUI uses trustButton for management actions. refreshHealth preserves pending actions and errors during polling.",
+      "src/ui.trust.ts": "Pulse links to Blasto Core for approvals and emergency stop. The local Trust console is not shown.",
       "src/theme.ts": "blasto/theme.blasto and blasto/routes.blasto hold the rules for the authenticated Core profile proxy. themePreference validates ThemePreference values. profileTheme uses the signed-in account and falls back to the cached browser preference. PulseApp rejects a mismatched X-Pulse-User before forwarding a request."
     },
     "tests": ["test/adapter.js", "test/theme.test.js", "test/pulse.test.js", "test/sso.test.js", "test/migrations.test.js", "test/database.test.js", "test/runtime.test.js", "test/switcher-browser.test.js"],
-    "long_text": "Workflow, clarifying notes, Help questions and Trust payload or usage fields use multi-line textarea inputs with vertical resize. Industry, persona, URLs, names, emails, tokens, identifiers, dates and search stay single-line inputs.",
+    "long_text": "Workflow, clarifying notes and Help questions use multi-line textarea inputs with vertical resize. Industry, persona, names, emails, dates and search stay single-line inputs.",
     "kit": {
       "source": "blastoinc/branding/ui",
       "vendored": "src/blasto-ui",
@@ -210,9 +210,9 @@
       "control": "themeControl offers System, Light and Dark in the desktop header, mobile menu and Settings. System shows the current device theme. loadTheme ignores responses for a previous account or an older choice.",
       "saving": "themeSaving serializes PUT requests. themeChanges prevents an old response from overriding a newer preference."
     },
-    "feedback": "act runs service calls from buttons through BlastoUI.runAction with localized pending, success and error labels. notice displays toasts and strip shows research or system status. keepsEdits tracks Settings and worksheet forms through unsaved, saving, saved and error states. mayLeave asks before navigation discards edits. Sign-in, registration and requests with a lease token never offer Retry.",
+    "feedback": "act runs service calls from buttons through BlastoUI.runAction with localized pending, success and error labels. notice displays toasts and strip shows research or system status. keepsEdits tracks Settings and worksheet forms through unsaved, saving, saved and error states. mayLeave asks before navigation discards edits. Sign-in and registration never offer Retry.",
     "mobile": "Below 768px the sticky 56px bar opens a nav sheet with scroll lock, Escape, backdrop close and focus return. Use 16px inputs and safe-area insets. The page title takes the place of the visible app name, so Sign out fits without horizontal scroll down to 320px.",
-    "sign_out": "Signed-in users see a localized Sign out control at the far right of the desktop and mobile headers on every page, including the license lock screen. It calls POST /api/auth/logout and follows logout_url when Core SSO is enabled. The control stays hidden while signed out. The mobile menu and Settings / Setup keep the same action."
+    "sign_out": "Signed-in users see a localized Sign out control at the far right of the desktop and mobile headers on every page, including the license lock screen. It calls POST /api/auth/logout and follows logout_url when Core SSO is enabled. The control stays hidden while signed out. The mobile menu and Settings keep the same action."
   },
   "capabilities": [
     "invite_codes",
@@ -256,7 +256,7 @@
     {
       "service": "public-web-feeds",
       "hosts": ["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"],
-      "notes": "Off unless the workspace opts in. No paid API keys. Timeouts, size caps and 429 or 403 replies skip that source and keep the others.",
+      "notes": "On by default for every workspace. No paid API keys. Timeouts, size caps and 429 or 403 replies skip that source and keep the others.",
       "fallback": "Blasto Core research, offline drafts and the manual worksheet",
       "optional": true
     },
@@ -530,7 +530,7 @@
       "path": "/api/research/runs",
       "authenticated": true,
       "produces": "application/json",
-      "notes": "Public feed fetches run only after an explicit workspace opt-in. Default settings make zero outbound feed requests."
+      "notes": "Research always uses every lens, the automatic model and the four public sources: Hacker News, Reddit, GitHub Issues and App Store reviews."
     },
     {
       "method": "GET",
@@ -660,8 +660,8 @@
       "optional_body": {
         "core_token": "Write-only personal Blasto Core token. Empty string disconnects. Changing core_url clears the previous token.",
         "trust_bot_id": "Optional Core bot for automatic Pulse signals. Empty disables reporting. Bound to the personal connection.",
-        "external_sources_enabled": "Boolean. Default false. When false, Pulse makes no public feed requests.",
-        "external_sources": "Object of booleans for hacker_news, reddit, github and app_store. Each defaults to false."
+        "external_sources_enabled": "Boolean. Public sources stay on. Pulse always reads the four public sources.",
+        "external_sources": "Object of booleans for hacker_news, reddit, github and app_store. Pulse always treats every source as on."
       }
     },
     {
@@ -748,7 +748,7 @@
         "keywords"
       ],
       "snapshot": "blasto/help.blasto holds the release stamp and article IDs. src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json.",
-      "app_version": "2026-12-25.4"
+      "app_version": "2026-12-26.1"
     },
     {
       "method": "POST",
@@ -930,8 +930,8 @@
     "discovery": "GET /api/trust/capabilities returns trust_guardrails or null and the optional monitored bot_id. Require Core 2026-12-22 capabilities.trust_guardrails v1 at /api/trust and literal true per feature.",
     "boundary": "Pulse API 1. Core owns the principal, tenant, stops, grants, usage and audit. Never forward caller identity headers. Project shares convey no access.",
     "signals": "One source=pulse signal per mapped occurrence. Research failures and failed imports report error, malformed research and watchdog crashes report invariant. Core handles rolling thresholds and pauses. Never signal on reads or retry writes.",
-    "health": "Poll breakers and usage, deduplicate trip IDs, show 75 and 90 percent warnings and frozen windows. Reset open rules before explicit resume. Stop scopes are bot, user, store and org.",
-    "review": "Filter pending high_risk approvals. Only show Undo for write_reversible events with a hook. Pass identical AuditQuery filters to search and export. Redacted previews and audit data require secret_redaction.",
-    "leases": "Use externally issued task leases only with exact scopes and original context. Verify before a leased dry-run. Never store or return lease tokens. No dispatch or commit."
+    "health": "Pulse links to Blasto Core for approvals and emergency stop. Core owns pauses, usage and audit.",
+    "review": "Approvals stay in Blasto Core. Pulse does not show a local review console.",
+    "leases": "Temporary task permissions stay in Blasto Core. Pulse never stores or returns those tokens."
   }
 }

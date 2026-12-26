@@ -121,19 +121,14 @@ export function sectionNotes(b: Map<string, string>, sheet: Sheet, previous: str
 }
 
 export function researchInput(b: Map<string, string>): string {
-    const known = list(lensNames());
-    const chosen = strings(raw(b, "lenses"), lensNames());
-    if (failed(chosen)) return chosen;
-    const lenses = list(chosen);
-    if (lenses.all.length === 0 || lenses.all.some(lens => !known.all.includes(lens)))
-        return fault(400, "Select a research lens");
+    const chosen = lensNames();
     const sheet = researchSheet();
     const fields = [required(raw(b, "industry")), required(raw(b, "persona")), required(raw(b, "workflow")),
-        value(raw(b, "model"), "auto"), selections(b, sheet, ""), sectionNotes(b, sheet, "")];
+        quote("auto"), selections(b, sheet, ""), sectionNotes(b, sheet, "")];
     const wrong = firstFault(fields);
     if (wrong !== "") return wrong;
     return object([pair("industry", fields[0]), pair("persona", fields[1]), pair("workflow", fields[2]),
-        pair("model", fields[3]), pair("lenses", unique(chosen)), pair("selections", fields[4]), pair("notes", fields[5])]);
+        pair("model", fields[3]), pair("lenses", chosen), pair("selections", fields[4]), pair("notes", fields[5])]);
 }
 
 export function signalNames(): Items {

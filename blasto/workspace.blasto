@@ -2,7 +2,7 @@ import {
     either, failed, fault, flag, members, merge, nullish, object, packed, pair, parts, quote, raw, text, textOf, yes
 } from "./json.blasto";
 
-import { feedPrefs, sourceFlags, sourceOff } from "./feeds.blasto";
+import { feedPrefs, sourceFlags, sourceOn } from "./feeds.blasto";
 import { serviceOrigin } from "./origins.blasto";
 import { required, spaced, value } from "./text.blasto";
 import { locale } from "./validation.blasto";
@@ -65,7 +65,7 @@ export function settingsDefaults(a: Map<string, string>): string {
     const vibe = serviceOrigin(raw(a, "vibe"), packed(raw(a, "vibe_parsed")));
     if (failed(core) || failed(vibe)) return failed(core) ? core : vibe;
     return object([pair("core_url", core), pair("vibe_url", vibe), pair("email_notifications", "false"),
-        pair("external_sources_enabled", "false"), pair("external_sources", sourceOff())]);
+        pair("external_sources_enabled", "true"), pair("external_sources", sourceOn())]);
 }
 
 // Change workspace settings and the personal Core connection together.

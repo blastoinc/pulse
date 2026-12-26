@@ -4,14 +4,15 @@
 
 This is the intended path for everyone who is not a developer or system operator. The separate [Blasto Stack Installer](https://github.com/blastoinc/stack-installer) handles the technical setup in GUI or CLI mode. At most, you need to know your domain. You should not need to paste keys, edit files or run the commands on this page.
 
-| You decide | Recommended | Alternative |
-| --- | --- | --- |
-| Domain | The address where people will open Pulse | |
-| Database | Hyperdrive with MySQL, more reliable than D1 | D1, supported and fine for many cases |
+| You decide | Recommended |
+| --- | --- |
+| Domain | The address where people will open Pulse |
+
+The installer chooses Hyperdrive with MySQL.
 
 Blasto Node is a separate product that installs compute and the AI worker. Pulse does not need it to start. Without a Blasto Core connection, research runs offline.
 
-After installation, open Pulse and create the owner account with your invite code. Settings / Setup shows the database in use.
+After installation, open Pulse and create the owner account with your invite code.
 
 To run the licensed Blasto Pulse Docker image on your own server, see [self-hosting](self-hosting.md).
 
@@ -62,7 +63,7 @@ Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Adm
 1. Authenticate Wrangler with the intended Cloudflare account. Set the service origins as Worker variables and add credentials with `npx wrangler secret put CORE_API_TOKEN`, repeating for VIBE_API_TOKEN and ADMIN_API_TOKEN as needed. Use HTTPS origins without paths. Local development also accepts HTTP on localhost.
 2. For email, enable the commented EMAIL binding in wrangler.jsonc, configure the sending domain, set EMAIL_FROM and verify delivery to intended recipients. The optional R2_BUCKET is reserved for future attachments.
 3. Run `npm run deploy` to apply migration v1 and deploy. Assign your domain as the Worker custom domain. Protect all entry points during owner setup, including any workers.dev URL.
-4. Check `GET /api/health`, finish setup, and review Settings / Setup. Connection checks indicate configuration. Run a sample research request and import to verify connectivity.
+4. Check `GET /api/health`, finish setup, and review Settings. Run a sample research request and import to verify connectivity.
 
 ## Optional Cloudflare Turnstile
 
