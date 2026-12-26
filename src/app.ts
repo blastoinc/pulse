@@ -330,10 +330,14 @@ export class PulseApp {
       case "me":
         return json({ user: profile(u), locale: lang });
       // Everything the first view needs, in one answer behind one session check.
-      case "bootstrap":
-        return json({
-          user: profile(u), locale: lang, switcher: appSwitcher(env, session, sso, req.url), runs: this.runs(ws),
-        });
+      case "bootstrap": {
+        const parts = {
+          user: () => profile(u), locale: () => lang,
+          switcher: () => appSwitcher(env, session, sso, req.url), runs: () => this.runs(ws),
+        };
+        const names = ask("route.bootstrap", {}, listOf(oneOf("user", "locale", "switcher", "runs")));
+        return json(Object.fromEntries(names.map((name) => [name, parts[name]()])));
+      }
       case "docs": {
         const language = this.language(url.searchParams.get("lang") ?? undefined, lang);
         const docs = articles(language);

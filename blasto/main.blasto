@@ -249,6 +249,7 @@ test(answer("route.dispatch", "{\"method\": \"\\\"POST\\\"\", \"path\": \"\\\"/a
 test(answer("route.dispatch", "{\"method\": \"\\\"GET\\\"\", \"path\": \"\\\"/api/bootstrap\\\"\"}").includes("\"action\":\"bootstrap\"") === true);
 test(answer("route.dispatch", "{\"method\": \"\\\"POST\\\"\", \"path\": \"\\\"/api/bootstrap\\\"\"}").includes("\"action\":\"missing\"") === true);
 test(answer("license.exempt", "{\"method\": \"\\\"GET\\\"\", \"path\": \"\\\"/assets/app.js\\\"\"}") === "\"licensed\"");
+test(answer("route.bootstrap", "{}") === "[\"user\",\"locale\",\"switcher\",\"runs\"]");
 test(answer("license.exempt", "{\"method\": \"\\\"GET\\\"\", \"path\": \"\\\"/api/bootstrap\\\"\"}") === "\"licensed\"");
 test(answer("route.gate", "{\"action\": \"\\\"bootstrap\\\"\", \"kind\": \"\\\"standard\\\"\", \"sso\": \"false\"}") === "{\"signed\":false,\"setup_required\":true}");
 

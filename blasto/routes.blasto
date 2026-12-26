@@ -1,5 +1,6 @@
 import {
-    Items, copy, failed, fault, flag, joined, list, members, merge, nullish, object, packed, pair, quote, raw, text, textOf, whole, yes
+    Items, copy, failed, fault, flag, joined, list, members, merge, nullish, object, packed, pair, quote, raw, text, textOf, whole, yes,
+    texts,
 } from "./json.blasto";
 import { vibeFailed } from "./client.blasto";
 import { clean, longer, required } from "./text.blasto";
@@ -349,6 +350,11 @@ export function capabilitiesView(extra: Items): string {
     return object([pair("service", quote("blasto-pulse")), pair("capabilities", object(all))]);
 }
 
+/// The parts of the first answer for a signed-in page, in order. src/app.ts reads each part from storage.
+export function bootstrapView(): string {
+    return texts(["user", "locale", "switcher", "runs"]);
+}
+
 export function pageView(a: Map<string, string>): string {
     const site = clean(text(a, "site"));
     return object([pair("site_key", quote(site)), pair("headers", object([
@@ -375,6 +381,7 @@ export function routeOps(op: string, a: Map<string, string>): string {
         "route.storage" => storageProblem(yes(a, "conflict")),
         "route.health" => healthView(a),
         "route.capabilities" => capabilitiesView(list(raw(a, "extra"))),
+        "route.bootstrap" => bootstrapView(),
         "route.page" => pageView(a),
         "route.discovery" => health("1"),
         "route.recovery_status" => quote(recovery(!no(a, "safe"), !no(a, "locked"))),
