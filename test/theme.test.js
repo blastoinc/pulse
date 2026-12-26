@@ -57,33 +57,14 @@ test("theme falls back to this browser without Core", async (t) => {
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test("theme syncs through the personal Core connection and survives Core failures", async (t) => {
+test("theme ignores leftover personal Core records", async (t) => {
   const { call, db } = fixture();
   const { token } = await call("POST", "auth/setup", { data: account });
-  await call("PATCH", "settings", { token, data: { core_url: "https://core.example.org", core_token: "personal-fixture" } });
-  let reply = () => Response.json({ theme_preference: "dark" });
-  const fetch = t.mock.method(globalThis, "fetch", async () => reply());
+  const user = db.list({ prefix: "user:" })[0][1];
+  db.put("help-core:" + user.id, { origin: "https://core.example.org", token: "personal-fixture" });
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ theme_preference: "dark" }));
   const read = await call("GET", "profile/theme", { token });
-  assert.equal(read.theme_preference, "dark");
-  assert.equal(read.synced, true);
+  assert.equal(read.synced, false);
+  assert.equal(fetch.mock.callCount(), 0);
   assert.ok(!JSON.stringify(read).includes("personal-fixture"));
-  const [url, init] = fetch.mock.calls[0].arguments;
-  assert.equal(url, "https://core.example.org/api/profile/theme");
-  assert.equal(init.headers.Authorization, "Bearer personal-fixture");
-  assert.equal(init.redirect, "manual");
-  reply = () => Response.json({ theme_preference: "light" });
-  assert.equal((await call("PUT", "profile/theme", { token, data: { theme_preference: "light" } })).synced, true);
-  assert.equal(fetch.mock.calls.at(-1).arguments[1].method, "PUT");
-  assert.deepEqual(JSON.parse(fetch.mock.calls.at(-1).arguments[1].body), { theme_preference: "light" });
-  for (reply of [
-    () => { throw new TypeError("offline"); },
-    () => Response.json({}, { status: 404 }),
-    () => Response.json({ theme_preference: "sepia" }),
-    () => new Response("not json"),
-  ]) {
-    const result = await call("PUT", "profile/theme", { token, data: { theme_preference: "dark" } });
-    assert.equal(result.theme_preference, "dark");
-    assert.equal(result.synced, false);
-  }
-  assert.ok(!JSON.stringify([...db]).includes("theme_preference"));
 });

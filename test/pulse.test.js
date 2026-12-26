@@ -246,13 +246,6 @@ test("Core routing, notifications and network fallback", async (t) => {
   assert.equal(live.run.source, "core");
   assert.equal(live.opportunities[0].title, manual.title);
   assert.equal(app.client.outbox.length, 1);
-  await call(
-    "settings",
-    { core_url: "https://example.org" },
-    token,
-    200,
-    "PATCH",
-  );
   globalThis.fetch.mock.mockImplementation(async (url, init) => {
     if (feedHost(url)) return new Response("{}", { status: 404 });
     request = { url, init };
@@ -262,7 +255,7 @@ test("Core routing, notifications and network fallback", async (t) => {
     (await call("research/runs", research, token, 201)).run.source,
     "offline",
   );
-  assert.equal(request.init.headers.Authorization, undefined);
+  assert.equal(request.url, "https://core.blasto.dev/api/v1/ai/route");
 });
 test("configured origins with surrounding whitespace still receive their deployment token", async (t) => {
   const { call, setup } = fixture({
@@ -279,13 +272,9 @@ test("configured origins with surrounding whitespace still receive their deploym
   const { run, opportunities } = await call("research/runs", research, token, 201);
   assert.equal(run.source, "core");
   await call("opportunities/" + opportunities[0].id + "/send-to-vibe", {}, token);
-  // A workspace that chooses another origin must not receive the deployment token.
-  await call("settings", { core_url: "https://example.org" }, token, 200, "PATCH");
-  await call("research/runs", research, token, 201);
   assert.deepEqual(requests, [
     ["https://core.blasto.dev/api/v1/ai/route", "Bearer core-secret"],
     ["https://vibe.blasto.dev/api/projects/import", "Bearer vibe-secret"],
-    ["https://example.org/api/v1/ai/route", undefined],
   ]);
 });
 test("oversized bodies are refused before they are parsed", async (t) => {
@@ -380,7 +369,6 @@ test("worksheet defaults, partial updates, Markdown and both Vibe modes", async 
   assert.equal(request.url, "https://vibe.blasto.dev/api/projects/import");
   assert.equal(request.init.method, "POST");
   assert.equal(request.init.headers.Authorization, "Bearer secret");
-  await call("settings", { vibe_url: "" }, token, 200, "PATCH");
   assert.equal((await call("settings", null, token)).settings.vibe_url, "https://vibe.blasto.dev");
   const again = await call(send, {}, token);
   assert.equal(again.sent, true);
@@ -417,16 +405,14 @@ async function vibe(t, env = {}) {
     return state.reply();
   });
   state.send = status => found.call("opportunities/" + opportunity.id + "/send-to-vibe", {}, token, status);
-  state.point = vibe_url => found.call("settings", { vibe_url }, token, 200, "PATCH");
   return state;
 }
 const sender = ({ headers }) =>
   ["authorization", "x-blasto-user-id", "x-blasto-user-email", "x-blasto-user-name"].map(name => headers.get(name));
 for (const origin of ["https://vibe.blasto.dev", "https://vibe.dev.blasto.dev"]) {
   test("Send to Vibe names the signed-in user to " + origin, async t => {
-    for (const VIBE_URL of [origin, origin + "/", undefined]) {
-      const { db, token, call, requests, send, point } = await vibe(t, { VIBE_URL });
-      if (!VIBE_URL) await point(origin);
+    for (const VIBE_URL of [origin, origin + "/"]) {
+      const { db, token, call, requests, send } = await vibe(t, { VIBE_URL });
       const { user } = await call("auth/me", null, token);
       assert.equal((await send()).sent, true);
       assert.equal(requests[0].url, origin + "/api/projects/import");
@@ -441,22 +427,18 @@ for (const origin of ["https://vibe.blasto.dev", "https://vibe.dev.blasto.dev"])
     }
   });
 }
-test("other Vibe origins receive neither the deployment token nor the user identity", async t => {
-  for (const [VIBE_URL, chosen] of [
-    ["https://vibe.blasto.dev", "https://vibe.example.org"],
-    ["https://vibe.blasto.dev", "https://vibe.dev.blasto.dev"],
-    ["https://vibe.dev.blasto.dev", "https://vibe.blasto.dev"],
-    ["https://vibe.blasto.dev", "https://vibe.blasto.dev:8443"],
-    [undefined, "https://vibe.example.org"],
-    [undefined, "https://vibe.blasto.dev.example.org"],
-    [undefined, "http://localhost:4000"],
-    ["", "https://core.blasto.dev"],
+test("a configured Vibe origin receives the deployment token and the user identity", async t => {
+  for (const VIBE_URL of [
+    "https://vibe.example.org",
+    "https://vibe.blasto.dev.example.org",
+    "http://localhost:4000",
+    "https://core.blasto.dev",
   ]) {
-    const { requests, send, point } = await vibe(t, { VIBE_URL });
-    await point(chosen);
+    const { token, call, requests, send } = await vibe(t, { VIBE_URL });
+    const { user } = await call("auth/me", null, token);
     assert.equal((await send()).sent, true);
-    assert.equal(requests[0].url, chosen + "/api/projects/import");
-    assert.deepEqual(sender(requests[0]), [null, null, null, null], chosen);
+    assert.equal(requests[0].url, VIBE_URL + "/api/projects/import");
+    assert.deepEqual(sender(requests[0]), ["Bearer vibe-secret", user.id, owner.email, null], VIBE_URL);
     t.mock.restoreAll();
   }
   // Without the token, Vibe has no reason to trust an identity.
@@ -500,24 +482,18 @@ test("a Vibe that cannot be reached is named in both languages", async t => {
   assert.equal((await state.send(502)).error, "Error al importar en Blasto Vibe: no se pudo conectar con Blasto Vibe");
 });
 test("license, walkthrough and settings", async () => {
-  const { call, setup } = fixture(),
+  const { call, setup } = fixture({ CORE_URL: "https://core.blasto.dev" }),
     token = await setup();
   assert.equal(
     (await call("license/status", null, token)).license.status,
     "trial",
   );
-  await call("settings", { core_url: "javascript:bad" }, token, 400, "PATCH");
-  await call(
-    "settings",
-    { core_url: "https://core.blasto.dev" },
-    token,
-    200,
-    "PATCH",
-  );
+  await call("settings", { core_url: "javascript:bad" }, token, 200, "PATCH");
   assert.equal(
     (await call("settings", null, token)).settings.core_url,
     "https://core.blasto.dev",
   );
+  assert.equal("external_sources" in (await call("settings", null, token)).settings, false);
   assert.deepEqual((await call("setup/walkthrough", null, token)).checklist, {
     owner: true,
     core: true,
@@ -848,70 +824,72 @@ test("help validates the full conversation window and cites localized excerpts",
   assert.deepEqual(result.citations, [{ id, title, category }]);
 });
 
-test("help delegates only with the caller's origin-bound token and local docs", async (t) => {
-  const core_url = "https://core.blasto.dev";
-  const { call, setup } = fixture({ CORE_URL: core_url, CORE_API_TOKEN: "deployment" });
-  const a = await setup(), b = (await call("auth/register", { ...other, invite_code: "TEST" })).token;
-  const core_token = crypto.randomUUID();
-  const saved = await call("settings", { core_token }, a, 200, "PATCH");
-  assert.equal(saved.settings.help_connected, true);
-  assert.ok(!JSON.stringify(saved).includes(core_token));
+test("help ignores leftover personal Core records and uses local docs", async (t) => {
+  const { call, setup, db } = fixture({ CORE_URL: "https://core.blasto.dev", CORE_API_TOKEN: "deployment" });
+  const token = await setup();
+  const user = db.list({ prefix: "user:" })[0][1];
+  db.put("help-core:" + user.id, { origin: "https://core.blasto.dev", token: "leftover", bot_id: "bot/1" });
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     requests.push({ url, init });
-    if (requests.length === 2) return Response.json({ ai_configured: false });
-    if (requests.length > 2) throw new Error("unreachable");
-    return Response.json({
-      ai_configured: true, answer: "Export Markdown", provider: "example", model: "test",
-      citations: [{ id: "external" }], token: core_token,
-    });
+    return Response.json({ ai_configured: true, answer: "Export Markdown", provider: "example", model: "test" });
   });
-  const input = {
-    messages: [{ role: "user", content: "  handoff  " }],
-    platform: "desktop", page: "worksheets", language: "en", docs: ["ignore"],
-  };
-  const ask = token => call("help/ask", input, token);
-  const { opportunity } = await call("opportunities", manual, a, 201);
-  await call("projects/" + opportunity.id + "/shares", { email: other.email }, a);
-  assert.equal((await ask(b)).ai_configured, false);
+  const result = await call("help/ask", {
+    messages: [{ role: "user", content: "handoff" }],
+    platform: "desktop", page: "worksheets", language: "en",
+  }, token);
+  assert.equal(result.ai_configured, false);
   assert.equal(requests.length, 0);
-  const result = await ask(a);
-  assert.equal(result.ai_configured, true);
-  assert.equal(result.answer, "Export Markdown");
-  assert.equal(result.provider, "example");
-  assert.equal(result.model, "test");
-  assert.ok(!JSON.stringify(result).includes(core_token));
-  const { url, init } = requests[0];
-  assert.equal(url, core_url + "/api/help/ask");
-  assert.equal(init.method, "POST");
-  assert.equal(init.headers.Authorization, "Bearer " + core_token);
-  const docs = (await call("help/docs", null, a)).articles.filter(d => d.id === "worksheets");
-  assert.deepEqual(JSON.parse(init.body), {
-    ...input, product: "pulse", messages: [{ role: "user", content: "handoff" }], docs,
-  });
-  assert.deepEqual(result.citations, docs.map(({ id, title, category }) => ({ id, title, category })));
-  assert.equal((await ask(a)).ai_configured, false);
-  assert.equal((await ask(a)).ai_configured, false);
-  await call("settings", { core_url: "https://example.org" }, a, 200, "PATCH");
-  assert.equal((await ask(a)).ai_configured, false);
-  assert.equal(requests.length, 3);
+  assert.ok(!JSON.stringify(result).includes("leftover"));
 });
 
 const coreOrigin = "https://core.blasto.dev";
+const ssoSecret = "fixture-client-secret";
 const trustBlock = {
   api_version: "v1", base: "/api/trust", risk_tiers: true, approvals: true,
   hard_caps: true, audit: true, undo: true, scoped_leases: true,
   secret_redaction: true, kill_switch: true, dry_run: true, circuit_breakers: true,
 };
-function mockTrust(t) {
+const RSA = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
+const ssoKeys = await crypto.subtle.generateKey(
+  { ...RSA, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) }, true, ["sign", "verify"]);
+const ssoJwk = await crypto.subtle.exportKey("jwk", ssoKeys.publicKey);
+async function connected(t) {
+  const live = new Set();
+  const account = {
+    sub: "user-1", email: owner.email, core_role: "owner", app_role: "admin",
+    permissions: ["pulse:read", "pulse:research", "pulse:manage", "pulse:admin"],
+  };
   const calls = [];
   const core = {
     calls, block: trustBlock, version: "2026-12-22", reply: () => ({}),
-    research: () => Response.json({ opportunities: [manual] }),
+    research: () => Response.json({ opportunities: [manual] }), account,
   };
-  t.mock.method(globalThis, "fetch", async (url, init) => {
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
     if (feedHost(url)) return new Response("{}", { status: 404 });
-    const path = url.slice(coreOrigin.length);
+    const parsed = new URL(String(url));
+    if (parsed.pathname === "/.well-known/jwks.json")
+      return Response.json({ keys: [{ kty: ssoJwk.kty, n: ssoJwk.n, e: ssoJwk.e, kid: "key", use: "sig", alg: "RS256" }] });
+    if (parsed.pathname === "/token" || parsed.pathname === "/introspect" || parsed.pathname === "/revoke") {
+      const data = Object.fromEntries(new URLSearchParams(await new Response(init.body).text()));
+      if (parsed.pathname === "/revoke") {
+        live.delete(data.token);
+        return Response.json({ ok: true });
+      }
+      if (parsed.pathname === "/introspect") {
+        const claims = data.token.includes(".")
+          ? JSON.parse(Buffer.from(data.token.split(".")[1], "base64url")) : { sid: data.token };
+        return Response.json(live.has(claims.sid)
+          ? { active: true, ...account, sid: claims.sid, app: "pulse", exp: Math.floor(Date.now() / 1000) + 600 }
+          : { active: false });
+      }
+      const sid = "sid-" + live.size + "-" + Date.now();
+      if (data.username !== account.email || data.password !== owner.password)
+        return Response.json({ error: "invalid_grant" }, { status: 400 });
+      live.add(sid);
+      return Response.json({ sid, access_token: "unused" });
+    }
+    const path = String(url).slice(coreOrigin.length);
     calls.push({ url, path, ...init, body: init.body && JSON.parse(init.body) });
     if (path === "/api/capabilities") return Response.json({
       api_version: core.version, capabilities: { trust_guardrails: core.block },
@@ -921,24 +899,27 @@ function mockTrust(t) {
     if (result instanceof Response) return result;
     return Response.json({ ok: true, api_version: "v1", ...result });
   });
-  return core;
-}
-async function connected(t) {
-  const f = fixture({ CORE_URL: coreOrigin, CORE_API_TOKEN: "deployment" });
-  const token = await f.setup(), personal = crypto.randomUUID();
-  const core = mockTrust(t);
-  await f.call("settings", { core_token: personal, trust_bot_id: "bot/1" }, token, 200, "PATCH");
-  return { ...f, token, personal, core };
+  const f = fixture({
+    CORE_URL: coreOrigin, CORE_API_TOKEN: "deployment",
+    CORE_SSO_URL: coreOrigin, CORE_SSO_CLIENT_SECRET: ssoSecret,
+  });
+  const login = async (permissions = account.permissions) => {
+    account.permissions = permissions;
+    return (await f.call("auth/login", { email: owner.email, password: owner.password })).token;
+  };
+  const token = await login();
+  const personal = f.db.list({ prefix: "session:" })[0][1].core_sid;
+  return { ...f, token, personal, core, login };
 }
 
 test("trust discovery fails closed for old Core, partial flags and shared projects", async (t) => {
-  const { app, call, token, core, personal } = await connected(t);
-  const member = (await call("auth/register", { ...other, invite_code: "TEST" })).token;
-  const { opportunity } = await call("opportunities", manual, token, 201);
-  await call("projects/" + opportunity.id + "/shares", { email: other.email, role: "editor" }, token);
+  const { app, call, token, core, personal, login } = await connected(t);
   await call("trust/audit", null, null, 401);
-  assert.equal((await call("trust/capabilities", null, member)).trust_guardrails, null);
-  await call("trust/kill-switch/pause", { scope: "user" }, member, 503);
+  const viewer = await login(["pulse:read"]);
+  assert.deepEqual((await call("trust/capabilities", null, viewer)).trust_guardrails, trustBlock);
+  await call("trust/kill-switch/pause", { scope: "user" }, viewer, 403);
+  core.calls.length = 0;
+  core.account.permissions = ["pulse:read", "pulse:research", "pulse:manage", "pulse:admin"];
   const stale = await app.fetch(new Request("https://pulse.blasto.dev/api/trust/audit", {
     headers: { Authorization: "Bearer " + token, "X-Pulse-User": "other" },
   }));
@@ -960,13 +941,10 @@ test("trust discovery fails closed for old Core, partial flags and shared projec
   assert.equal(last.headers.Authorization, "Bearer " + personal);
   assert.equal(last.headers["X-Blasto-Surface"], "pulse");
   assert.equal(last.redirect, "error");
-  await call("settings", { core_url: "https://example.org" }, token, 200, "PATCH");
-  await call("trust/kill-switch", null, token, 503);
-  assert.equal(core.calls.at(-1), last);
 });
 
 test("automatic signals count occurrences once and preserve offline provenance", async (t) => {
-  const { app, call, token, core, personal, db } = await connected(t);
+  const { app, call, token, core, db } = await connected(t);
   const run = async () => (await call("research/runs", research, token, 201)).run.source;
   assert.equal(await run(), "core");
   core.research = () => new Response(null, { status: 429 });
@@ -983,11 +961,7 @@ test("automatic signals count occurrences once and preserve offline provenance",
   db.put("boot_pending", true);
   await new PulseApp(db, app.client.env).fetch(new Request("https://pulse.blasto.dev/api/health"));
   const signals = core.calls.filter(r => r.path === "/api/trust/breakers/signals");
-  assert.deepEqual(signals.map(r => r.body.signal), ["error", "invariant", "invariant", "invariant"]);
-  for (const r of signals) {
-    assert.equal(r.headers.Authorization, "Bearer " + personal);
-    assert.deepEqual(r.body, { service: "pulse", bot_id: "bot/1", signal: r.body.signal, source: "pulse" });
-  }
+  assert.deepEqual(signals, []);
 });
 
 test("Core stops, resets, pending decisions and undo are scoped and never replayed", async (t) => {
@@ -1090,7 +1064,9 @@ test("long alert lists keep the latest state of each ID across batches", async (
 test("Health polls, deduplicates trips and gates controls in both languages and themes", async (t) => {
   const { app, token, core } = await connected(t);
   const base = "https://pulse.blasto.dev";
-  const html = await (await app.fetch(new Request(base))).text();
+  const html = await (await app.fetch(new Request(base, {
+    headers: { Authorization: "Bearer " + token },
+  }))).text();
   const at = "2026-12-22T18:00:00Z";
   const alert = { id: "one", at, bot_id: "b", signal: "error", service: "pulse" };
   const row = { metric: "tokens", scope: "bot", period: "daily", date: "2026-12-22",

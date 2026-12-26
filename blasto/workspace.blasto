@@ -2,9 +2,9 @@ import {
     either, failed, fault, flag, members, merge, nullish, object, packed, pair, parts, quote, raw, text, textOf, yes
 } from "./json.blasto";
 
-import { feedPrefs, sourceFlags, sourceOn } from "./feeds.blasto";
+import { feedPrefs } from "./feeds.blasto";
 import { serviceOrigin } from "./origins.blasto";
-import { required, spaced, value } from "./text.blasto";
+import { required } from "./text.blasto";
 import { locale } from "./validation.blasto";
 
 export function canRead(owner: string, workspace: string, role: string): boolean {
@@ -64,51 +64,18 @@ export function settingsDefaults(a: Map<string, string>): string {
     const core = serviceOrigin(raw(a, "core"), packed(raw(a, "core_parsed")));
     const vibe = serviceOrigin(raw(a, "vibe"), packed(raw(a, "vibe_parsed")));
     if (failed(core) || failed(vibe)) return failed(core) ? core : vibe;
-    return object([pair("core_url", core), pair("vibe_url", vibe), pair("email_notifications", "false"),
-        pair("external_sources_enabled", "true"), pair("external_sources", sourceOn())]);
+    return object([pair("core_url", core), pair("vibe_url", vibe), pair("email_notifications", "false")]);
 }
 
-// Change workspace settings and the personal Core connection together.
+// Change workspace email and language. Installation URLs come from the environment.
 export function saveSettings(a: Map<string, string>): string {
     const b = packed(raw(a, "b"));
-    const link = packed(raw(a, "link"));
     const old = packed(raw(a, "settings"));
     const changes = new Map<string, string>();
-    for (const name of ["core_url", "vibe_url"]) {
-        if (b.has(name)) {
-            const origin = serviceOrigin(raw(b, name), packed(raw(a, name)));
-            if (failed(origin)) return origin;
-            changes.set(name, origin);
-        }
-    }
     if (b.has("email_notifications")) {
         if (!["true", "false"].includes(raw(b, "email_notifications"))) return fault(400, "Expected boolean");
         changes.set("email_notifications", raw(b, "email_notifications"));
     }
-    if (b.has("external_sources_enabled")) {
-        if (!["true", "false"].includes(raw(b, "external_sources_enabled"))) return fault(400, "Expected boolean");
-        changes.set("external_sources_enabled", raw(b, "external_sources_enabled"));
-    }
-    if (b.has("external_sources")) {
-        const sources = sourceFlags(raw(b, "external_sources"));
-        if (failed(sources)) return sources;
-        changes.set("external_sources", sources);
-    }
-    const core = changes.get("core_url") ?? raw(old, "core_url");
-    const given = b.has("core_token");
-    const token = value(raw(b, "core_token"), "");
-    if (failed(token)) return token;
-    if (textOf(token) !== "" && (core === "\"\"" || spaced(textOf(token)))) return fault(400, "invalidCoreLink");
-    // Compare decoded text. The host and Blasto escape "/" differently.
-    const changed = text(link, "origin") === "" || text(link, "origin") !== textOf(core);
-    let bot = changed || given ? "" : text(link, "bot_id");
-    const credential = given ? textOf(token) : changed ? "" : text(link, "token");
-    if (credential !== "" && b.has("trust_bot_id")) {
-        const named = value(raw(b, "trust_bot_id"), "");
-        if (failed(named)) return named;
-        bot = textOf(named);
-    }
-    if (bot !== "" && bot === credential) return fault(400, "invalidCoreLink");
     let preferred = "";
     if (b.has("preferred_language") || b.has("locale")) {
         preferred = locale(textOf(either(raw(b, "preferred_language"), raw(b, "locale"))));
@@ -116,17 +83,11 @@ export function saveSettings(a: Map<string, string>): string {
     }
     const saved = new Map<string, string>();
     saved.set("settings", merge(old, changes));
-    return object([pair("settings", feedPrefs(saved)), pair("preferred", preferred === "" ? "" : quote(preferred)),
-        pair("link", credential === "" ? "null"
-            : object([pair("origin", core), pair("token", quote(credential)), pair("bot_id", quote(bot))]))]);
+    return object([pair("settings", feedPrefs(saved)), pair("preferred", preferred === "" ? "" : quote(preferred))]);
 }
 
-// Settings for the client. The connection token is never included.
 export function settingsView(a: Map<string, string>): string {
-    const link = packed(raw(a, "link"));
     const extra = new Map<string, string>();
-    extra.set("help_connected", flag(!nullish(raw(a, "link"))));
-    extra.set("trust_bot_id", quote(text(link, "bot_id")));
     extra.set("locale", raw(a, "lang"));
     extra.set("preferred_language", raw(a, "preferred"));
     const prefs = new Map<string, string>();
@@ -161,8 +122,6 @@ export function workspaceOps(op: string, a: Map<string, string>): string {
         "workspace.share" => newShare(a),
         "workspace.without" => without(a),
         "workspace.defaults" => settingsDefaults(a),
-        // A connection works only with the Core address the workspace uses.
-        "workspace.linked" => flag(raw(a, "origin") !== "" && raw(a, "origin") === raw(a, "core")),
         // An SSO session stays on the Core that issued it.
         "workspace.sso" => flag(raw(a, "issuer") !== "" && raw(a, "origin") === raw(a, "issuer")
             && (text(a, "core") === "" || raw(a, "core") === raw(a, "issuer"))),

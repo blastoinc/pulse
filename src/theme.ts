@@ -1,8 +1,7 @@
 import {
-  ask, bool, list, mapOf, maybe, nullable, object, oneOf, pack, str, type Answer,
+  ask, bool, list, mapOf, maybe, nullable, object, oneOf, str, type Answer,
 } from "./blasto-runtime.ts";
 import { coreOrigin } from "./core-sso.ts";
-import type { CoreLink } from "./trust.ts";
 import type { Config } from "./types.ts";
 
 const preference = oneOf("system", "light", "dark");
@@ -21,14 +20,14 @@ export function themePreference(input: unknown): ThemePreference {
 
 /**
  * Read or save theme_preference on the employee's Core profile.
- * Uses the shared sign-in session, then the personal Core connection. Without either, or when Core
- * does not answer, synced is false and the browser keeps its own copy.
+ * Uses the shared sign-in session. Without it, or when Core does not answer, synced is false
+ * and the browser keeps its own copy.
  */
 export async function profileTheme(
-  req: Request, env: Config, sid?: string, link?: CoreLink, save?: ThemePreference,
+  req: Request, env: Config, sid?: string, save?: ThemePreference,
 ) {
   const { calls, fallback } = ask("theme.plan", {
-    sso: coreOrigin(env), sid, link: pack(link), save, cookie: req.headers.get("cookie"),
+    sso: coreOrigin(env), sid, save, cookie: req.headers.get("cookie"),
   }, plan);
   for (const { url, bound, method, headers, body } of calls) {
     const init: RequestInit = {

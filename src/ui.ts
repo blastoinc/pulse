@@ -1,6 +1,5 @@
 import { quickJumpStyle, switcherList, switcherUI } from "./ui.switcher.ts";
 import { headerStyle, style } from "./ui.style.ts";
-import { trustUI } from "./ui.trust.ts";
 // Generated from src/blasto-ui by scripts/sync-ui.js.
 import ui from "./blasto-ui.json" with { type: "json" };
 import { catalogs, messageFor, translate } from "./i18n/catalog.ts";
@@ -201,7 +200,6 @@ ${ui.js}
         }
         loadChat();
         const target = helpTarget();
-        discoverTrust();
         loadTheme();
         return target ? page(3, target) : page(0);
       }
@@ -392,7 +390,6 @@ ${ui.js}
         }
         return result;
       }
-      ${trustUI}
       function loginAlertBody(message) {
         return '<svg class="login-alert-icon" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">' +
           '<circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="2.6"/>' +
@@ -435,8 +432,6 @@ ${ui.js}
       }
       function auth(mode) {
         BlastoUI.closeNavSheet();
-        leaveHealth();
-        trustFlags = null;
         switcher.reset();
         user = null;
         $("#logout").hidden = true;
@@ -696,8 +691,6 @@ ${ui.js}
         $("#sheetAccount").innerHTML = "<p>" + esc(user.email) + "</p>" + btn(t("logout"), "logout");
       }
       async function page(tab, key, article) {
-        const previousHealth = health;
-        leaveHealth();
         main.oninput = null;
         sharedProject = null;
         currentTab = tab;

@@ -51,7 +51,7 @@ import {
   type Language,
 } from "./i18n/languages.ts";
 import { render, translate } from "./i18n/catalog.ts";
-import { reportIncident, trustRoute, TrustFailure, type CoreLink } from "./trust.ts";
+import { reportIncident, trustRoute, TrustFailure } from "./trust.ts";
 import { appSwitcher, appIcon } from "./switcher.ts";
 import { profileTheme, themePreference } from "./theme.ts";
 import { html } from "./ui.ts";
@@ -73,10 +73,8 @@ const target = object({
   ),
 });
 type Target = Answer<typeof target>;
-const sourceShape = object({ hacker_news: bool, reddit: bool, github: bool, app_store: bool });
 const settingsShape = object({
   core_url: str, vibe_url: str, email_notifications: bool,
-  external_sources_enabled: bool, external_sources: sourceShape,
 });
 const healthShape = object({
   ok: yes, service: oneOf("blasto-pulse"), api_version: str, capabilities: listOf(str), schema_version: num,
@@ -130,14 +128,10 @@ export class PulseApp {
     return reportIncident(this.connection(user), signal);
   }
   private connection(user: User, sid?: string) {
-    const settings = this.preferences(user.workspace_id);
-    const core = settings.core_url || endpoint(this.client.env.CORE_URL);
-    const stored = this.db.get<CoreLink>("help-core:" + user.id);
+    const core = this.preferences(user.workspace_id).core_url || endpoint(this.client.env.CORE_URL);
     const issuer = coreOrigin(this.client.env);
     if (sid && ask("workspace.sso", { issuer, origin: issuer, core }, bool))
-      return { origin: issuer, token: sid, bot_id: stored?.bot_id ?? "" };
-    if (!stored) return;
-    if (ask("workspace.linked", { origin: stored.origin, core }, bool)) return stored;
+      return { origin: issuer, token: sid, bot_id: "" };
   }
   list<T>(prefix: string) {
     return Array.from(this.db.list<T>({ prefix }), ([, v]) => v);
@@ -315,7 +309,7 @@ export class PulseApp {
       case "theme.read":
       case "theme.save": {
         const save = action === "theme.save" ? themePreference(b.theme_preference) : undefined;
-        return json(await profileTheme(req, env, session?.core_sid, this.connection(u, session?.core_sid), save));
+        return json(await profileTheme(req, env, session?.core_sid, save));
       }
       case "trust": {
         const result = await trustRoute(this.connection(u, session?.core_sid), req.method, url, b);
@@ -341,7 +335,7 @@ export class PulseApp {
       }
       case "settings.read":
       case "settings.save":
-        return this.settings(u, lang, action === "settings.save" ? b : undefined, session?.core_sid);
+        return this.settings(u, lang, action === "settings.save" ? b : undefined);
       case "license":
       case "walkthrough": {
         const license = await this.client.license(db.get<Workspace>("workspace:" + ws)!.created_at);
@@ -515,47 +509,39 @@ export class PulseApp {
   private language(asked: unknown, lang: Language, strict = false) {
     return ask("workspace.language", { asked, lang, strict }, oneOf("en", "es"));
   }
-  /** Saved workspace settings, or the ones from the deployment. */
+  /** Installation URLs from the environment, plus the saved email preference. */
   private preferences(ws: string) {
     const { CORE_URL: core, VIBE_URL: vibe } = this.client.env;
-    const saved = this.db.get<Settings>("settings:" + ws) ?? ask("workspace.defaults", {
+    const defaults = ask("workspace.defaults", {
       core, core_parsed: urlFacts(core), vibe, vibe_parsed: urlFacts(vibe),
     }, settingsShape);
-    const filled = {
-      ...saved,
-      core_url: saved.core_url || endpoint(core) || "",
-      vibe_url: saved.vibe_url || endpoint(vibe) || "",
-    };
-    return ask("feeds.prefs", { settings: pack(filled) }, settingsShape);
+    const saved = this.db.get<{ email_notifications?: boolean }>("settings:" + ws);
+    return ask("feeds.prefs", {
+      settings: pack({ ...defaults, email_notifications: saved?.email_notifications === true }),
+    }, settingsShape);
   }
-  private settings(u: User, lang: Language, b?: Body, sid?: string) {
+  private settings(u: User, lang: Language, b?: Body) {
     const { db } = this;
     let settings = this.preferences(u.workspace_id);
-    let link: CoreLink | null = this.connection(u, sid) ?? null;
     if (b) {
       const saved = ask("workspace.settings", {
-        b: pack(b), link: pack(link), settings: pack(settings), core_url: urlFacts(b.core_url), vibe_url: urlFacts(b.vibe_url),
+        b: pack(b), settings: pack(settings),
       }, object({
         settings: settingsShape, preferred: maybe(oneOf("en", "es")),
-        link: nullable(object({ origin: str, token: str, bot_id: str })),
       }));
-      ({ settings, link } = saved);
+      ({ settings } = saved);
       if (saved.preferred) {
         lang = u.preferred_language = saved.preferred;
         db.put("user:" + u.email, u);
       }
-      // Keep credentials outside workspace settings and recovery snapshots.
-      if (link) db.put<CoreLink>("help-core:" + u.id, link);
-      else db.delete("help-core:" + u.id);
-      db.put("settings:" + u.workspace_id, settings);
+      db.put("settings:" + u.workspace_id, { email_notifications: settings.email_notifications });
     }
     return json({
       settings: ask("workspace.settings_view", {
-        settings: pack(settings), link: link && pack({ bot_id: link.bot_id }), lang, preferred: u.preferred_language,
+        settings: pack(settings), lang, preferred: u.preferred_language,
       }, object({
-        core_url: str, vibe_url: str, email_notifications: bool, help_connected: bool, trust_bot_id: str,
+        core_url: str, vibe_url: str, email_notifications: bool,
         locale: oneOf("en", "es"), preferred_language: maybe(oneOf("en", "es")),
-        external_sources_enabled: bool, external_sources: sourceShape,
       })),
     });
   }

@@ -70,7 +70,7 @@ test("the mocks deliver the answer they are given", t => {
   t.mock.restoreAll();
   altered(t, { "auth.live": "true" });
   assert.equal(ask("auth.live", {}, bool), true);
-  assert.equal(ask("workspace.linked", {}, bool), false);
+  assert.equal(ask("workspace.sso", {}, bool), false);
 });
 
 test("answers must match their shape exactly", t => {
@@ -101,12 +101,12 @@ test("facts keep JSON types and survive any text", () => {
 
 test("identifiers with slashes match in every escape form", () => {
   const origin = "https://core.example";
-  const parsed = pack({ origin, protocol: "https:", hostname: "core.example" });
   const saved = ask("workspace.settings", {
-    b: pack({ core_url: origin }), core_url: parsed, settings: pack({ core_url: origin, vibe_url: "", email_notifications: false }),
-    link: pack({ origin, token: "a/b", bot_id: "bot/1" }),
+    b: pack({ email_notifications: true, core_url: origin }),
+    settings: pack({ core_url: origin, vibe_url: "", email_notifications: false }),
   }, value => value);
-  assert.deepEqual(saved.link, { origin, token: "a/b", bot_id: "bot/1" });
+  assert.equal(saved.settings.email_notifications, true);
+  assert.equal(saved.settings.core_url, origin);
   const now = Date.now();
   const claims = aud => pack({ iss: origin, aud, exp: now / 1000 + 60, iat: now / 1000 });
   const token = aud => ask("sso.claims", {
@@ -167,27 +167,46 @@ test("a broken module never grants a license", async t => {
 
 test("one lost or altered answer refuses the request instead of weakening it", async t => {
   const db = storage(), requests = [];
-  const app = new PulseApp(db, { BLASTO_INVITE_CODES: "TEST" });
+  const core = "https://core.example", secret = "fixture-client-secret", password = "correct horse";
+  const live = new Set();
+  const account = {
+    sub: "user-1", email: "owner@pulse.example", core_role: "owner",
+    permissions: ["pulse:read", "pulse:research", "pulse:manage", "pulse:admin"],
+  };
+  const app = new PulseApp(db, { CORE_URL: core, CORE_SSO_URL: core, CORE_SSO_CLIENT_SECRET: secret });
   const call = async (method, path, body, token) => {
     const response = await app.fetch(new Request("https://pulse.example/api/" + path, {
       method, headers: token ? { Authorization: "Bearer " + token } : {}, body: body && JSON.stringify(body),
     }));
     return { status: response.status, text: await response.text() };
   };
-  const account = { email: "owner@pulse.example", password: "correct horse", invite_code: "TEST" };
-  const { token } = JSON.parse((await call("POST", "auth/setup", account)).text);
   const flags = Object.fromEntries(["risk_tiers", "approvals", "hard_caps", "audit", "undo", "scoped_leases",
     "secret_redaction", "kill_switch", "dry_run", "circuit_breakers"].map(name => [name, true]));
-  const mockFetch = () => t.mock.method(globalThis, "fetch", async url => {
+  const mockFetch = () => t.mock.method(globalThis, "fetch", async (url, init = {}) => {
     const path = new URL(url).pathname;
     requests.push(path);
+    if (path === "/token") {
+      const data = Object.fromEntries(new URLSearchParams(await new Response(init.body).text()));
+      if (data.username !== account.email || data.password !== password)
+        return Response.json({ error: "invalid_grant" }, { status: 400 });
+      const sid = "sid-" + live.size;
+      live.add(sid);
+      return Response.json({ sid, access_token: "unused" });
+    }
+    if (path === "/introspect") {
+      const data = Object.fromEntries(new URLSearchParams(await new Response(init.body).text()));
+      return Response.json(live.has(data.token)
+        ? { active: true, ...account, sid: data.token, app: "pulse", exp: Math.floor(Date.now() / 1000) + 600 }
+        : { active: false });
+    }
     if (path === "/api/capabilities") return Response.json({ api_version: "2026-12-22",
       capabilities: { trust_guardrails: { api_version: "v1", base: "/api/trust", ...flags } } });
     return Response.json({ api_version: "v1", ok: true, valid: true, policies: [{ access_token: "leaked" }] });
   });
   mockFetch();
-  const saved = await call("PATCH", "settings", { core_url: "https://core.example", core_token: "personal" }, token);
-  assert.equal(saved.status, 200);
+  const login = JSON.parse((await call("POST", "auth/login", { email: account.email, password })).text);
+  const token = login.token;
+  assert.equal(typeof token, "string");
   const lease = { action: "mail.send", bot_id: "b", task_id: "t", lease_token: "lease" };
   const plan = JSON.stringify({ call: { path: "dry-run", fields: ["action"], query: {}, body: {}, rule: "", csv: false } });
   const cases = [
@@ -202,7 +221,7 @@ test("one lost or altered answer refuses the request instead of weakening it", a
     // Errors never carry a success status.
     [{ "trust.plan": '{"error":{"status":200,"code":"unavailable"}}' }, "GET", "trust/caps"],
     [{ "route.problem": '{"status":200,"body":{"error":"fine"}}' }, "GET", "unknown"],
-    [{ "auth.start": '{"step":"login"}' }, "POST", "auth/login", account],
+    [{ "auth.start": '{"step":"login"}' }, "POST", "auth/login", { email: account.email, password }],
     [{ "auth.start": '{"step":"reset"}' }, "POST", "auth/reset-password", { token: "x", password: "correct horse" }],
     // An answer too deep to check is unreadable, not an internal error.
     [{ "route.gate": "[".repeat(50000) + "]".repeat(50000) }, "GET", "settings"],
