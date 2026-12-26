@@ -8,6 +8,8 @@ export interface ImportPart {
     conversation: boolean;
     pinned: boolean;
     company: boolean;
+    // One piece of a line that was too long for one call.
+    divided: boolean;
 }
 
 export interface ImportBatch {
@@ -22,7 +24,7 @@ export function importBatch(format: string, rows: ImportPart[], skipped: u32): s
 }
 
 export function prosePart(body: string, category: string, conversation: boolean): ImportPart {
-    return { content: body, category: category, conversation: conversation, pinned: false, company: false };
+    return { content: body, category: category, conversation: conversation, pinned: false, company: false, divided: false };
 }
 
 export function proseFormat(hint: string, file: string, value: string): string {
@@ -77,6 +79,14 @@ export function projectInstructions(row: Map<string, string>): string {
     return textOf(either(raw(row, "project_instructions"), either(raw(row, "instructions"), raw(row, "prompt_template"))));
 }
 
+// Fields of a large message that the host leaves out before it divides the
+// message. messageText reads the text first, so content and parts are only
+// another copy of it. The host tells which deciding fields hold a value.
+export function importOmitted(a: Map<string, string>): string {
+    const authored = yes(a, "role") || yes(a, "sender") || yes(a, "author");
+    return authored && yes(a, "text") ? texts(["content", "parts"]) : "[]";
+}
+
 // ChatGPT stores text in message.content.parts. Claude may include both
 // message.text and an equivalent array of text blocks. Read it just once.
 export function messageText(row: Map<string, string>): string {
@@ -119,12 +129,10 @@ export function conversationMessages(row: Map<string, string>, doc: string): Ite
 
 // How the host divides a large export. Each piece keeps the context fields of
 // the objects around it, because the rules above read them for every message.
-// A collection maps IDs to messages, so its members are independent. An
-// authored message with text keeps only that text, because messageText reads
-// the fallback fields as another copy of it.
+// A collection maps IDs to messages, so its members are independent.
 export function importBatches(): string {
     const context = "role|sender|author|type|content_type|scope|source_service|category|pinned";
-    return `{"bytes":38000,"rows":500,"collections":["mapping"],"authored":["role","sender","author"],"fallback":["content","parts"],"context":${texts(context.split("|"))}}`;
+    return `{"bytes":38000,"rows":500,"collections":["mapping"],"deciding":["role","sender","author","text"],"context":${texts(context.split("|"))}}`;
 }
 
 export function exportParts(hint: string, file: string, doc: string, continued: boolean): string {
@@ -154,7 +162,7 @@ export function exportParts(hint: string, file: string, doc: string, continued: 
             // Never accept an authored message as generic text to bypass
             // sender validation or the conversation learning phrase filter.
             if (body === "" || row.has("role") || row.has("author") || row.has("sender")) skipped += 1;
-            else found.push({ content: body, category: text(row, "category"), conversation: false,
+            else found.push({ content: body, category: text(row, "category"), conversation: false, divided: false,
                 pinned: format === "blasto" && yes(row, "pinned"),
                 company: format === "blasto" && (text(row, "scope") === "global" || !row.has("scope")
                     && (text(root, "scope") === "global" || !root.has("entries") && root.has("global_entries"))) });

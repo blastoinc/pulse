@@ -183,7 +183,7 @@ function* textBatches(text: string, limit = Infinity) {
 }
 
 const batching = () => constant("import.batches", object({
-  bytes: num, rows: num, context: list(str), collections: list(str), authored: list(str), fallback: list(str),
+  bytes: num, rows: num, context: list(str), collections: list(str), deciding: list(str),
 }));
 
 // The rules also bound how many entries one call may hold, at any depth, so
@@ -203,7 +203,7 @@ function weightOf(value: unknown, share: number, depth = 0): number {
 // that give a message its meaning, like its author, go with each piece. All
 // other content is sent exactly once, so no memory shows up twice.
 function* jsonBatches(data: unknown, limit = batching().bytes, collection = false, depth = 0): Generator<unknown> {
-  const { bytes, rows, context, collections, authored, fallback } = batching();
+  const { bytes, rows, context, collections, deciding } = batching();
   const weigh = (value: unknown) => weightOf(value, bytes / rows);
   if (depth > 32 || limit < 2048) refuse("large");
   const fields = data && typeof data === "object" && !Array.isArray(data) ? Object.entries(data) : [];
@@ -216,11 +216,15 @@ function* jsonBatches(data: unknown, limit = batching().bytes, collection = fals
     return;
   }
   if (!data || typeof data !== "object") refuse("large");
-  const single = !collection && fields.some(([key]) => authored.includes(key))
-    && fields.some(([key, value]) => key === "text" && typeof value === "string" && value);
-  if (single && fields.some(([key]) => fallback.includes(key))) {
-    yield* jsonBatches(Object.fromEntries(fields.filter(([key]) => !fallback.includes(key))), limit, false, depth + 1);
-    return;
+  // The rules say which fields only repeat another one.
+  if (!collection && !Array.isArray(data)) {
+    const omitted = ask("import.omitted", Object.fromEntries(fields.filter(([key]) => deciding.includes(key))
+      .map(([key, value]) => [key, !!value])), list(str));
+    const kept = fields.filter(([key]) => !omitted.includes(key));
+    if (kept.length < fields.length) {
+      yield* jsonBatches(Object.fromEntries(kept), limit, false, depth + 1);
+      return;
+    }
   }
   // Two brackets around the piece, and a comma after each part of it.
   if (Array.isArray(data)) {
@@ -299,33 +303,38 @@ const maxUnits = 900;
 const unitsOf = (text: string) => (text.match(/[\n.!?]/g)?.length ?? 0) + 1;
 function* statements(content: string) {
   if (unitsOf(content) <= maxUnits) {
-    yield content;
+    yield { content, divided: false };
     return;
   }
   const text = content.replace(/\r\n?/g, "\n"), mark = /[\n.!?]/g;
   const shape = object({ value: str, inside: bool, tail: str });
-  let inside = false;
+  let inside = false, open = false;
   for (let start = 0, end; start < text.length; start = end) {
-    mark.lastIndex = start;
-    let last = start;
-    for (let i = 1; i < maxUnits && last < text.length; i++) last = mark.exec(text) ? mark.lastIndex : text.length;
-    end = last;
-    if (last < text.length) {
-      const window = text.slice(start, last), line = window.lastIndexOf("\n") + 1;
-      const sentence = line ? 0 : [...window.matchAll(/[.!?](?=\s)/g)].at(-1)?.index;
-      const next = line || sentence !== undefined ? 0 : text.slice(last - 1).search(/\n|[.!?](?=\s)/);
-      end = line ? start + line : sentence !== undefined ? start + sentence + 1 : next < 0 ? text.length : last + next;
+    mark.lastIndex = end = start;
+    for (let i = 1; i < maxUnits && end < text.length; i++) end = mark.exec(text) ? mark.lastIndex : text.length;
+    const first = text.indexOf("\n", start) + 1 || text.length;
+    const last = text.lastIndexOf("\n", end - 1) + 1;
+    const middle = open;
+    open = false;
+    // Finish a divided line on its own, so the lines after it stay whole.
+    if (middle && first <= end) end = first;
+    else if (end < text.length && last > start) end = last;
+    else if (end < text.length) {
+      const sentences = [...text.slice(start, end).matchAll(/[.!?](?=\s)/g)];
+      const next = text.slice(end - 1).search(/\n|[.!?](?=\s)/);
+      end = sentences.length ? start + sentences.at(-1)!.index + 1 : next < 0 ? text.length : end + next;
+      open = end < first;
     }
     const frame: Answer<typeof shape> =
       ask("import.frame", { value: text.slice(start, end), more: false, inside, tail: "" }, shape);
     inside = frame.inside;
-    if (frame.value) yield frame.value;
+    if (frame.value) yield { content: frame.value, divided: middle || open };
   }
 }
 
 const category = oneOf("background", "interest", "preference", "convention", "project_learning", "goal");
 const formatName = oneOf("chatgpt_export", "chatgpt_memory", "claude", "cursor", "blasto", "text", "markdown", "json");
-const part = object({ content: str, category: str, conversation: bool, pinned: bool, company: bool });
+const part = object({ content: str, category: str, conversation: bool, pinned: bool, company: bool, divided: bool });
 const parsed = object({ format_detected: formatName, skipped: num, parts: list(part) });
 const prepared = object({
   content: str, category, confidence: num, pinned: bool, company: bool, redacted: bool, dropped: bool, contact: bool,
@@ -416,8 +425,8 @@ export async function makePreview(body: Body, user: string, scope: string, admin
       if (!known) format = result.format_detected;
       known ||= result.parts.length > 0;
       skipped += result.skipped;
-      for (const whole of result.parts) for (const content of statements(whole.content)) {
-        const row = { ...whole, content }, units = unitsOf(content), n = bytesOf(row);
+      for (const whole of result.parts) for (const piece of statements(whole.content)) {
+        const row = { ...whole, ...piece }, units = unitsOf(piece.content), n = bytesOf(row);
         if (waiting.length >= 100 || lines + units > maxUnits || weight + n > 200000) review();
         waiting.push(row);
         lines += units;

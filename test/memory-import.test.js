@@ -472,6 +472,11 @@ test("one long text in an export is divided, and a message with two copies is re
     assert.deepEqual(rows(chat), liked.map(text => ["interest", text]));
   }
 
+  // The end of a divided line is still read as sentences, and the lines after it stay whole.
+  const rules = Array.from({ length: 930 }, (_, i) => "Rule " + i + ".");
+  const divided = await api(preview, { text: JSON.stringify({ content: rules.join(" ") + "\nUse tabs. Never spaces." }) });
+  assert.deepEqual(contents(divided), [...rules, "Use tabs. Never spaces."]);
+
   // A private key stays hidden where the text is divided inside it.
   const key = "-----BEGIN PRIVATE KEY-----\n" + "c2VjcmV0\n".repeat(50) + "-----END PRIVATE KEY-----";
   const lines = [...statements.slice(0, 880), key, ...statements.slice(880)].join("\n");

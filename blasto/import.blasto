@@ -4,7 +4,7 @@ import { array, clock, crowded, cut, failed, fault, flag, isText, list, members,
 import { clean, digits, longer } from "./text.blasto";
 import { contextCategory, memoryRoot } from "./memory.blasto";
 import { digit, letter, maskBlocks, redactContext, space } from "./redaction.blasto";
-import { importBatches, importFormats, ImportPart } from "./import-formats.blasto";
+import { importBatches, importFormats, importOmitted, ImportPart } from "./import-formats.blasto";
 
 export function invalidImport(): string {
     return fault(400, "INVALID_IMPORT");
@@ -221,7 +221,7 @@ export function prepareParts(a: Map<string, string>): string {
             const line = memoryLine(cut(data, start, i));
             start = i;
             if (line === "" || line.startsWith("#")) continue;
-            const split = part.conversation || longer(line, 500);
+            const split = part.conversation || part.divided || longer(line, 500);
             const bytes = Bytes.fromString(line);
             let at: u32 = 0;
             let pos: u32 = 0;
@@ -353,6 +353,7 @@ export function importOps(op: string, a: Map<string, string>): string {
         "import.transport" => text(a, "path") === memoryRoot() + "/import/preview" ? "22020096" : "16777216",
         "import.limits" => "{\"transport\":22020096,\"json\":6295552}",
         "import.batches" => importBatches(),
+        "import.omitted" => importOmitted(a),
         "import.invalid" => invalidImport(),
         "import.large" => fault(413, "IMPORT_TOO_LARGE"),
         "import.archiveInvalid" => fault(400, "IMPORT_ARCHIVE_INVALID"),
