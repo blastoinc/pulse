@@ -173,7 +173,7 @@ export class MigrationEngine {
     );
   }
   // Durable Objects use SQLite transactionSync. Synchronous test adapters undo a failed batch.
-  private commit(changes: Changes) {
+  commit(changes: Changes) {
     const apply = () => {
       for (const [k, v] of changes)
         v === undefined ? this.db.delete(k) : this.db.put(k, v);

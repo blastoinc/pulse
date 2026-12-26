@@ -73,11 +73,11 @@ test("context is private, same-origin and versioned independently of the origina
   assert.deepEqual(start.capabilities, contract.capabilities);
   for (const name of ["system_context", "context_global", "memory_clear", "memory_export", "memory_import", "clear_epoch"]) {
     assert.ok(start.capabilities.includes(name), name);
-    assert.equal(discovery.capabilities[name], name !== "memory_import");
+    assert.equal(discovery.capabilities[name], true);
   }
   for (const name of ["learn", "settings", "sync", "clear", "export", "import", "global"])
     await owner.api("/" + name, "PATCH", { active: true }, 404);
-  await owner.api("/import/preview", "POST", {}, 404);
+  await owner.api("/import/preview", "POST", {}, 400);
   await owner.api("/import/commit", "POST", {}, 404);
 });
 
@@ -120,9 +120,9 @@ test("members and viewers cannot mutate company data or settings through any act
   const { account, owner } = await fixture();
   const incoming = { org_id: "default", global_entries: [company] };
   await owner.api("/sync", "POST", incoming);
+  const members = [await account("member"), await account("viewer")];
   const before = await owner.api("?scope=global");
-  for (const role of ["member", "viewer"]) {
-    const { api } = await account(role);
+  for (const { api } of members) {
     for (const [path, method, body] of [
       ["/learn", "POST", { scope: "global", entry: company }],
       ["/unscoped?scope=global", "PATCH", { required: true }],

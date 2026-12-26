@@ -3,6 +3,7 @@
 import {
   ask, bool, constant, list, mapOf, maybe, nullable, num, object, oneOf, str, urlFacts, yes, type Answer,
 } from "./blasto-runtime.ts";
+import { expireImports, importSelection, makePreview, storePreview, summary } from "./memory-import.ts";
 import { RulesFailure } from "./failure.ts";
 import { digest, id, type Body, type Config, type User } from "./types.ts";
 import { translate } from "./i18n/catalog.ts";
@@ -50,15 +51,22 @@ const snapshot = object({
   global_entries: maybe(oneOf("global_entries")), global_clear_epoch: maybe(num), global_cleared_at: maybe(nullable(str)),
 });
 const report = object({ peer, ok: bool, unsupported: bool });
-const response = object({
+const responseFields = {
   api_version: oneOf("2026-12-22"), scope, service: oneOf("pulse"), ok: yes, capabilities: list(str),
   revision: num, global_revision: num, can_edit_global: bool, auto_learn: bool, global_auto_learn: bool,
   clear_epoch: num, global_clear_epoch: num, cleared_at: nullable(str), global_cleared_at: nullable(str),
   entries: maybe(oneOf("entries")), entry: maybe(entry), learned: maybe(oneOf("changes")), approved: maybe(oneOf("changes")),
   next_cursor: maybe(nullable(str)),
   forgotten: maybe(yes), merged_count: maybe(num), cleared_count: maybe(num), peers: maybe(peers), peer_auth: maybe(auth),
-  global_entries: maybe(oneOf("global_entries")), user_ref: maybe(str), org_id: maybe(oneOf("default")),
+  multi_user: maybe(bool), global_entries: maybe(oneOf("global_entries")), user_ref: maybe(str), org_id: maybe(oneOf("default")),
   results: maybe(list(report)), peer_status: maybe(mapOf(report)), unsupported_scopes: maybe(list(oneOf("global"))),
+};
+const response = object(responseFields);
+const previewResponse = object({
+  ...responseFields, ...summary, expires_at: str, items: oneOf("items"), candidates: oneOf("candidates"),
+});
+const commitResponse = object({
+  ...responseFields, imported_count: num, merged_count: num, skipped_count: num, peers: mapOf(report), results: list(report),
 });
 
 const connections = "system_context_peers:default";
@@ -108,9 +116,9 @@ function inspect(body: Body) {
 }
 
 /** Puts the lists that an answer names in their fields. */
-function filled<T extends object>(answer: T, lists: Record<string, Entry[]>) {
+function filled<T extends object>(answer: T, lists: Record<string, object[]>) {
   return Object.fromEntries(Object.entries(answer).map(([key, value]) =>
-    ["entries", "global_entries", "learned", "approved"].includes(key) ? [key, lists[value as string]] : [key, value]));
+    ["entries", "global_entries", "learned", "approved", "items", "candidates"].includes(key) ? [key, lists[value as string]] : [key, value]));
 }
 
 function configuration(db: SyncKvStorage, env: Config, body: Body = {}) {
@@ -257,7 +265,7 @@ class Tier {
     flush();
     return replaced;
   }
-  save(db: SyncKvStorage) {
+  save(db: Pick<SyncKvStorage, "put">) {
     if (this.dirty && this.key) db.put(this.key, this.state);
   }
   visible(action: string, admin = false, query: Body = {}, peer = false, stored = this.state.entries) {
@@ -274,6 +282,8 @@ function stores(db: SyncKvStorage, user: string) {
   return { user: new Tier(db, "user", user), global: new Tier(db, "global", user) };
 }
 type Stores = ReturnType<typeof stores>;
+/** Applies all writes of one step, or none of them. */
+type Save = (work: (store: Pick<SyncKvStorage, "put" | "delete">) => void) => void;
 
 export function contextEntries(db: SyncKvStorage, user: User) {
   const tiers = stores(db, user.id);
@@ -398,18 +408,36 @@ export async function autoLearn(db: SyncKvStorage, user: User, event: {
 export async function systemContext(
   db: SyncKvStorage, user: User | undefined, action: string, key: string,
   url: URL, body: Body, lang: Language, env: Config,
-  policy: { headers: Record<string, string>; markdown: Record<string, string> },
+  policy: { headers: Record<string, string>; markdown: Record<string, string> }, save: Save,
 ) {
   const query = Object.fromEntries(url.searchParams);
   const peer = !user;
-  const { head, counts } = inspect(body);
+  // Keep upload bytes and submitted edits out of the routing and peer rules.
+  const importing = action === "preview" || action === "commit";
+  const { head, counts } = inspect(importing ? { scope: body.scope, sync: body.sync } : body);
   const request = ask("memory.plan", { action, role: user?.role, peer, query, body: head, counts }, plan);
   const who = account(db, user, body, request.delegate);
   const providers = configuration(db, env, action === "settings" ? body : {});
   let tiers = stores(db, who.id);
   const selected = request.scope === "global" ? tiers.global : tiers.user;
   const now = new Date().toISOString();
+  let preview: Awaited<ReturnType<typeof makePreview>> | undefined;
+  let commit: ReturnType<typeof importSelection> | undefined;
+  let merged = 0;
+  if (importing || action === "list") expireImports(db);
   switch (action) {
+    case "preview": {
+      const matchKey = (row: { category: string; content: string }) => row.category + ":" + fold(row.content);
+      const matches = new Map(selected.state.entries.map(row => [matchKey(row), row]));
+      preview = await makePreview(body, who.id, selected.scope, request.admin, row => matches.get(matchKey(row)));
+      break;
+    }
+    case "commit": {
+      commit = importSelection(db, who.id, selected.scope, body);
+      merged = selected.write("learn", commit.entries.map(item => ({ item })), who.actor, now, { explicit: true })
+        .filter(old => old?.active).length;
+      break;
+    }
     case "learn": {
       const rows = (body.entries ?? []) as Body[];
       const first = body.entry ? [body.entry as Body] : rows.length ? [] : [body];
@@ -447,12 +475,16 @@ export async function systemContext(
       ? tiers.global.visible(action, request.admin, query, peer, page?.global) : [];
     const personal = request.show_entries && request.personal
       ? tiers.user.visible(action, request.admin, query, peer, page?.user) : [];
-    const answer = ask("memory.response", {
+    const facts = {
       action, ...request, user: tiers.user.meta(), global: tiers.global.meta(), ref: who.ref,
       entry: changes[0], changed: changes.length, results, peers: providers.peers, auth: providers.auth, next: page?.next,
-    }, response);
+      users: action === "list" ? Array.from(db.list({ prefix: "user:", limit: 2 })).length : undefined,
+      preview: preview?.preview, merged, skipped: commit?.skipped,
+    };
+    const answer = preview ? ask("memory.response", facts, previewResponse)
+      : commit ? ask("memory.response", facts, commitResponse) : ask("memory.response", facts, response);
     const entries = action === "sync" ? personal : [...shared, ...personal];
-    return { entries, answer: filled(answer, { entries, global_entries: shared, changes }) };
+    return { entries, answer: filled(answer, { entries, global_entries: shared, changes, ...preview?.lists }) };
   };
   let result = view();
   if (request.markdown) {
@@ -466,8 +498,14 @@ export async function systemContext(
     });
     return new Response(blocks.filter(Boolean).join("\n\n") + "\n", { headers: { ...policy.headers, ...policy.markdown } });
   }
-  tiers.user.save(db);
-  tiers.global.save(db);
+  // An import uses up its review in the same transaction, so nobody can save it
+  // twice, not even after a crash between the two writes.
+  save(store => {
+    tiers.user.save(store);
+    tiers.global.save(store);
+    if (preview) storePreview(store, preview.key, preview.record);
+    if (commit) storePreview(store, commit.key);
+  });
   if (request.save_peers) {
     db.put(connections, providers.peers);
     db.put(vault, providers.tokens);

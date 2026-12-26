@@ -91,7 +91,7 @@ export function tokenEnd(data: bytes, start: u32): u32 {
 }
 
 export function tokenPrefixes(): Items {
-    return { all: "sk-|sk_|rk_live_|rk_test_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xoxb-|xoxa-|xoxp-|xoxr-|xoxs-|aiza".split("|") };
+    return { all: "sk-|sk_|rk_live_|rk_test_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xoxb-|xoxa-|xoxp-|xoxr-|xoxs-|xoxc-|xoxd-|xoxe-|xapp-|aiza".split("|") };
 }
 
 export function credentials(data: bytes, start: u32): u32 {
@@ -115,7 +115,7 @@ export function credentials(data: bytes, start: u32): u32 {
     if (name.length < 3) return 0;
     if (name === "api" && begins(data, skipSpaces(data, i), "key")) {
         i = skipSpaces(data, i) + 3;
-    } else if (!credentialName(name) && !"accesskey|accesskeyid|secretaccesskey|passwd|credential|credentials".split("|")
+    } else if (!credentialName(name) && !"accesskey|accesskeyid|secretaccesskey|awssecretaccesskey|passwd|pwd|credential|credentials".split("|")
         .includes(name.replaceAll("_", "").replaceAll("-", ""))) return 0;
 
     if (i < data.length && quoted(data[i])) i += 1;

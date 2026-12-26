@@ -1,6 +1,8 @@
 import { createServer } from "node:http";
 import { Buffer } from "node:buffer";
 import process from "node:process";
+import { ask, num } from "./blasto-runtime.ts";
+import { RulesFailure } from "./failure.ts";
 import { smtp } from "./adapters/email.ts";
 import { disk, s3 } from "./adapters/object-storage.ts";
 import { postgres, PostgresConflict, sqlite } from "./adapters/storage.ts";
@@ -61,11 +63,16 @@ async function start() {
         res.writeHead(400);
         return res.end();
       }
+      // Only large uploads need to check for a larger transport allowance.
+      const defaultLimit = 16 * 1024 * 1024;
+      let limit = defaultLimit;
       const chunks: Uint8Array[] = [];
       let length = 0;
       for await (const chunk of req) {
         length += chunk.length;
-        if (length > 16777216) {
+        if (length > limit && limit === defaultLimit)
+          limit = ask("import.transport", { path: new URL(req.url, "http://" + host).pathname }, num);
+        if (length > limit) {
           res.writeHead(413);
           return res.end();
         }
@@ -84,8 +91,8 @@ async function start() {
         ...(cookies.length ? { "set-cookie": cookies } : {}),
       });
       res.end(body);
-    } catch {
-      res.writeHead(500);
+    } catch (error) {
+      res.writeHead(error instanceof RulesFailure ? 503 : 500);
       res.end();
     }
   });

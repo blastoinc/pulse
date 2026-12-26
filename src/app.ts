@@ -1,3 +1,4 @@
+import { readImport } from "./memory-import.ts";
 import { contextEntries, contextPeer, systemContext } from "./system-context.ts";
 import {
   ask, bool, constant, copy, either, errorStatus, flags, list as listOf, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts, yes,
@@ -66,7 +67,7 @@ const target = object({
   kind: str, key: str, sub: str, body: bool, write: bool, report: bool,
   action: oneOf(
     "memory.list", "memory.export", "memory.learn", "memory.settings", "memory.clear", "memory.sync",
-    "memory.approve", "memory.forget", "memory.pin", "memory.edit", "memory.reserved", "memory.missing",
+    "memory.approve", "memory.forget", "memory.pin", "memory.edit", "memory.preview", "memory.commit", "memory.missing",
     "preflight", "icon", "asset", "page", "bootstrap", "health", "capabilities",
     "sso.login", "sso.callback", "sso.logout", "sso.missing",
     "waitlist", "auth.setup", "auth.register", "auth.login", "auth.logout", "auth.forgot-password", "auth.reset-password",
@@ -278,7 +279,7 @@ export class PulseApp {
       return response;
     }
     if (kind === "memory" && await contextPeer(db, req, action, b))
-      return systemContext(db, undefined, action.slice("memory.".length), key, url, b, lang, env, policy());
+      return this.memory(undefined, at, url, b, lang);
     const u = await this.auth.current(req);
     const sso = !!coreOrigin(env);
     if (action === "session")
@@ -304,7 +305,11 @@ export class PulseApp {
         401,
       );
     }
-    if (kind === "memory") return systemContext(db, u, action.slice("memory.".length), key, url, b, lang, env, policy());
+    if (kind === "memory") {
+      // File uploads are read only after the session and viewer checks.
+      const input = action === "memory.preview" ? await readImport(req) : b;
+      return this.memory(u, at, url, input, lang);
+    }
     if (action.startsWith("recovery.")) return this.recovery(u, action, b);
     const ws = u.workspace_id;
     const project = (key: string, need: "read" | "edit" | "own" = "read") => {
@@ -521,6 +526,16 @@ export class PulseApp {
       }
     }
     throw missing();
+  }
+  private memory(u: User | undefined, { action, key }: Target, url: URL, b: Body, lang: Language) {
+    return systemContext(this.db, u, action.slice("memory.".length), key, url, b, lang, this.client.env, policy(), work => {
+      const changes = new Map<string, unknown>();
+      work({
+        put: (name: string, value: unknown) => { changes.set(name, value); },
+        delete: (name: string) => changes.set(name, undefined) && true,
+      });
+      if (changes.size) this.engine.commit(changes);
+    });
   }
   private async recovery(u: User, action: string, b: Body) {
     const { engine } = this;

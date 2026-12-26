@@ -1,5 +1,6 @@
 import { quickJumpStyle, switcherList, switcherUI } from "./ui.switcher.ts";
 import { headerStyle, style } from "./ui.style.ts";
+import { memoryStyle, memoryUI } from "./ui.memory.ts";
 // Generated from src/blasto-ui by scripts/sync-ui.js.
 import ui from "./blasto-ui.json" with { type: "json" };
 import { catalogs, messageFor, translate } from "./i18n/catalog.ts";
@@ -151,9 +152,10 @@ const appScript = String.raw`
         lang = localStorage.locale = normalize(event.target.value);
         syncLanguage();
         // Keep unsaved form values while replacing translated markup.
+        // The memory panel reloads its own scoped controls, including file and token fields.
         const controls = () => [
           ...(main.querySelectorAll?.("input, select, textarea") ?? []),
-        ];
+        ].filter(field => !field.closest?.("#memoryPanel"));
         const previous = controls();
         const unsaved = BlastoUI.hasUnsavedChanges();
         if (!user) {
@@ -393,16 +395,17 @@ const appScript = String.raw`
           BlastoUI.initTheme({ profilePreference: profile.theme_preference });
       }
       async function api(path, data, method = data ? "POST" : "GET", download = false) {
+        const multipart = typeof FormData !== "undefined" && data instanceof FormData;
         const response = await fetch("/api/" + path, {
           method,
           headers: {
             "Accept-Language": lang,
-            "Content-Type": "application/json",
+            ...(!multipart && { "Content-Type": "application/json" }),
             ...(user && (path === "help/ask" || path === "settings" || path === "profile/theme" || path.startsWith("trust/")
               || /^(research|opportunities|worksheets|context)\b/.test(path))
               ? { "X-Pulse-User": user.id } : {}),
           },
-          body: data ? JSON.stringify(data) : undefined,
+          body: multipart ? data : data ? JSON.stringify(data) : undefined,
         });
         if (download && response.ok) return response.blob();
         const result = await response.json();
@@ -413,6 +416,7 @@ const appScript = String.raw`
         }
         return result;
       }
+      ${memoryUI}
       function loginAlertBody(message) {
         return '<svg class="login-alert-icon" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">' +
           '<circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="2.6"/>' +
@@ -847,6 +851,9 @@ const appScript = String.raw`
           "</h1>" +
           '<article class="card"><h2>' + t("appearance") + "</h2><p>" + t("appearanceHint") +
           "</p>" + themeControl() + "</article>" +
+          '<article class="card" id="memoryPanel" aria-labelledby="memoryTitle"><h2 id="memoryTitle">' +
+          t("memory.title") + '</h2><div id="memoryView"></div><div id="memoryStatus" role="status"></div>' +
+          '<dialog id="memoryDialog" aria-labelledby="memoryDialogTitle"></dialog></article>' +
           '<div class="grid"><div><article class="card"><h2>' +
           t("connections") +
           '</h2><form id="settings">' +
@@ -879,6 +886,7 @@ const appScript = String.raw`
           btn(t("logout"), "logout") +
           "</aside></div>";
         BlastoUI.syncThemeControls();
+        await memoryPanel();
       }
       function opportunityList(run) {
         main.innerHTML =
@@ -1305,7 +1313,7 @@ const appScript = String.raw`
 `;
 
 /** Files that a browser may keep, by name. blasto/delivery.blasto lists the same names. */
-export const pageFiles = { "app.css": ui.css + "\n" + style + quickJumpStyle, "kit.js": ui.js, "app.js": appScript };
+export const pageFiles = { "app.css": ui.css + "\n" + style + memoryStyle + quickJumpStyle, "kit.js": ui.js, "app.js": appScript };
 export type PageFile = keyof typeof pageFiles;
 
 export function billing(lang: Language, renewUrl: string, nonce: string, preferred?: Language, signedIn = false, switcherPayload: unknown = null) {

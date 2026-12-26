@@ -23,6 +23,8 @@ test("redaction preserves surrounding text and handles repeated and incomplete c
   assert.equal(scrub("Árbol 🍎 / client_secret='one two', 123-45-6789 / listo"), "Árbol 🍎 / [REDACTED], [REDACTED] / listo");
   assert.equal(scrub("private_key: -----BEGIN PRIVATE KEY-----\nsynthetic"), mask);
   assert.equal(scrub("Authorization: Bearer\tsynthetic"), mask);
+  for (const token of ["xoxe-example123", "xoxc-example123", "xapp-example123", "AWS_SECRET_ACCESS_KEY=example", "pwd: example"])
+    assert.equal(scrub(token), mask);
   assert.equal(scrub("gho_example123, xoxp-example123"), mask + ", " + mask);
   assert.equal(scrub("Bearer\u00a0synthetic"), mask);
   assert.equal(scrub("José@mañana.example", true), mask);

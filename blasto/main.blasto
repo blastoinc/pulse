@@ -1,3 +1,4 @@
+import { importOps, importCategory, usefulMemory } from "./import.blasto";
 import { memoryOps, systemContextRoute, contextSource, contextNewer, globalContextAdmin, contextTopic } from "./memory.blasto";
 import { redactionOps } from "./redaction.blasto";
 import { route, recovery, migration, health, features, routeOps } from "./routes.blasto";
@@ -20,6 +21,14 @@ import { turnstileOps } from "./turnstile.blasto";
 import { workspaceOps } from "./workspace.blasto";
 import { profiles, score, verdict, completion, rank, artifact } from "./scoring.blasto";
 
+test(systemContextRoute("POST", "/api/context/system/import/preview") === "preview");
+test(systemContextRoute("POST", "/api/context/system/import/commit") === "commit");
+test(systemContextRoute("PATCH", "/api/context/system/import/commit") === "missing");
+test(importCategory("my name is amy", true) === "background");
+test(importCategory("we use utc", true) === "convention");
+test(importCategory("translate this", true) === "");
+test(usefulMemory("My card number: [REDACTED]") === false);
+test(usefulMemory("Ask finance about [REDACTED]") === true);
 test(systemContextRoute("POST", "/api/context/system/global/approve") === "approve");
 test(systemContextRoute("POST", "/api/context/system/global/pin") === "missing");
 test(systemContextRoute("POST", "/api/context/system/example/pin") === "pin");
@@ -41,6 +50,33 @@ test(answer("memory.reply", "{\"body\":\"{\\\"ok\\\":true,\\\"next_cursor\\\":\\
 test(answer("memory.reply", "{\"body\":\"{\\\"ok\\\":true,\\\"next_cursor\\\":\\\"6\\\"}\",\"scope\":\"\\\"user\\\"\",\"round\":\"100\"}").includes("\"ok\":false") === true);
 test(answer("route.body", "{\"kind\":\"\\\"memory\\\"\",\"action\":\"\\\"memory.sync\\\"\",\"length\":\"3000000\",\"valid\":\"true\"}") === "true");
 test(answer("route.body", "{\"kind\":\"\\\"memory\\\"\",\"action\":\"\\\"memory.learn\\\"\",\"length\":\"3000000\",\"valid\":\"true\"}") === "!413 Request too large");
+test(answer("import.archive", "{\"found\":\"true\",\"disk\":\"0\",\"here\":\"2\",\"count\":\"2\",\"start\":\"10\",\"size\":\"90\",\"end\":\"100\"}") === "{\"count\":2}");
+test(answer("import.archive", "{\"found\":\"false\",\"disk\":\"0\",\"here\":\"2\",\"count\":\"2\",\"start\":\"10\",\"size\":\"90\",\"end\":\"100\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.archive", "{\"found\":\"true\",\"disk\":\"1\",\"here\":\"2\",\"count\":\"2\",\"start\":\"10\",\"size\":\"90\",\"end\":\"100\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.archive", "{\"found\":\"true\",\"disk\":\"0\",\"here\":\"3\",\"count\":\"2\",\"start\":\"10\",\"size\":\"90\",\"end\":\"100\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.archive", "{\"found\":\"true\",\"disk\":\"0\",\"here\":\"2\",\"count\":\"2\",\"start\":\"10\",\"size\":\"91\",\"end\":\"100\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.archive", "{\"found\":\"true\",\"disk\":\"0\",\"here\":\"2001\",\"count\":\"2001\",\"start\":\"10\",\"size\":\"90\",\"end\":\"100\"}") === "!413 IMPORT_TOO_LARGE");
+test(answer("import.archive", "{}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.members", "{\"members\":\"[{\\\"signature\\\":33639248,\\\"disk\\\":0,\\\"size\\\":5,\\\"next\\\":100,\\\"name\\\":\\\"a/.cursorrules\\\"}]\",\"end\":\"100\",\"expanded\":\"1\",\"last\":\"true\"}") === "{\"read\":[true],\"total\":6}");
+test(answer("import.members", "{\"members\":\"[{\\\"signature\\\":33639248,\\\"disk\\\":0,\\\"size\\\":5,\\\"next\\\":100,\\\"name\\\":\\\"../.cursorrules\\\"}]\",\"end\":\"100\",\"expanded\":\"0\",\"last\":\"true\"}") === "{\"read\":[false],\"total\":5}");
+test(answer("import.members", "{\"members\":\"[{\\\"signature\\\":33639248,\\\"disk\\\":0,\\\"size\\\":5,\\\"next\\\":99,\\\"name\\\":\\\"a/.cursorrules\\\"}]\",\"end\":\"100\",\"last\":\"true\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.members", "{\"members\":\"[{\\\"signature\\\":33639248,\\\"disk\\\":0,\\\"size\\\":5,\\\"next\\\":101,\\\"name\\\":\\\"a/.cursorrules\\\"}]\",\"end\":\"100\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.members", "{\"members\":\"[{\\\"signature\\\":33639248,\\\"disk\\\":0,\\\"size\\\":5,\\\"next\\\":100,\\\"name\\\":\\\"x.zip\\\"}]\",\"end\":\"100\",\"last\":\"true\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.members", "{\"members\":\"[{\\\"signature\\\":33639248,\\\"disk\\\":0,\\\"size\\\":5,\\\"next\\\":100,\\\"name\\\":\\\"a/.cursorrules\\\"}]\",\"end\":\"100\",\"expanded\":\"52428796\",\"last\":\"true\"}") === "!413 IMPORT_TOO_LARGE");
+test(answer("import.locals", "{\"start\":\"50\",\"members\":\"[{\\\"signature\\\":67324752,\\\"flags\\\":8,\\\"method\\\":8,\\\"local_method\\\":8,\\\"same\\\":true,\\\"stop\\\":50}]\"}") === "true");
+test(answer("import.locals", "{\"start\":\"50\",\"members\":\"[{\\\"signature\\\":67324752,\\\"flags\\\":1,\\\"method\\\":8,\\\"local_method\\\":8,\\\"same\\\":true,\\\"stop\\\":50}]\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.locals", "{\"start\":\"50\",\"members\":\"[{\\\"signature\\\":67324752,\\\"flags\\\":8,\\\"method\\\":8,\\\"local_method\\\":0,\\\"same\\\":true,\\\"stop\\\":50}]\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.locals", "{\"start\":\"50\",\"members\":\"[{\\\"signature\\\":67324752,\\\"flags\\\":8,\\\"method\\\":12,\\\"local_method\\\":12,\\\"same\\\":true,\\\"stop\\\":50}]\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.locals", "{\"start\":\"50\",\"members\":\"[{\\\"signature\\\":67324752,\\\"flags\\\":8,\\\"method\\\":8,\\\"local_method\\\":8,\\\"same\\\":false,\\\"stop\\\":50}]\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.locals", "{\"start\":\"50\",\"members\":\"[{\\\"signature\\\":67324752,\\\"flags\\\":8,\\\"method\\\":8,\\\"local_method\\\":8,\\\"same\\\":true,\\\"stop\\\":51}]\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.locals", "{\"start\":\"50\",\"members\":\"[{\\\"signature\\\":0,\\\"flags\\\":8,\\\"method\\\":8,\\\"local_method\\\":8,\\\"same\\\":true,\\\"stop\\\":50}]\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.locals", "{\"start\":\"50\",\"members\":\"[{}]\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.contents", "{\"members\":\"[{\\\"size\\\":4,\\\"length\\\":4,\\\"checksum\\\":7,\\\"actual\\\":7,\\\"head\\\":\\\"1 2 3 4\\\"}]\"}") === "true");
+test(answer("import.contents", "{\"members\":\"[{\\\"size\\\":4,\\\"length\\\":3,\\\"checksum\\\":7,\\\"actual\\\":7,\\\"head\\\":\\\"1 2 3 4\\\"}]\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.contents", "{\"members\":\"[{\\\"size\\\":4,\\\"length\\\":4,\\\"checksum\\\":7,\\\"actual\\\":8,\\\"head\\\":\\\"1 2 3 4\\\"}]\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.contents", "{\"members\":\"[{\\\"size\\\":4,\\\"length\\\":4,\\\"checksum\\\":7,\\\"actual\\\":7,\\\"head\\\":\\\"80 75 3 4\\\"}]\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.contents", "{\"members\":\"[{}]\"}") === "!400 IMPORT_ARCHIVE_INVALID");
+test(answer("import.summary", "{\"statuses\":\"[]\"}") === "!400 INVALID_IMPORT");
 test(contextSource("command-center-desktop") === true);
 test(contextSource("unknown") === false);
 test(globalContextAdmin(members("{\"role\":\"owner\"}")) === true);
@@ -301,6 +337,7 @@ function answer(op: string, input: string): string {
             "language" => languageOps(op, a),
             "license" => licenseOps(op, a),
             "memory" => memoryOps(op, a),
+            "import" => importOps(op, a),
             "redaction" => redactionOps(op, a),
             "origin" => originOps(op, a),
             "feeds" => feedsOps(op, a),
