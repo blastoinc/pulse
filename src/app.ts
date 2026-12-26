@@ -1,3 +1,4 @@
+import { readImport } from "./memory-import.ts";
 import { contextEntries, contextPeer, systemContext } from "./system-context.ts";
 import {
   ask, bool, constant, copy, either, errorStatus, flags, list as listOf, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts, yes,
@@ -64,7 +65,7 @@ const target = object({
   kind: str, key: str, sub: str, body: bool, write: bool, report: bool,
   action: oneOf(
     "memory.list", "memory.export", "memory.learn", "memory.settings", "memory.clear", "memory.sync",
-    "memory.approve", "memory.forget", "memory.pin", "memory.edit", "memory.reserved", "memory.missing",
+    "memory.approve", "memory.forget", "memory.pin", "memory.edit", "memory.preview", "memory.commit", "memory.missing",
     "preflight", "icon", "page", "health", "capabilities", "sso.login", "sso.callback", "sso.logout", "sso.missing",
     "waitlist", "auth.setup", "auth.register", "auth.login", "auth.logout", "auth.forgot-password", "auth.reset-password",
     "session", "switcher", "theme.read", "theme.save", "theme.missing", "trust", "recovery.status", "recovery.list",
@@ -300,7 +301,11 @@ export class PulseApp {
         401,
       );
     }
-    if (kind === "memory") return systemContext(db, u, action.slice("memory.".length), key, url, b, lang, env, policy());
+    if (kind === "memory") {
+      // File uploads are read only after the session and viewer checks.
+      const input = action === "memory.preview" ? await readImport(req) : b;
+      return systemContext(db, u, action.slice("memory.".length), key, url, input, lang, env, policy());
+    }
     if (action.startsWith("recovery.")) return this.recovery(u, action, b);
     const ws = u.workspace_id;
     const project = (key: string, need: "read" | "edit" | "own" = "read") => {

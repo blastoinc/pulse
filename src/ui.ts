@@ -1,6 +1,7 @@
 import { quickJumpStyle, switcherList, switcherUI } from "./ui.switcher.ts";
 import { headerStyle, style } from "./ui.style.ts";
 import { trustUI } from "./ui.trust.ts";
+import { memoryStyle, memoryUI } from "./ui.memory.ts";
 // Generated from src/blasto-ui by scripts/sync-ui.js.
 import ui from "./blasto-ui.json" with { type: "json" };
 import { catalogs, messageFor, translate } from "./i18n/catalog.ts";
@@ -49,6 +50,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
     <style>${ui.css}</style>
     <style>
       ${style}
+      ${memoryStyle}
       ${quickJumpStyle}
     </style>
   </head>
@@ -137,9 +139,10 @@ ${ui.js}
         lang = localStorage.locale = normalize(event.target.value);
         syncLanguage();
         // Keep unsaved form values while replacing translated markup.
+        // The memory panel reloads its own scoped controls, including file and token fields.
         const controls = () => [
           ...(main.querySelectorAll?.("input, select, textarea") ?? []),
-        ];
+        ].filter(field => !field.closest?.("#memoryPanel"));
         const previous = controls();
         const unsaved = BlastoUI.hasUnsavedChanges();
         if (!user) {
@@ -400,16 +403,17 @@ ${ui.js}
           BlastoUI.initTheme({ profilePreference: profile.theme_preference });
       }
       async function api(path, data, method = data ? "POST" : "GET", download = false) {
+        const multipart = typeof FormData !== "undefined" && data instanceof FormData;
         const response = await fetch("/api/" + path, {
           method,
           headers: {
             "Accept-Language": lang,
-            "Content-Type": "application/json",
+            ...(!multipart && { "Content-Type": "application/json" }),
             ...(user && (path === "help/ask" || path === "settings" || path === "profile/theme" || path.startsWith("trust/")
               || /^(research|opportunities|worksheets|context)\b/.test(path))
               ? { "X-Pulse-User": user.id } : {}),
           },
-          body: data ? JSON.stringify(data) : undefined,
+          body: multipart ? data : data ? JSON.stringify(data) : undefined,
         });
         if (download && response.ok) return response.blob();
         const result = await response.json();
@@ -421,6 +425,7 @@ ${ui.js}
         return result;
       }
       ${trustUI}
+      ${memoryUI}
       function databaseChoice(database) {
         const name = (id) => human("database." + id);
         return "<h2>" + t("databaseTitle") + "</h2><p>" + t("databaseCurrent") + " · " +
@@ -927,6 +932,9 @@ ${ui.js}
           recovery +
           '<article class="card"><h2>' + t("appearance") + "</h2><p>" + t("appearanceHint") +
           "</p>" + themeControl() + "</article>" +
+          '<article class="card" id="memoryPanel" aria-labelledby="memoryTitle"><h2 id="memoryTitle">' +
+          t("memory.title") + '</h2><div id="memoryView"></div><div id="memoryStatus" role="status"></div>' +
+          '<dialog id="memoryDialog" aria-labelledby="memoryDialogTitle"></dialog></article>' +
           (trustFlags ? btn(t("trust.health"), "tab", 5) : "") +
           '<div class="grid"><div><article class="card"><h2>' +
           t("connections") +
@@ -975,6 +983,7 @@ ${ui.js}
           btn(t("logout"), "logout") +
           "</aside></div>";
         BlastoUI.syncThemeControls();
+        await memoryPanel();
       }
       async function recoveryCard() {
         const status = await api("migrations/status");

@@ -44,7 +44,8 @@ export function systemContextRoute(method: string, path: string): string {
     if (method === "POST") {
         if ("learn|clear|sync".split("|").includes(tail)) return tail;
         if (tail === "global/approve") return "approve";
-        if ("import/preview|import/commit".split("|").includes(tail)) return "reserved";
+        if (tail === "import/preview") return "preview";
+        if (tail === "import/commit") return "commit";
         if (tail.endsWith("/pin") && contextId(uriDecoded(tail.stripSuffix("/pin")))) return "pin";
     }
     if (!contextId(uriDecoded(tail))) return "missing";
@@ -161,7 +162,7 @@ export function contextPlan(a: Map<string, string>): string {
     // Never infer a company target for the personal rows of a mixed batch.
     if (learn && company && (implicitUser || (scope === "user" && (q.has("scope") || b.has("scope")))))
         return invalidContext();
-    if (action === "reserved") return fault(404, "not_found");
+    if (action === "commit" && !"|true|false".split("|").includes(raw(b, "sync"))) return invalidContext();
     if (action === "clear" && text(b, "confirm") !== "CLEAR") return fault(400, "confirmation_required");
     if (action === "approve" && list(raw(b, "ids")).all.length === 0) return invalidContext();
     if (sync && ((peer && company) || b.has("org_id")) && text(b, "org_id") !== "default") return fault(403, "forbidden");
@@ -183,7 +184,8 @@ export function contextPlan(a: Map<string, string>): string {
     return object([pair("scope", quote(company ? personal ? "all" : "global" : "user")),
         pair("admin", flag(admin)), pair("personal", flag(personal)), pair("company", flag(company)),
         pair("delegate", flag(peer && personal)), pair("push", flag(push || action === "clear")),
-        pair("replicate", flag(write)), pair("save_peers", flag(action === "settings" && (b.has("peers") || b.has("peer_tokens")))),
+        pair("replicate", flag(write || (action === "commit" && raw(b, "sync") !== "false"))),
+        pair("save_peers", flag(action === "settings" && (b.has("peers") || b.has("peer_tokens")))),
         pair("show_entries", flag(read || sync || learn)),
         pair("markdown", flag(action === "export" && text(q, "format") === "markdown"))]);
 }
@@ -495,6 +497,18 @@ export function memoryResponse(a: Map<string, string>): string {
         meta.push(pair(name, raw(user, name)));
         meta.push(pair("global_" + name, raw(global, name)));
     }
+    if (action === "list") meta.push(pair("multi_user", flag(whole(a, "users") > 1)));
+    if (action === "preview") {
+        const preview = members(raw(a, "preview"));
+        for (const name of "preview_id|source|format_detected|expires_at|counts".split("|")) meta.push(pair(name, raw(preview, name)));
+        meta.push(pair("items", raw(a, "items")));
+        meta.push(pair("candidates", raw(a, "items").replaceAll("\"status\":\"forgotten_before\"", "\"status\":\"previously_forgotten\"")));
+    }
+    if (action === "commit") {
+        meta.push(pair("imported_count", (whole(a, "changed") - whole(a, "merged")).toString()));
+        meta.push(pair("merged_count", raw(a, "merged")));
+        meta.push(pair("skipped_count", raw(a, "skipped")));
+    }
     if (action === "list" || action === "settings") {
         meta.push(pair("peers", raw(a, "peers")));
         meta.push(pair("peer_auth", raw(a, "auth")));
@@ -516,7 +530,7 @@ export function memoryResponse(a: Map<string, string>): string {
             meta.push(pair("global_entries", raw(a, "global_entries")));
         }
     }
-    if (action === "sync" || action === "clear") {
+    if (action === "sync" || action === "clear" || action === "commit") {
         const reports = parts(raw(a, "results"));
         const statuses: string[] = [];
         let unsupported = false;
@@ -527,6 +541,7 @@ export function memoryResponse(a: Map<string, string>): string {
         }
         meta.push(pair("results", raw(a, "results")));
         meta.push(pair("peer_status", object(statuses)));
+        if (action === "commit") meta.push(pair("peers", object(statuses)));
         meta.push(pair("unsupported_scopes", unsupported ? "[\"global\"]" : "[]"));
     }
     return object(meta);

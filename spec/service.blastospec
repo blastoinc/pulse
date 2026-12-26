@@ -57,11 +57,13 @@
       "blasto/auth.blasto": "credential reads the bearer token or session cookie. authStart validates each sign-in form and chooses its steps. liveSession, passwordMatches, available, resetPassword, newAccount and newSession decide sessions and accounts for src/auth.ts. invitePlan covers invitations.",
       "blasto/client.blasto": "Shapes waitlist forms, Admin signup replies, Core Help and research replies, license status, notices and mail for src/core_client.ts. vibeReply turns the status and reason of a failed Vibe import into one safe message.",
       "blasto/help.blasto": "articleIds and the release stamp, folded-text BM25 ranking, conversation limits and the reply with citations for src/help.ts.",
+      "blasto/import-formats.blasto": "Detect ChatGPT, Claude, Cursor, Blasto and generic exports and extract only supported instructions, user messages and memory fields.",
+      "blasto/import.blasto": "Validate import limits and archive paths. Classify and scrub preview rows, identify prior matches, enforce ownership and expiry, and screen selected edits before explicit learning.",
       "blasto/json.blasto": "Reads the packed facts from the host and writes answers, refusals and catalog copy references. compactJson strips formatting whitespace outside strings.",
       "blasto/licensing.blasto": "licenseConfig, checkIn, validManifest and grant decide the signed license, its offline grace, cache invalidation and the next check for src/licensing.ts. exempt keeps public icons and Sign out reachable during a suspension. suspended selects a safe signed renewal link and shapes the 402 lock screen or the retryable 503 response.",
-      "blasto/memory.blasto": "systemContextRoute, globalContextAdmin, contextEntry, contextTopic and contextNewer govern routing, authorization, input validation and merging for src/system-context.ts. The rules control filtering, settings, peer access, approval, export and scoped clearing.",
+      "blasto/memory.blasto": "systemContextRoute, globalContextAdmin, contextEntry, contextTopic and contextNewer govern routing, authorization, input validation and merging for src/system-context.ts. The rules control filtering, settings, peer access, approval, export, the two import routes and scoped clearing.",
       "blasto/memory_research.blasto": "Relevance, prompt budgets, ranking, prefill, learning and Vibe handoff selection for research.",
-      "blasto/redaction.blasto": "Screen context for credentials and sensitive data before company writes, research, Vibe handoff and export.",
+      "blasto/redaction.blasto": "Screen context for credentials and sensitive data before import previews, import commits, company writes, research, Vibe handoff and export.",
       "blasto/origins.blasto": "Loopback, public origin, local CORS, cookie attributes, allowed service origins and which origin may receive a deployment token and the identity of the sender, for src/local.ts and src/core_client.ts.",
       "blasto/feeds.blasto": "Opt-in gate, allowlisted public feed URLs, compact JSON parsers, citation shape, fair 24-item collection across enabled sources, Core citation fallback and partial-failure notes for src/feeds.ts and src/core_client.ts.",
       "blasto/research.blasto": "Prompts, input checks, projects, score cards, offline drafts, stress tests, worksheets and Markdown for src/research.ts.",
@@ -87,8 +89,8 @@
     "bridge": "In src/blasto-runtime.ts, invoke runs isolated WASI Preview 1 commands with operation and input arguments, an empty environment and a 4194304 byte output limit. ask sends packed facts to one rule and validates the exact shape of its answer. discovery supplies the service name to src/index.ts and API version and capabilities to PulseApp.",
     "refusals": "A rule refuses with !status message, which ask throws as Failure. The host localizes the message from the locale catalogs.",
     "fail_closed": "A trap, missing output, invalid JSON or unexpected answer shape is a RulesFailure. Requests return 503 with the localized rulesUnavailable message. License checks return 402 LICENSE_SUSPENDED. Answers that grant access or skip a check use their own words or an explicit null, so a missing field or a bare true never passes. Error answers must carry a 4xx or 5xx status. Neither fallback needs the module.",
-    "host": "TypeScript keeps WebCrypto, fetch, URL and date parsing, Unicode case folding, storage reads and writes, database migrations and adapters, locale catalogs and the UI templates.",
-    "verification": ["npm run test:blasto", "npm run build:blasto", "node scripts/build-blasto.mjs --check", "test/blasto.test.js", "test/rules.test.js", "test/blasto-worker.test.js", "test/system-context.test.js", "test/memory-redaction.test.js", "test/memory-research.test.js"]
+    "host": "TypeScript keeps WebCrypto, fetch, multipart and ZIP transport, URL and date parsing, Unicode case folding, storage reads and writes, database migrations and adapters, locale catalogs and the UI templates.",
+    "verification": ["npm run test:blasto", "npm run build:blasto", "node scripts/build-blasto.mjs --check", "test/blasto.test.js", "test/rules.test.js", "test/blasto-worker.test.js", "test/system-context.test.js", "test/memory-import.test.js", "test/memory-ui.test.js", "test/memory-redaction.test.js", "test/memory-research.test.js"]
   },
   "distribution": {
     "policy": "compiled-only",
@@ -243,6 +245,7 @@
     "context_global",
     "memory_clear",
     "memory_export",
+    "memory_import",
     "clear_epoch",
     "email_notifications",
     "licensing",
@@ -367,7 +370,7 @@
             "pinned": {"type": "boolean"}, "q": {"type": "string"}, "include_inactive": {"type": "boolean"},
             "include_suggested": {"type": "boolean"}
           },
-          "response_fields": {"entries": {"type": "array"}, "peers": {"type": "object"}, "peer_auth": {"type": "object"}},
+          "response_fields": {"entries": {"type": "array"}, "peers": {"type": "object"}, "peer_auth": {"type": "object"}, "multi_user": {"type": "boolean"}},
           "notes": "Default to active approved personal entries. A scope query of all includes visible company entries. Only owners may include suggestions."
         },
         {
@@ -436,6 +439,34 @@
         },
         {
           "method": "POST",
+          "path": "/api/context/system/import/preview",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "scope": {"type": "string", "default": "user"}, "format": {"type": "string", "default": "auto"},
+            "source": {"type": "string"}, "text": {"type": "string"}, "file": {"type": "file"}
+          },
+          "response_fields": {
+            "preview_id": {"type": "string"}, "expires_at": {"type": "string"}, "source": {"type": "string"},
+            "format_detected": {"type": "string"}, "counts": {"type": "object"}, "items": {"type": "array"}, "candidates": {"type": "array"}
+          },
+          "notes": "Accept JSON text or multipart/form-data with a file. Return scrubbed candidates for review without learning or syncing. Company previews require the owner role."
+        },
+        {
+          "method": "POST",
+          "path": "/api/context/system/import/commit",
+          "auth": "bearer_or_session",
+          "request_fields": {
+            "preview_id": {"type": "string", "required": true}, "scope": {"type": "string", "default": "user"},
+            "items": {"type": "array", "required": true}, "sync": {"type": "boolean", "default": true}
+          },
+          "response_fields": {
+            "imported_count": {"type": "integer"}, "merged_count": {"type": "integer"}, "skipped_count": {"type": "integer"},
+            "peers": {"type": "object"}, "results": {"type": "array"}, "peer_status": {"type": "object"}, "unsupported_scopes": {"type": "array"}
+          },
+          "notes": "Submit checked items by index or candidate_id with optional content and category edits. Recheck ownership, expiry, scope and current role. Scrub again, learn explicitly and consume the preview. Push only the selected scope by default."
+        },
+        {
+          "method": "POST",
           "path": "/api/context/system/sync",
           "auth": "bearer_or_session",
           "request_fields": {
@@ -469,8 +500,19 @@
     "interface": "pulse.context.v1",
     "base": "/api/context/system",
     "reserved_ids": ["learn", "settings", "sync", "clear", "export", "import", "global"],
-    "memory_import": "Reserved for compatibility. Import endpoints are unavailable.",
-    "errors": {"400": ["invalid_request", "confirmation_required", "secret_detected", "user_required"], "401": "Sign in required", "403": "forbidden", "404": "not_found"},
+    "memory_ui": "Settings shows personal memory directly unless the installation has multiple accounts or company entries. Advanced starts closed and contains filters, grouping, pins, restoration, exports, peer sync and owner controls. Forget and scoped clear require confirmation.",
+    "memory_import": {
+      "implemented": true,
+      "formats": ["auto", "chatgpt_export", "chatgpt_memory", "claude", "cursor", "blasto", "text", "markdown", "json"],
+      "sources": ["auto", "chatgpt", "claude", "cursor", "blasto", "generic"],
+      "uploads": "Paste up to 1 MiB or upload up to 20 MiB as .zip, .json, .txt, .md, .cursorrules or .mdc. Limit archives to 2,000 entries and 50 MiB expanded. Ignore unsafe paths, reject nested archives and read only conversations.json, .cursorrules and .cursor/rules/*.mdc.",
+      "preview_ttl_seconds": 1800,
+      "review_size": "Parse files in batches. When the scrubbed review exceeds the WASI packed input limit of 1 MiB, return 413 and request a smaller batch.",
+      "storage": "Store only scrubbed items and metadata under memory_import_preview scoped to the account and target. Expiry is enforced on access. Consume once. Unknown, expired, wrong-user and wrong-scope previews return 404. Both global operations require owner and otherwise return 403.",
+      "items": "Each item has a zero-based index, candidate_id, content, category, confidence, pinned, status, selected, duplicate_of and redactions. Only new items start checked. Status is new, duplicate, forgotten_before, secret_removed or dropped_secret. The candidates alias uses previously_forgotten for forgotten_before. A credential-only item cannot be selected. Company emails and phone numbers are masked and unchecked.",
+      "commit": "Ignore unchecked items. Use the explicit learn path in the selected tier with source_service pulse and source_ref import:<source>:<preview_id>. Count new and revived entries as imported and active matches as merged. Approve company entries and preserve server-assigned identity. Import never changes settings, peer URLs or credentials."
+    },
+    "errors": {"400": ["invalid_request", "confirmation_required", "secret_detected", "user_required", "INVALID_IMPORT", "IMPORT_ARCHIVE_INVALID"], "413": "IMPORT_TOO_LARGE", "401": "Sign in required", "403": "forbidden", "404": "not_found"},
     "scope": {
       "user": "Default. The signed-in user's private KV store follows the Pulse user ID across workspaces. Browser requests cannot select another user, even with owner access.",
       "global": "One company store per installation with server-assigned org_id default. All signed-in users may read and export approved entries. Only owners may write company entries, review suggestions or change company and peer settings.",
@@ -546,7 +588,7 @@
         "context_global": true,
         "memory_clear": true,
         "memory_export": true,
-        "memory_import": false,
+        "memory_import": true,
         "clear_epoch": true
       }
     },
@@ -705,6 +747,8 @@
     {"method": "POST", "path": "/api/context/system/clear", "authenticated": true, "produces": "application/json", "interface": "pulse.context.v1"},
     {"method": "GET", "path": "/api/context/system/export", "authenticated": true, "produces": "application/json or text/markdown", "interface": "pulse.context.v1"},
     {"method": "POST", "path": "/api/context/system/global/approve", "authenticated": true, "role": "owner", "produces": "application/json", "interface": "pulse.context.v1"},
+    {"method": "POST", "path": "/api/context/system/import/preview", "authenticated": true, "produces": "application/json", "interface": "pulse.context.v1"},
+    {"method": "POST", "path": "/api/context/system/import/commit", "authenticated": true, "produces": "application/json", "interface": "pulse.context.v1"},
     {"method": "POST", "path": "/api/context/system/sync", "authenticated": true, "produces": "application/json", "interface": "pulse.context.v1"},
     {
       "method": "GET",

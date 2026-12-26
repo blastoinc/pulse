@@ -192,7 +192,7 @@ export function dispatch(a: Map<string, string>): string {
     const target: Target = {
         kind: kind, action: action,
         key: kind === "memory" ? uriDecoded(path.stripPrefix(memoryRoot() + "/").stripSuffix("/pin")) : at.key, sub: at.sub,
-        body: ["POST", "PATCH", "PUT"].includes(method) && !action.startsWith("sso."),
+        body: ["POST", "PATCH", "PUT"].includes(method) && !action.startsWith("sso.") && action !== "memory.preview",
         // Remote Core controls must remain reachable during local recovery.
         write: !reads && !["system", "trust", "session"].includes(kind) && path !== themePath(),
         report: !reads && kind !== "trust"
@@ -353,9 +353,8 @@ export function capabilitiesView(extra: Items): string {
     const flags = members(features());
     for (const [name, item] of flags) all.push(pair(name, item));
     all.push(pair("external_feeds", "true"));
-    for (const name of "system_context context_global memory_clear memory_export clear_epoch".split(" "))
+    for (const name of "system_context context_global memory_clear memory_export memory_import clear_epoch".split(" "))
         all.push(pair(name, "true"));
-    all.push(pair("memory_import", "false"));
     for (const name of extra.all) all.push(pair(name, "true"));
     return object([pair("service", quote("blasto-pulse")), pair("capabilities", object(all))]);
 }

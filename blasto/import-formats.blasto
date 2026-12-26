@@ -1,0 +1,200 @@
+// Read only the text fields of the selected export. These are temporary parts,
+// never entries. Conversation parts must still pass the learning phrase filter.
+import { Items, crowded, either, fault, isText, members, parts, raw, text, textOf, yes } from "./json.blasto";
+
+export interface ImportPart {
+    content: string;
+    category: string;
+    conversation: boolean;
+    pinned: boolean;
+    company: boolean;
+}
+
+export interface ImportBatch {
+    format_detected: string;
+    parts: ImportPart[];
+    skipped: u32;
+}
+
+export function importBatch(format: string, rows: ImportPart[], skipped: u32): string {
+    const batch: ImportBatch = { format_detected: format, parts: rows, skipped: skipped };
+    return JSON.stringify(batch);
+}
+
+export function prosePart(body: string, category: string, conversation: boolean): ImportPart {
+    return { content: body, category: category, conversation: conversation, pinned: false, company: false };
+}
+
+export function proseFormat(hint: string, file: string, value: string): string {
+    if (hint === "chatgpt") return "chatgpt_memory";
+    if (hint !== "auto" && hint !== "generic") return hint;
+    if (file.endsWith(".cursorrules") || file.endsWith(".mdc") || value.startsWith("---\n")
+        && (value.includes("alwaysApply:") || value.includes("globs:"))) return "cursor";
+    if (file.endsWith(".md") || value.startsWith("# ") || value.startsWith("## ")) return "markdown";
+    return "text";
+}
+
+export function cursorBody(value: string): string {
+    if (!value.startsWith("---\n")) return value;
+    if (const end = value.indexOf("\n---\n")) {
+        return value.slice(i64(end) + 5, i64(value.length));
+    } else {
+        return value.endsWith("\n---") ? "" : value;
+    }
+}
+
+// A record produces two raw JSON parts per field. Check the Blasto list
+// boundary before unpacking externally supplied objects or arrays.
+export function sourceRecord(doc: string): Map<string, string> {
+    if (!doc.startsWith("{") || crowded(doc, 512)) return new Map<string, string>();
+    return members(doc);
+}
+
+export function exportRows(doc: string): Items {
+    if (doc.startsWith("[") && !crowded(doc, 1024)) return parts(doc);
+    const empty: string[] = [];
+    return { all: empty };
+}
+
+export function exportFormat(hint: string, file: string, row: Map<string, string>): string {
+    if (hint === "chatgpt") return "chatgpt_export";
+    if (hint !== "auto" && hint !== "generic" && hint !== "json") return hint;
+    if (row.has("chat_messages") || row.has("sender") || row.has("project_instructions")
+        || row.has("projects") || row.has("project") || row.has("prompt_template")
+        || row.has("instructions") || text(row, "role") === "human") return "claude";
+    if (row.has("messages")) {
+        const sample = sourceRecord(exportRows(raw(row, "messages")).all[0] ?? "");
+        if (sample.has("sender") || text(sample, "role") === "human") return "claude";
+    }
+    if (row.has("mapping") || row.has("messages") || row.has("author") || row.has("role")
+        || file.endsWith("conversations.json")) return "chatgpt_export";
+    if (row.has("entries") || row.has("global_entries") || row.has("source_service")
+        || row.has("scope") || row.has("pinned")) return "blasto";
+    return "json";
+}
+
+export function projectInstructions(row: Map<string, string>): string {
+    return textOf(either(raw(row, "project_instructions"), either(raw(row, "instructions"), raw(row, "prompt_template"))));
+}
+
+// ChatGPT stores text in message.content.parts. Claude may include both
+// message.text and an equivalent array of text blocks. Read it just once.
+export function messageText(row: Map<string, string>): string {
+    const role = textOf(either(raw(sourceRecord(raw(row, "author")), "role"), either(raw(row, "role"), raw(row, "sender"))));
+    if (role !== "user" && role !== "human") return "";
+    if (text(row, "text") !== "") return text(row, "text");
+    const content = raw(row, "content");
+    if (isText(content)) return textOf(content);
+    const payload = sourceRecord(content);
+    if (text(payload, "text") !== "") return text(payload, "text");
+    const blocks = content.startsWith("[") ? content : either(raw(payload, "parts"), raw(row, "parts"));
+    const lines: string[] = [];
+    for (const block of exportRows(blocks).all) {
+        if (isText(block)) lines.push(textOf(block));
+        else {
+            const part = sourceRecord(block);
+            if (!part.has("type") || text(part, "type") === "text") lines.push(text(part, "text"));
+        }
+    }
+    return lines.join("\n");
+}
+
+export function conversationMessages(row: Map<string, string>, doc: string): Items {
+    const mapping = raw(row, "mapping");
+    if (mapping.startsWith("{")) {
+        // Preserve the export order even when the mapping has UUID keys.
+        const nodes = parts(mapping);
+        const values: string[] = [];
+        for (let i: u32 = 1; i < nodes.all.length; i += 2) {
+            const node = sourceRecord(nodes.all[i]);
+            values.push(node.get("message") ?? nodes.all[i]);
+        }
+        return { all: values };
+    }
+    const messages = either(raw(row, "chat_messages"), raw(row, "messages"));
+    if (messages.startsWith("[")) return exportRows(messages);
+    if (row.has("author") || row.has("sender") || row.has("role")) return { all: [doc] };
+    return { all: [] };
+}
+
+export function exportParts(hint: string, file: string, doc: string): string {
+    // The host batches large structured exports. Each batch is scanned once
+    // per nesting level, so bound the work before parsing the outer object.
+    if (doc.bytes() > 40960 || doc.startsWith("{") && crowded(doc, 512)) return fault(413, "IMPORT_TOO_LARGE");
+    const root = sourceRecord(doc);
+    const collection = either(raw(root, "conversations"), either(raw(root, "entries"), raw(root, "global_entries")));
+    const values = doc.startsWith("[") ? doc : collection;
+    if (values !== "" && !values.startsWith("[")) return fault(400, "INVALID_IMPORT");
+    if (crowded(values, 1024)) return fault(413, "IMPORT_TOO_LARGE");
+    let rows = parts(values).all;
+    if (values === "") rows.push(doc);
+    const sample = sourceRecord(rows[0] ?? "");
+    const wrapped = root.has("entries") || root.has("global_entries") || root.has("projects")
+        || root.has("project") || root.has("project_instructions");
+    const format = wrapped ? exportFormat(hint, file, root) : exportFormat(hint, file, sample);
+    const found: ImportPart[] = [];
+    let skipped: u32 = 0;
+    if (format === "json" || format === "blasto" || format === "chatgpt_memory") {
+        if (values === "" && !root.has("content")) return fault(400, "INVALID_IMPORT");
+        for (const item of rows) {
+            const row = sourceRecord(item);
+            const body = isText(item) ? textOf(item) : text(row, "content");
+            // Never accept an authored message as generic text to bypass
+            // sender validation or the conversation learning phrase filter.
+            if (body === "" || row.has("role") || row.has("author") || row.has("sender")) skipped += 1;
+            else found.push({ content: body, category: text(row, "category"), conversation: false,
+                pinned: format === "blasto" && yes(row, "pinned"),
+                company: format === "blasto" && (text(row, "scope") === "global" || !row.has("scope")
+                    && (text(root, "scope") === "global" || !root.has("entries") && root.has("global_entries"))) });
+        }
+        return importBatch(format, found, skipped);
+    }
+    if (format !== "chatgpt_export" && format !== "claude") return fault(400, "INVALID_IMPORT");
+    if (format === "claude") {
+        if (values !== "") {
+            const instructions = projectInstructions(root);
+            const nested = projectInstructions(sourceRecord(raw(root, "project")));
+            if (instructions !== "") found.push(prosePart(instructions, "convention", false));
+            if (nested !== "") found.push(prosePart(nested, "convention", false));
+        }
+        const projects = raw(root, "projects");
+        if (crowded(projects, 1024 - found.length)) return fault(413, "IMPORT_TOO_LARGE");
+        for (const project of exportRows(projects).all) {
+            const instructions = projectInstructions(sourceRecord(project));
+            if (instructions !== "") found.push(prosePart(instructions, "convention", false));
+        }
+    }
+    for (const item of rows) {
+        const row = sourceRecord(item);
+        if (format === "claude" && !row.has("sender") && !row.has("role") && !row.has("author")) {
+            const instructions = projectInstructions(row);
+            const nested = projectInstructions(sourceRecord(raw(row, "project")));
+            if (found.length > 1022) return fault(413, "IMPORT_TOO_LARGE");
+            if (instructions !== "") found.push(prosePart(instructions, "convention", false));
+            if (nested !== "") found.push(prosePart(nested, "convention", false));
+        }
+        if (crowded(raw(row, "mapping"), 512) || crowded(raw(row, "chat_messages"), 1024)
+            || crowded(raw(row, "messages"), 1024)) return fault(413, "IMPORT_TOO_LARGE");
+        for (const message of conversationMessages(row, item).all) {
+            const body = messageText(sourceRecord(message));
+            if (body === "") skipped += 1;
+            else if (found.length >= 1024) return fault(413, "IMPORT_TOO_LARGE");
+            else found.push(prosePart(body, "", true));
+        }
+    }
+    return importBatch(format, found, skipped);
+}
+
+export function importFormats(op: string, a: Map<string, string>): string {
+    if (op !== "import.parse") return "";
+    const hint = a.has("format") ? text(a, "format") : "auto";
+    const file = text(a, "filename").toLowerCase();
+    const data = raw(a, "data");
+    if (data.startsWith("{") || data.startsWith("[")) return exportParts(hint, file, data);
+    if (!isText(data) || file.endsWith(".json")) return fault(400, "INVALID_IMPORT");
+    const value = textOf(data).replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+    const format = proseFormat(hint, file, value);
+    if (format === "cursor") return importBatch(format, [prosePart(cursorBody(value), "convention", false)], 0);
+    if (!"chatgpt_memory|claude|text|markdown".split("|").includes(format)) return fault(400, "INVALID_IMPORT");
+    return importBatch(format, [prosePart(value, "", false)], 0);
+}

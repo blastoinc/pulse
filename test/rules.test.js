@@ -190,6 +190,10 @@ test("one lost or altered answer refuses the request instead of weakening it", a
   assert.equal(saved.status, 200);
   const lease = { action: "mail.send", bot_id: "b", task_id: "t", lease_token: "lease" };
   const plan = JSON.stringify({ call: { path: "dry-run", fields: ["action"], query: {}, body: {}, rule: "", csv: false } });
+  const preview = { text: "I prefer short reports" };
+  const { preview_id } = JSON.parse((await call("POST", "context/system/import/preview", preview, token)).text);
+  assert.ok(preview_id);
+  const selection = { preview_id, items: [{ index: 0 }] };
   const cases = [
     // Missing context permissions, malformed entries and unrecognized
     // credential fields must fail before either tier commits its changes.
@@ -198,6 +202,11 @@ test("one lost or altered answer refuses the request instead of weakening it", a
     [{ "memory.peers": '{"tokens":{},"auth":{}}' }, "PUT", "context/system/settings", { auto_learn: false }],
     [{ "memory.write": '{"active":true}' }, "POST", "context/system/learn", { content: "Short reports" }],
     [{ "memory.response": '{"ok":true,"peer_tokens":{}}' }, "POST", "context/system/learn", { content: "Short reports" }],
+    [{ "import.parse": '{"parts":[]}' }, "POST", "context/system/import/preview", preview],
+    [{ "import.review": '[{"content":"leaked"}]' }, "POST", "context/system/import/preview", preview],
+    [{ "import.authorize": "true" }, "POST", "context/system/import/commit", selection],
+    [{ "import.commit": '[{"source_service":"core"}]' }, "POST", "context/system/import/commit", selection],
+    [{ "memory.response": '{"ok":true}' }, "POST", "context/system/import/commit", selection],
     // A preview must not become a migration, and a chosen snapshot must not become the latest one.
     [{ "route.recovery": "{}" }, "POST", "migrations/run", { dry_run: true }],
     [{ "route.recovery": "{}" }, "POST", "recovery/rollback", { snapshot_id: "chosen" }],

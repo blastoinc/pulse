@@ -1,0 +1,309 @@
+// External memory is untrusted data. Only the scrubbed review rows cross the
+// storage boundary. A submitted edit goes through the same screen again.
+import { array, clock, crowded, cut, fault, flag, isText, list, members, object, pair, parts, quote, raw, text, textOf, whole, yes } from "./json.blasto";
+import { clean, digits, longer } from "./text.blasto";
+import { contextCategory, memoryRoot } from "./memory.blasto";
+import { digit, letter, maskBlocks, redactContext, space } from "./redaction.blasto";
+import { importFormats, ImportPart } from "./import-formats.blasto";
+
+export function invalidImport(): string {
+    return fault(400, "INVALID_IMPORT");
+}
+
+export function importInput(a: Map<string, string>): string {
+    const file = yes(a, "file");
+    const name = text(a, "filename").toLowerCase();
+    const format = textOf(a.get("format") ?? a.get("source") ?? quote("auto"));
+    if (!"auto|chatgpt|chatgpt_export|chatgpt_memory|claude|cursor|blasto|generic|text|markdown|json".split("|").includes(format)) return invalidImport();
+    if (file && !".zip|.json|.md|.txt|.cursorrules|.mdc".split("|").some(ext => name.endsWith(ext))) return invalidImport();
+    if (!file && !yes(a, "pasted")) return invalidImport();
+    if (whole(a, "size") > (file ? 20971520 : 1048576)) return fault(413, "IMPORT_TOO_LARGE");
+    return object([pair("format", quote(format)), pair("archive", flag(file && name.endsWith(".zip")))]);
+}
+
+// Never extract paths. Only these archive members can supply text.
+export function archiveNames(a: Map<string, string>): string {
+    const names = list(raw(a, "names"));
+    const actions: string[] = [];
+    for (const path of names.all) {
+        const name = path.replaceAll("\\", "/").toLowerCase();
+        if (name.includes("..") || name.startsWith("/") || name.includes(":")) {
+            actions.push("false");
+            continue;
+        }
+        if (name.endsWith(".zip")) return fault(400, "IMPORT_ARCHIVE_INVALID");
+        const rules = "/.cursor/rules/";
+        const full = "/" + name;
+        const pos = full.indexOf(rules) ?? full.length;
+        const cursor = name.endsWith(".mdc") && pos < full.length && !full.slice(i64(pos + rules.length), i64(full.length)).includes("/");
+        actions.push(flag(cursor || full.endsWith("/.cursorrules") || full.endsWith("/conversations.json")));
+    }
+    return array(actions);
+}
+
+// Carry multiline key masking across batches. The sentinel is consumed
+// only when an unterminated private key reaches the end of a batch.
+export function importFrame(a: Map<string, string>): string {
+    const inside = yes(a, "inside");
+    const prefix = inside ? "-----BEGIN PRIVATE KEY-----\n" : "";
+    const marker = "\n!";
+    const masked = maskBlocks(prefix + text(a, "tail") + text(a, "value") + marker);
+    const covered = !masked.endsWith(marker);
+    const value = masked.stripSuffix(marker);
+    const out = inside ? value.stripPrefix("[REDACTED]") : value;
+    // Very long lines can span several WASI calls. Carry the incomplete
+    // sentence instead of treating a fragment as a fresh memory. Bound the
+    // retained text around a long unbroken token, keeping both ends for
+    // credential screening and the 500-character preview.
+    let tail = "";
+    let ready = out;
+    if (yes(a, "more")) {
+        const data = Bytes.fromString(out);
+        let pos: u32 = 0;
+        let end: u32 = 0;
+        for (const b of data) {
+            pos++;
+            if ((b === 46 || b === 33 || b === 63) && pos < data.length && space(data[pos])) end = pos;
+        }
+        ready = cut(data, 0, end);
+        tail = cut(data, end, data.length);
+        if (tail.length > 4096) tail = tail.slice(0, 2048) + tail.slice(-2048, i64(tail.length));
+    }
+    return object([pair("value", quote(ready)), pair("inside", flag(covered)), pair("tail", quote(tail))]);
+}
+
+export function memoryLine(line: string): string {
+    let value = clean(line);
+    for (const start of "- |* |+ |• |– |> ".split("|")) {
+        if (value.startsWith(start)) value = clean(value.stripPrefix(start));
+    }
+    if (value !== "" && digit(Bytes.fromString(value)[0])) {
+        const head = value.slice(0, 12);
+        for (const mark of ". |) ".split("|")) {
+            const end = head.indexOf(mark) ?? 0;
+            if (end > 0) {
+                if (digits(head.slice(0, i64(end)))) value = clean(value.slice(i64(end) + 2, i64(value.length)));
+            }
+        }
+    }
+    for (const mark of "\"|'|`|“".split("|")) {
+        const end = mark === "“" ? "”" : mark;
+        if (value.startsWith(mark) && value.endsWith(end)) value = clean(value.stripPrefix(mark).stripSuffix(end));
+    }
+    return value;
+}
+
+export function importCategory(start: string, conversation: boolean): string {
+    if ("my name is |i work as |my background is ".split("|").some(p => start.startsWith(p))) return "background";
+    if ("i prefer |my preference is ".split("|").some(p => start.startsWith(p))) return "preference";
+    if ("always use |never use |we use |our convention is ".split("|").some(p => start.startsWith(p))) return "convention";
+    if ("my goal is |our goal is |i aim to ".split("|").some(p => start.startsWith(p))) return "goal";
+    if ("i love |i am interested in ".split("|").some(p => start.startsWith(p))) return "interest";
+    if (!conversation && (start.startsWith("i am a ") || start.startsWith("i am an "))) return "background";
+    if (!conversation && start.startsWith("i'm interested in ")) return "interest";
+    return "";
+}
+
+// A label or punctuation left around a credential does not make it a memory.
+export function usefulMemory(content: string): boolean {
+    const rest = clean(content.replaceAll("[REDACTED]", "")).toLowerCase();
+    const label = clean(rest.stripSuffix(":").stripSuffix("=").stripSuffix(".")).stripPrefix("my ").stripPrefix("our ")
+        .stripSuffix(" is").stripSuffix(" number");
+    if ("my|our|key|api key|token|password|secret|ssn|card|debit card|credit card|social security".split("|").includes(label)) return false;
+    for (const b of Bytes.fromString(rest)) {
+        if (digit(b) || letter(b) || b >= 192) return true;
+    }
+    return false;
+}
+
+export function shortenMemory(value: string): string {
+    if (!longer(value, 500)) return value;
+    const data = Bytes.fromString(value.slice(0, 500));
+    let units: u32 = 0;
+    let i: u32 = 0;
+    for (const b of data) {
+        if (b < 128 || b >= 192) units += b >= 240 ? 2 : 1;
+        if (units > 500) break;
+        i++;
+    }
+    return clean(cut(data, 0, i));
+}
+
+export function prepareStatement(input: string, part: ImportPart, global: boolean): string {
+    let value = clean(input);
+    if (value.length < 3 || value.startsWith("#") || value === "---") return "";
+    const lower = value.toLowerCase();
+    const remember = lower.indexOf("remember that ") ?? lower.length;
+    const explicit = remember < lower.length && (remember === 0 || (lower.charAt(remember - 1) ?? "") === " ");
+    if (explicit) value = clean(value.slice(i64(remember) + 14, i64(value.length)));
+    if (value.length < 3) return "";
+    const phrase = importCategory(value.toLowerCase(), part.conversation);
+    if (part.conversation && !explicit && phrase === "") return "";
+    const inferred = phrase !== "" ? phrase : global ? "convention" : "preference";
+    const category = contextCategory(part.category) ? part.category : inferred;
+    const personal = redactContext(value, false);
+    const safe = global ? redactContext(personal, true) : personal;
+    const contact = personal !== safe;
+    const redacted = safe.includes("[REDACTED]");
+    const content = shortenMemory(safe);
+    const dropped = redacted && !contact && !usefulMemory(content);
+    return object([pair("content", quote(content)), pair("category", quote(category)),
+        pair("pinned", flag(part.pinned)), pair("company", flag(part.company)), pair("redacted", flag(redacted)),
+        pair("dropped", flag(dropped)), pair("contact", flag(contact)),
+        pair("confidence", phrase !== "" || part.category !== "" ? "0.7" : "0.4")]);
+}
+
+// Mask multiline keys before breaking text into lines. Split conversations
+// into sentences as well, so matching a phrase never keeps unrelated replies.
+export function prepareParts(a: Map<string, string>): string {
+    const input: ImportPart[] = JSON.parse(raw(a, "parts"));
+    const global = text(a, "scope") === "global";
+    const rows: string[] = [];
+    let skipped: i64 = 0;
+    for (const part of input) {
+        const value = redactContext(part.content, false).replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+        const data = Bytes.fromString(value);
+        let start: u32 = 0;
+        let i: u32 = 0;
+        for (const b of data) {
+            i += 1;
+            if (b !== 10 && i !== data.length) continue;
+            const line = memoryLine(cut(data, start, i));
+            start = i;
+            if (line === "" || line.startsWith("#")) continue;
+            const split = part.conversation || longer(line, 500);
+            const bytes = Bytes.fromString(line);
+            let at: u32 = 0;
+            let pos: u32 = 0;
+            for (const c of bytes) {
+                pos += 1;
+                if (pos < bytes.length && !(split && (c === 46 || c === 33 || c === 63) && space(bytes[pos]))) continue;
+                const row = prepareStatement(cut(bytes, at, pos), part, global);
+                at = pos;
+                if (rows.length >= 1000) return fault(413, "IMPORT_TOO_LARGE");
+                if (row !== "") rows.push(row);
+                else skipped++;
+            }
+        }
+    }
+    return object([pair("rows", array(rows)), pair("skipped", skipped.toString())]);
+}
+
+// The host supplies same-tier matches after Unicode whitespace and case folding.
+export function reviewRows(a: Map<string, string>): string {
+    const input = parts(raw(a, "rows"));
+    const matches = parts(raw(a, "matches"));
+    const rows: string[] = [];
+    let i: u32 = 0;
+    for (const row of input.all) {
+        const item = members(row);
+        const old = members(matches.all[i]);
+        const index = whole(a, "start") + i64(i);
+        const status = yes(item, "dropped") ? "dropped_secret" : yes(item, "redacted") ? "secret_removed"
+            : old.has("id") ? yes(old, "active") ? "duplicate" : "forgotten_before" : "new";
+        rows.push(object([pair("index", index.toString()), pair("candidate_id", quote("c" + (index + 1).toString())),
+            pair("content", raw(item, "content")), pair("category", raw(item, "category")), pair("pinned", raw(item, "pinned")),
+            pair("confidence", raw(item, "confidence")), pair("status", quote(status)),
+            pair("redactions", yes(item, "contact") ? "[\"contact\"]" : yes(item, "redacted") ? "[\"secret\"]" : "[]"),
+            pair("selected", flag(status === "new")), pair("duplicate_of", old.get("id") ?? "null"),
+            pair("note", yes(item, "company") && !yes(a, "admin") ? quote("personal_only") : "")]));
+        i++;
+    }
+    return array(rows);
+}
+
+export function importSummary(a: Map<string, string>): string {
+    const statuses: string[][] = JSON.parse(raw(a, "statuses"));
+    const counts: string[] = [pair("skipped", raw(a, "skipped"))];
+    for (const name of "new|duplicate|forgotten_before|secret_removed|dropped_secret".split("|")) {
+        let count: i64 = 0;
+        for (const batch of statuses) count += i64(batch.filter(s => s === name).length);
+        counts.push(pair(name, count.toString()));
+        if (name === "forgotten_before") counts.push(pair("previously_forgotten", count.toString()));
+        if (name === "secret_removed") counts.push(pair("redacted", count.toString()));
+    }
+    const format = text(a, "format");
+    const source = format.startsWith("chatgpt") ? "chatgpt" : "text|markdown|json".split("|").includes(format) ? "generic" : format;
+    return object([pair("source", quote(source)), pair("format_detected", quote(format)), pair("counts", object(counts)),
+        pair("preview_id", quote("imp_" + text(a, "id"))), pair("expires", (clock(a) + 1800000).toString())]);
+}
+
+export function selectionIndex(value: string): i64 {
+    if (const n = i64(value)) { return n; } else { return -1; }
+}
+
+export function authorizeImport(a: Map<string, string>): string {
+    const saved = members(raw(a, "saved"));
+    if (text(a, "id") === "" || text(a, "id") !== text(saved, "preview_id") || text(a, "user") !== text(saved, "user")
+        || text(a, "scope") !== text(saved, "scope") || clock(a) >= whole(saved, "expires")) return fault(404, "not_found");
+    const submitted = raw(a, "items");
+    if (!submitted.startsWith("[") || crowded(submitted, 1000)) return invalidImport();
+    const selected: string[] = [];
+    const items = parts(submitted);
+    for (const row of items.all) {
+        if (row.startsWith("{") && crowded(row, 100)) return invalidImport();
+        const edit = members(row);
+        if (edit.has("selected") && raw(edit, "selected") === "false") continue;
+        if ((edit.has("selected") && !yes(edit, "selected")) || (edit.has("category") && !isText(raw(edit, "category")))
+            || (edit.has("content") && !isText(raw(edit, "content"))) || (edit.has("candidate_id") && text(edit, "candidate_id") === "")) return invalidImport();
+        const candidate = isText(row) ? textOf(row) : text(edit, "candidate_id");
+        let index = edit.get("index") ?? row;
+        if (candidate !== "") {
+            if (candidate.length > 16) return invalidImport();
+            if (!candidate.startsWith("c") || !digits(candidate.stripPrefix("c"))) return invalidImport();
+            const parsed = selectionIndex(candidate.stripPrefix("c"));
+            const position = (parsed - 1).toString();
+            if (candidate !== "c" + parsed.toString() || (edit.has("index") && position !== index)) return invalidImport();
+            index = position;
+        }
+        const numeric = selectionIndex(index);
+        if (numeric < 0 || numeric >= whole(a, "size")) return invalidImport();
+        selected.push(object([pair("index", index), pair("content", raw(edit, "content")), pair("category", raw(edit, "category"))]));
+    }
+    return array(selected);
+}
+
+export function commitImport(a: Map<string, string>): string {
+    const input = parts(raw(a, "rows"));
+    const rows: string[] = [];
+    const source = "import:" + text(a, "source") + ":" + text(a, "id");
+    for (const row of input.all) {
+        const values = members(row);
+        const saved = members(raw(values, "saved"));
+        const edit = members(raw(values, "edit"));
+        if (yes(values, "repeated") || raw(saved, "index") !== raw(edit, "index")) return invalidImport();
+        if (text(saved, "status") === "dropped_secret") continue;
+        const category = textOf(edit.get("category") ?? raw(saved, "category"));
+        if (!contextCategory(category)) return invalidImport();
+        const value = clean(textOf(edit.get("content") ?? raw(saved, "content")));
+        if (longer(value, 4000)) return invalidImport();
+        const company = text(a, "scope") === "global";
+        const safe = shortenMemory(redactContext(value, company));
+        if (safe.length < 3 || (safe.includes("[REDACTED]") && !usefulMemory(safe)) || safe !== redactContext(safe, company)) continue;
+        rows.push(object([pair("content", quote(safe)), pair("category", quote(category)),
+            pair("source_service", quote("pulse")), pair("source_ref", quote(source)),
+            pair("pinned", yes(saved, "pinned") ? "true" : ""), pair("confidence", raw(saved, "confidence"))]));
+    }
+    return array(rows);
+}
+
+export function importOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "import.frame" => importFrame(a),
+        "import.input" => importInput(a),
+        "import.transport" => text(a, "path") === memoryRoot() + "/import/preview" ? "22020096" : "16777216",
+        "import.limits" => "{\"transport\":22020096,\"json\":6295552,\"files\":2000,\"expanded\":52428800}",
+        "import.invalid" => invalidImport(),
+        "import.large" => fault(413, "IMPORT_TOO_LARGE"),
+        "import.archiveInvalid" => fault(400, "IMPORT_ARCHIVE_INVALID"),
+        "import.names" => archiveNames(a),
+        "import.parse" => importFormats(op, a),
+        "import.prepare" => prepareParts(a),
+        "import.review" => reviewRows(a),
+        "import.summary" => importSummary(a),
+        "import.expired" => flag(clock(a) >= whole(a, "expires")),
+        "import.authorize" => authorizeImport(a),
+        "import.commit" => commitImport(a),
+        _ => ""
+    };
+}

@@ -68,6 +68,8 @@ Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Adm
 
 Pulse keeps personal memory under the signed-in account and company memory under the installation. Personal learning starts enabled. Company learning starts disabled. An owner can enable company suggestions and approve them through the [System Context API](../spec/service.blastospec). Use `GET /api/context/system?scope=all` to see both tiers. The context API uses version `2026-12-22`.
 
+Open **Settings → Memory** to add, edit, forget or clear memories. **Import** accepts pasted text, ChatGPT and Claude exports, Cursor rules, Blasto JSON and text or Markdown files. Review the checked items before saving. Previews expire after 30 minutes. Only an owner can choose Company as the destination. Open **Advanced** to restore forgotten entries, export memory, configure sync or review company suggestions.
+
 For research and Vibe handoffs, Pulse includes memory only at the deployed service origin. If the deployment leaves the service URL unset, the signed-in user can choose the trusted origin by saving the URL in Settings. This prevents a shared workspace change from redirecting a teammate's memory.
 
 To connect the Core hub, an owner sets `peers.core_url` and `peer_tokens.core_token` through `PUT /api/context/system/settings`. Configure Core's Pulse peer credential to match. Use trusted HTTPS origins. Pulse sends changes and scoped clears to configured peers. A signed-in user can exchange snapshots with `POST /api/context/system/sync` and an empty JSON object. Check `peer_status` for failed delivery and `unsupported_scopes` for older peers. An empty token string removes the saved credential. Changing an existing peer origin invalidates its credential.
