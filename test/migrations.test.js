@@ -4,6 +4,14 @@ import { createHash } from "node:crypto";
 import { KV, runPage } from "./adapter.js";
 const { MigrationEngine, migrations } = await import("../src/migrations.ts");
 const { PulseApp } = await import("../src/app.ts");
+const nativeFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = async (url, init) => {
+  try {
+    if (["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"].includes(new URL(String(url)).hostname))
+      return new Response("{}", { status: 404 });
+  } catch {}
+  return nativeFetch(url, init);
+};
 const digest = (text) => createHash("sha256").update(text).digest("hex");
 const lock = "migration_locks:system";
 const rows = (db, prefix) => db.list({ prefix }).map(([, v]) => v);
@@ -14,14 +22,12 @@ test("preview is read-only, expansion preserves explicit values and reruns are i
   db.put("settings:a", { custom: true });
   db.put("share:x:b", { role: "editor" });
   const before = [...db];
-  assert.deepEqual((await engine.run(true)).versions, [1, 2, 3]);
+  assert.deepEqual((await engine.run(true)).versions, [1, 2, 3, 4]);
   assert.deepEqual([...db], before);
   await engine.run();
   assert.deepEqual(db.get("settings:a"), {
     custom: true,
     email_notifications: false,
-    external_sources_enabled: false,
-    external_sources: { hacker_news: false, reddit: false, github: false, app_store: false },
   });
   assert.equal(db.get("share:x:b").role, "editor");
   const status = await engine.status();
@@ -287,7 +293,7 @@ test("crash reports restore latest snapshot and pause writes until recovery", as
 });
 
 for (const theme of ["light", "dark"])
-  test("recovery card and controls in " + theme + " mode", async () => {
+  test("settings hide recovery and database controls in " + theme + " mode", async () => {
     const { app, token } = await fixture();
     const html = await (await app.fetch(new Request(base))).text();
     const elements = {},
@@ -312,15 +318,9 @@ for (const theme of ["light", "dark"])
     };
     await runPage(html, context);
     assert.equal(context.document.documentElement["data-theme"], theme);
-    await context.page(3);
-    assert.match(elements.main.innerHTML, /System Health &amp; Recovery/);
-    await context.click({ action: "snapshot" });
-    assert.match(elements.main.innerHTML, /Manual snapshot/);
-    querySelector("#snapshot").value =
-      app.engine.health().last_known_good_snapshot;
-    await context.click({ action: "rollback" });
-    await context.click({ action: "migrate" });
-    assert.match(elements.main.innerHTML, /Migrations · current/);
+    await context.page(2);
+    assert.doesNotMatch(elements.main.innerHTML, /System Health|Recovery|Database|Hyperdrive|Manual snapshot|Migrations/);
+    assert.match(elements.main.innerHTML, /The setup checklist is in Blasto Core/);
   });
 
 test("snapshot write failure keeps newer workspace data and pauses writes", async () => {
@@ -386,11 +386,30 @@ test("worker-style synchronous transaction groups all steps and snapshot precede
   const health = await (
     await app.fetch(new Request(base + "/api/health"))
   ).json();
-  assert.equal(health.schema_version, 3);
+  assert.equal(health.schema_version, 4);
   assert.deepEqual(commits, [
     { snapshots: 1, applied: 0 },
-    { snapshots: 1, applied: 3 },
+    { snapshots: 1, applied: 4 },
   ]);
+});
+
+test("cleanup drops leftover settings fields and help-core records", async () => {
+  const db = new KV(),
+    engine = new MigrationEngine(db);
+  db.put("settings:a", {
+    email_notifications: true,
+    core_url: "https://core.example.org",
+    vibe_url: "https://vibe.example.org",
+    external_sources_enabled: false,
+    external_sources: { hacker_news: false, reddit: false, github: false, app_store: false },
+  });
+  db.put("help-core:u1", { origin: "https://core.example.org", token: "secret", bot_id: "bot/1" });
+  await engine.run();
+  assert.deepEqual(db.get("settings:a"), { email_notifications: true });
+  assert.equal(db.has("help-core:u1"), false);
+  assert.deepEqual((await engine.run()).versions, []);
+  assert.deepEqual(db.get("settings:a"), { email_notifications: true });
+  assert.equal(db.has("help-core:u1"), false);
 });
 
 test("invalid legacy input is caught in preview without side effects", async () => {

@@ -194,7 +194,7 @@ export const memoryUI = String.raw`
               const url = name + "_url", token = name + "_token", app = appName(name);
               return '<div class="fields">' + field(copy("peerURL", { app }), url, "", "url", state.peers[url], true) +
                 '<label>' + label("peerToken", { app }) + '<input type="password" autocomplete="off" name="' +
-                token + '" placeholder="' + (state.peer_auth[name] ? human("helpSaved") : "") + '"></label></div>' +
+                token + '" placeholder="' + (state.peer_auth[name] ? label("tokenSaved") : "") + '"></label></div>' +
                 (state.peer_auth[name] ? checkbox("remove_" + name, "removeToken") : "");
             }).join("") + submitButton("savePeers", "secondary") + "</form>" : "");
         }
@@ -468,7 +468,7 @@ export const memoryUI = String.raw`
                 link.download = "blasto-" + fields.scope.value + (format === "json" ? ".json" : ".md");
                 link.click();
                 setTimeout(() => URL.revokeObjectURL(link.href), 5000);
-                return t("exported");
+                return copy("exported");
               }
             }
           }, event.submitter);

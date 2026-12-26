@@ -1,6 +1,6 @@
 // Read only the text fields of the selected export. These are temporary parts,
 // never entries. Conversation parts must still pass the learning phrase filter.
-import { Items, crowded, either, fault, isText, members, parts, raw, text, textOf, yes } from "./json.blasto";
+import { Items, crowded, either, fault, isText, members, parts, raw, text, textOf, texts, yes } from "./json.blasto";
 
 export interface ImportPart {
     content: string;
@@ -117,7 +117,15 @@ export function conversationMessages(row: Map<string, string>, doc: string): Ite
     return { all: [] };
 }
 
-export function exportParts(hint: string, file: string, doc: string): string {
+// How the host divides a large export. Each piece keeps the context fields of
+// the objects around it, because the rules above read them for every message.
+// A collection maps IDs to messages, so its members are independent.
+export function importBatches(): string {
+    const context = "role|sender|author|type|content_type|scope|source_service|category|pinned";
+    return `{"bytes":38000,"rows":500,"collections":["mapping"],"context":${texts(context.split("|"))}}`;
+}
+
+export function exportParts(hint: string, file: string, doc: string, continued: boolean): string {
     // The host batches large structured exports. Each batch is scanned once
     // per nesting level, so bound the work before parsing the outer object.
     if (doc.bytes() > 40960 || doc.startsWith("{") && crowded(doc, 512)) return fault(413, "IMPORT_TOO_LARGE");
@@ -135,7 +143,9 @@ export function exportParts(hint: string, file: string, doc: string): string {
     const found: ImportPart[] = [];
     let skipped: u32 = 0;
     if (format === "json" || format === "blasto" || format === "chatgpt_memory") {
-        if (values === "" && !root.has("content")) return fault(400, "INVALID_IMPORT");
+        // A later piece of a large export may hold only fields without memories.
+        if (values === "" && !root.has("content"))
+            return continued ? importBatch(format, found, 0) : fault(400, "INVALID_IMPORT");
         for (const item of rows) {
             const row = sourceRecord(item);
             const body = isText(item) ? textOf(item) : text(row, "content");
@@ -190,7 +200,7 @@ export function importFormats(op: string, a: Map<string, string>): string {
     const hint = a.has("format") ? text(a, "format") : "auto";
     const file = text(a, "filename").toLowerCase();
     const data = raw(a, "data");
-    if (data.startsWith("{") || data.startsWith("[")) return exportParts(hint, file, data);
+    if (data.startsWith("{") || data.startsWith("[")) return exportParts(hint, file, data, yes(a, "continued"));
     if (!isText(data) || file.endsWith(".json")) return fault(400, "INVALID_IMPORT");
     const value = textOf(data).replaceAll("\r\n", "\n").replaceAll("\r", "\n");
     const format = proseFormat(hint, file, value);

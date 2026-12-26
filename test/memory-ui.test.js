@@ -58,7 +58,7 @@ async function fixture(t) {
     await page.send("Network.setCookie", { name: "pulse", value: as.token, url: origin, httpOnly: true, secure: true });
     await page.size(1280, false);
     await page.open(origin + "/?visit=" + ++visit, "$('#run')");
-    await click("nav [data-key='3']");
+    await click("nav [data-key='2']");
     await until(visible("#memoryAdvanced"));
   }
   return { ...page, downloads, owner, account, context, settings, click, fill };

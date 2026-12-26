@@ -122,6 +122,18 @@ export function sectionNotes(b: Map<string, string>, sheet: Sheet, previous: str
 }
 
 export function researchInput(b: Map<string, string>): string {
+    const chosen = lensNames();
+    const sheet = researchSheet();
+    const fields = [required(raw(b, "industry")), required(raw(b, "persona")), required(raw(b, "workflow")),
+        quote("auto"), selections(b, sheet, ""), sectionNotes(b, sheet, "")];
+    const wrong = firstFault(fields);
+    if (wrong !== "") return wrong;
+    return object([pair("industry", fields[0]), pair("persona", fields[1]), pair("workflow", fields[2]),
+        pair("model", fields[3]), pair("lenses", chosen), pair("selections", fields[4]), pair("notes", fields[5])]);
+}
+
+// Handoff keeps the lenses and model recorded on a stored run.
+export function recordedInput(b: Map<string, string>): string {
     const known = list(lensNames());
     const chosen = strings(raw(b, "lenses"), lensNames());
     if (failed(chosen)) return chosen;
@@ -389,9 +401,10 @@ export function runRecord(a: Map<string, string>): string {
 
 export function researchOps(op: string, a: Map<string, string>): string {
     return match (op) {
-        "research.destinations" | "research.notes" | "research.budget" | "research.learn" | "research.learnable" | "research.prefill" | "research.boost"
+        "research.notes" | "research.budget" | "research.learn" | "research.learnable" | "research.prefill" | "research.boost"
             => memoryResearch(op, a),
         "research.input" => researchInput(a),
+        "research.recorded" => recordedInput(a),
         "research.project" => project(a),
         "research.defaults" => projectDefaults(),
         "research.drafts" => drafts(a),

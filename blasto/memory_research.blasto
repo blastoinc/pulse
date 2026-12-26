@@ -46,12 +46,6 @@ export function tokenCost(line: string): i64 {
 // Compute priority and exclusions before making budget decisions, even
 // when the two matching notes arrived in different host batches.
 export function promptNotes(a: Map<string, string>, notes: MemoryNote[]): string {
-    const home = clean(text(a, "home")).stripSuffix("/");
-    const destination = text(a, "origin");
-    // Workspace URLs are shared. A teammate changing one cannot authorize
-    // sending someone else's memory there. A local download has no origin.
-    const trusted = home !== "" ? home : text(a, "chosen");
-    if (destination !== "" && destination !== trusted) return "[]";
     const query = " " + text(a, "query") + " ";
     const handoff = text(a, "project");
     const rows: string[] = [];
@@ -184,14 +178,6 @@ export function learning(a: Map<string, string>): string {
 export function memoryResearch(op: string, a: Map<string, string>): string {
     // A local-only run has no Core response. When Core is configured,
     // offline fallback is never evidence that the prompt passed screening.
-    if (op === "research.destinations") {
-        const previous = members(raw(a, "previous"));
-        const origins = members(raw(a, "settings"));
-        const changes: string[] = [];
-        for (const field of "core_url|vibe_url".split("|"))
-            changes.push(pair(field, a.has(field) ? raw(origins, field) : raw(previous, field)));
-        return object(changes);
-    }
     if (op === "research.learnable") return flag(text(a, "core") === "" || text(a, "source") === "core");
     if (op === "research.budget") return promptBudget(a);
     if (op === "research.learn") return learning(a);

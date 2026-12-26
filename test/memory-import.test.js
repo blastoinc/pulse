@@ -392,3 +392,106 @@ test("large pastes keep global indexes and counts, including keys spanning input
   const exactLimit = await api(preview, { text: "a".repeat(MiB) });
   assert.equal(exactLimit.items[0].content, "a".repeat(500));
 });
+
+const message = (role, text, extra) => ({ message: { author: { role }, content: { content_type: "text", parts: [text] }, ...extra } });
+
+test("a long message beside others is split within the limit, and nothing is read twice", async () => {
+  const { owner: { api } } = await fixture();
+  const chat = mapping => JSON.stringify([{ title: "Chat", mapping }]);
+  const reported = await api(preview, upload("conversations.json", chat({
+    a: message("user", "I love jazz."), b: message("assistant", "a".repeat(35000)), c: message("assistant", "b".repeat(10000)),
+  })));
+  assert.deepEqual(rows(reported), [["interest", "I love jazz."]]);
+  assert.equal(reported.counts.skipped, 2);
+
+  // Long text of the user, other alphabets, escapes and large metadata, in the order of the conversation.
+  const long = (start, text) => start + ". " + (text + ". ").repeat(Math.ceil(60000 / text.length));
+  const mixed = await api(preview, upload("conversations.json", chat({
+    a: message("user", "I love tea."),
+    b: message("user", long("My name is Anna", "今日は会議の準備をしています")),
+    c: message("user", long("I love \"quotes\"", "\"\\\"\\")),
+    d: message("user", "My goal is to rest.", { metadata: { trace: "x".repeat(50000) } }),
+    e: message("assistant", long("I love repeating you", "Sure")),
+    f: message("user", "We use UTC."),
+  })));
+  assert.deepEqual(rows(mixed), [["interest", "I love tea."], ["background", "My name is Anna."], ["interest", "I love \"quotes\"."],
+    ["goal", "My goal is to rest."], ["convention", "We use UTC."]]);
+
+  // Instructions beside a long list of messages are one memory, not one for each piece.
+  const project = { project_instructions: "Check formatting", chat_messages: [
+    ...Array.from({ length: 40 }, (_, i) => ({ sender: "assistant", text: i + "x".repeat(3000) })),
+    { sender: "human", text: "My goal is to read more" },
+  ] };
+  for (const data of [[project], project])
+    assert.deepEqual(rows(await api(preview, upload("conversations.json", JSON.stringify(data)))),
+      [["convention", "Check formatting"], ["goal", "My goal is to read more"]]);
+
+  const entries = Array.from({ length: 300 }, (_, i) => ({ content: "Rule " + i + " " + "x".repeat(200), category: "goal", pinned: i === 299 }));
+  const blasto = await api(preview, { text: JSON.stringify({ source_service: "pulse", scope: "user", entries, notes: ["y".repeat(30000), "z".repeat(30000)] }) });
+  assert.equal(blasto.format_detected, "blasto");
+  assert.deepEqual(blasto.items.map(i => i.content), entries.map(e => e.content));
+  assert.ok(blasto.items.every(i => i.category === "goal" && i.pinned === (i.index === 299)));
+});
+
+test("a review close to its size limit is returned, and a larger one is refused", async () => {
+  const { owner: { api } } = await fixture();
+  const lines = count => ({ text: Array.from({ length: count }, (_, i) => "\"Note\" " + i + " " + "\\\"".repeat(70)).join("\n") });
+  const { items, candidates } = await api(preview, lines(2100));
+  assert.equal(items.length, 2100);
+  assert.equal(candidates.length, 2100);
+  assert.ok(JSON.stringify(items).length > 900000);
+  await api(preview, lines(4000), 413);
+});
+
+test("many short lines in one JSON list are screened in several steps", async () => {
+  const { owner: { api } } = await fixture();
+  const text = JSON.stringify(Array.from({ length: 60 }, (_, i) => Array.from({ length: 30 }, (_, j) => "Line " + i + "/" + j).join("\n")));
+  assert.equal((await api(preview, { format: "json", text })).items.length, 1800);
+});
+
+test("the review and the memories it saves change together or not at all", async () => {
+  const { db, owner: { api, token } } = await fixture();
+  const { preview_id } = await api(preview, { text: "Short meetings" });
+  const body = { preview_id, items: [{ index: 0 }] };
+  const remove = db.delete, log = console.error;
+  db.delete = function (key) {
+    if (key.startsWith("memory_import_preview:")) throw new Error("Storage is gone");
+    return remove.call(this, key);
+  };
+  console.error = () => {};
+  const app = new PulseApp(db, { BLASTO_INVITE_CODES: "TEST" });
+  const failed = await app.fetch(new Request(base + "context/system" + commit, {
+    method: "POST", headers: { Authorization: "Bearer " + token }, body: JSON.stringify(body),
+  })).catch(() => ({ ok: false }));
+  assert.equal(failed.ok, false);
+  delete db.delete;
+  console.error = log;
+  assert.deepEqual((await api()).entries, []);
+  assert.equal((await api(commit, body)).imported_count, 1);
+  await api(commit, body, 404);
+  assert.equal((await api()).entries.length, 1);
+});
+
+test("archives with encrypted, unknown or mismatched members are refused", async () => {
+  const { owner: { api } } = await fixture();
+  const name = ".cursorrules", local = 30 + name.length + "Keep tests".length;
+  const altered = change => {
+    const file = zip([[name, "Keep tests"]]);
+    change(file);
+    return api(preview, upload("rules.zip", file), 400);
+  };
+  assert.equal((await api(preview, upload("rules.zip", zip([[name, "Keep tests"]])))).items.length, 1);
+  for (const change of [
+    file => file.writeUInt16LE(1, 6),
+    file => { file.writeUInt16LE(12, 8); file.writeUInt16LE(12, local + 10); },
+    file => file.writeUInt16LE(8, 8),
+    file => file.write("x", 30),
+    file => file.writeUInt32LE(0, 0),
+    file => file.writeUInt32LE(0, local),
+    file => file.writeUInt16LE(1, local + 34),
+    file => file.writeUInt32LE(5000, local + 20),
+    file => file.writeUInt16LE(1, file.length - 18),
+    file => file.writeUInt16LE(2, file.length - 14),
+    file => file.writeUInt32LE(1, file.length - 10),
+  ]) assert.equal((await altered(change)).code, "IMPORT_ARCHIVE_INVALID");
+});

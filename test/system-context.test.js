@@ -479,3 +479,134 @@ test("a scoped clear interleaved with a pending Core exchange survives its stale
   assert.equal(synced.entries[0].active, false);
   assert.deepEqual((await api()).entries, []);
 });
+
+const numbered = (count, name, fields) => Array.from({ length: count }, (_, i) => ({
+  ...legacy, id: name + i, content: name + " " + i, scope: "user", status: "approved", clear_epoch: 0, ...fields,
+}));
+const sizes = data => [data.entries.length, data.global_entries.length];
+const stored = (db, key) => db.get(key).entries.map(e => e.id).sort();
+
+test("two peers with pages exchange stores of any size in both directions, one bounded request at a time", async t => {
+  const local = await fixture(), remote = await fixture(), token = crypto.randomUUID();
+  const mine = "system_context:" + local.owner.id, theirs = "system_context:" + remote.owner.id;
+  const shared = "system_context_global:default";
+  const user = remote.db.get("user:owner@example.org");
+  remote.db.put("user:owner@example.org", { ...user, core_sub: local.owner.id });
+  await remote.owner.api("/settings", "PUT", { peer_tokens: { pulse_token: token } });
+  await local.owner.api("/settings", "PUT", { peers: { core_url: "https://core.test" }, peer_tokens: { core_token: token } });
+  // Tombstones count toward the size of a store, too.
+  local.db.put(mine, { revision: 1, entries: [...numbered(900, "mine"), ...numbered(300, "gone", { active: false })] });
+  remote.db.put(theirs, { revision: 1, entries: numbered(1700, "theirs") });
+  remote.db.put(shared, { ...remote.db.get(shared), entries: numbered(400, "rule", { scope: "global", org_id: "default", required: false }) });
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const response = await remote.app.fetch(new Request(url, init));
+    calls.push({ sent: JSON.parse(init.body), reply: await response.clone().json() });
+    return response;
+  });
+  const { peer_status } = await local.owner.api("/sync", "POST", {});
+  assert.deepEqual(peer_status.core, { peer: "core", ok: true, unsupported: false });
+  assert.equal(calls.length, 4);
+  for (const { sent, reply } of calls)
+    for (const data of [sent, reply]) assert.ok(sizes(data)[0] + sizes(data)[1] <= 1000, String(sizes(data)));
+  assert.deepEqual(calls.map(({ sent }) => [...sizes(sent), sent.cursor]),
+    [[1000, 0, undefined], [200, 0, "1000"], [0, 0, "2000"], [0, 0, "3000"]]);
+  assert.deepEqual(calls.map(({ reply }) => reply.next_cursor), ["1000", "2000", "3000", null]);
+  assert.equal(stored(local.db, mine).length, 2900);
+  assert.deepEqual(stored(local.db, mine), stored(remote.db, theirs));
+  assert.deepEqual(stored(local.db, shared), stored(remote.db, shared));
+  assert.equal(local.db.get(mine).entries.filter(e => !e.active).length, 300);
+  // Nothing is left to merge the next time.
+  const { revision } = local.db.get(mine);
+  await local.owner.api("/sync", "POST", {});
+  assert.equal(local.db.get(mine).revision, revision);
+});
+
+test("a peer without pages still merges large stores in both directions", async t => {
+  const { app, db, owner } = await fixture(), token = crypto.randomUUID(), key = "system_context:" + owner.id;
+  await owner.api("/settings", "PUT", { peers: { core_url: "https://core.test" }, peer_tokens: { core_token: token } });
+  db.put(key, { revision: 1, entries: numbered(1001, "mine") });
+  // Core keeps every entry it receives and answers with its whole store, and with a second copy of it.
+  const known = new Map(numbered(1500, "core").map(e => [e.id, e]));
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    const data = JSON.parse(init.body);
+    calls++;
+    for (const e of data.entries) known.set(e.id, e);
+    const entries = [...known.values()];
+    return Response.json({ ok: true, service: "core", user_ref: data.user_ref, org_id: "default", entries, delta: entries,
+      global_entries: [], capabilities: ["context_global"] });
+  });
+  const pulled = await owner.api("/sync", "POST", {});
+  assert.equal(pulled.peer_status.core.ok, true);
+  assert.equal(calls, 2);
+  assert.equal(pulled.entries.length, 2501);
+  assert.equal(known.size, 2501);
+  assert.equal("next_cursor" in pulled, false);
+  // The same peer may also send its whole store in one request, and expects all of ours back.
+  const peer = client(app, token);
+  const pushed = await peer("/sync", "POST", { source_service: "core", scope: "user", user_ref: owner.id,
+    entries: [...known.values(), ...numbered(500, "new")] });
+  assert.equal(pushed.merged_count, 500);
+  assert.equal(pushed.entries.length, 3001);
+  assert.equal("next_cursor" in pushed, false);
+  await owner.api("/learn", "POST", { entries: numbered(1001, "learned") }, 400);
+  for (const page of [{ cursor: "10" }, { page_size: 0 }, { page_size: "10" }, { page_size: 10, cursor: "-1" }, { page_size: 10, cursor: 10 }])
+    await owner.api("/sync", "POST", { source_service: "pulse", entries: [], ...page }, 400);
+});
+
+test("a page also stays below the size that peers accept, and a repeated cursor ends the exchange", async t => {
+  const { db, owner } = await fixture();
+  await owner.api("/settings", "PUT", { peers: { core_url: "https://core.test" }, peer_tokens: { core_token: crypto.randomUUID() } });
+  db.put("system_context:" + owner.id, { revision: 1, entries: numbered(600, "é", { content: "é".repeat(1500) }) });
+  const sent = [];
+  let next = () => null;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    sent.push(init.body);
+    const { user_ref } = JSON.parse(init.body);
+    return Response.json({ ok: true, user_ref, org_id: "default", entries: [], global_entries: [], next_cursor: next() });
+  });
+  assert.equal((await owner.api("/sync", "POST", {})).peer_status.core.ok, true);
+  assert.equal(sent.length, 3);
+  for (const body of sent) assert.ok(new TextEncoder().encode(body).length < 1000000);
+  assert.equal(sent.flatMap(body => JSON.parse(body).entries).length, 600);
+  next = () => "7";
+  assert.equal((await owner.api("/sync", "POST", {})).peer_status.core.ok, false);
+  assert.equal(sent.length, 5);
+});
+
+test("rows of one batch that touch the same entry apply in order", async () => {
+  const { owner: { api } } = await fixture();
+  const { entry } = await api("/learn", "POST", { content: "Short reports" });
+  const { learned } = await api("/learn", "POST", { entries: [
+    { id: entry.id, content: "Long reports" }, { content: "short  REPORTS" }, { content: "Short reports", pinned: true },
+    { content: "long reports", pinned: true },
+  ] });
+  assert.deepEqual(learned.map(e => e.version), [2, 1, 2, 3]);
+  const { entries } = await api();
+  assert.deepEqual(entries.map(e => [e.id === entry.id, e.content, e.pinned]),
+    [[true, "long reports", true], [false, "Short reports", true]]);
+});
+
+test("an ID may contain a slash and stays reachable as one encoded segment", async () => {
+  const { owner: { api } } = await fixture();
+  const ids = ["notes/one", "import/preview", "x/pin", "100% ü"];
+  await api("/sync", "POST", { entries: ids.map(id => ({ ...legacy, id, content: id })) });
+  for (const id of ids) {
+    const path = "/" + encodeURIComponent(id);
+    assert.equal((await api(path, "PATCH", { content: "Edited " + id })).entry.id, id);
+    assert.equal((await api(path + "/pin", "POST", {})).entry.pinned, true);
+    assert.equal((await api(path, "DELETE")).entry.active, false);
+  }
+  await api("/notes/one", "PATCH", { content: "Two segments" }, 404);
+  await api("/x/pin", "DELETE", undefined, 404);
+});
+
+test("large stores list, export and clear without reaching the size limit of a rule", async () => {
+  const { db, owner: { api, id } } = await fixture();
+  db.put("system_context:" + id, { revision: 1, entries: numbered(3500, "entry", { content: "Referral notes ".repeat(20) }) });
+  assert.equal((await api()).entries.length, 3500);
+  assert.equal((await api("/export")).entries.length, 3500);
+  assert.equal((await api("/clear", "POST", { confirm: "CLEAR" })).cleared_count, 3500);
+  assert.deepEqual((await api()).entries, []);
+});

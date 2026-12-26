@@ -1,6 +1,7 @@
 import { memoryRoot, systemContextRoute } from "./memory.blasto";
 import {
-    Items, copy, failed, fault, flag, joined, list, members, merge, nullish, object, packed, pair, quote, raw, text, textOf, whole, yes
+    Items, copy, failed, fault, flag, joined, list, members, merge, nullish, object, packed, pair, quote, raw, text, textOf, whole, yes,
+    texts,
 } from "./json.blasto";
 import { vibeFailed } from "./client.blasto";
 import { clean, longer, required, uriDecoded } from "./text.blasto";
@@ -148,6 +149,7 @@ export function actionFor(method: string, path: string, kind: string, at: Place)
     if (kind === "memory") return "memory." + systemContextRoute(method, path);
     if (kind === "waitlist" && method === "OPTIONS") return "preflight";
     if (get && path.startsWith("/repo-icons/")) return "icon";
+    if (get && path.startsWith("/assets/")) return "asset";
     if (get && path === "/") return "page";
     if (get && (kind === "health" || kind === "capabilities")) return kind;
     if (path.startsWith("/api/auth/sso/")) {
@@ -174,6 +176,7 @@ export function actionFor(method: string, path: string, kind: string, at: Place)
             : path === "/api/recovery/crash-report" ? "recovery.report" : "recovery.missing";
     }
     if (get && path === "/api/auth/me") return "me";
+    if (get && path === "/api/bootstrap") return "bootstrap";
     if (get && path === "/api/help/docs") return "docs";
     if (post && kind === "help") return "help";
     if (kind === "settings") return get ? "settings.read" : method === "PATCH" ? "settings.save" : "missing";
@@ -212,7 +215,7 @@ export function admit(a: Map<string, string>): string {
 
 export function bodyCheck(a: Map<string, string>): string {
     // Allow JSON escaping of 24 full messages and the page context.
-    const limit: i64 = text(a, "kind") === "memory" ? 1000000 : text(a, "kind") === "help" ? 610000 : 64000;
+    const limit: i64 = text(a, "action") === "memory.sync" ? 4000000 : text(a, "kind") === "memory" ? 1000000 : text(a, "kind") === "help" ? 610000 : 64000;
     if (whole(a, "length") > limit) return fault(413, "Request too large");
     if (!yes(a, "valid")) return fault(400, "Invalid JSON");
     return whole(a, "fields") > 1000 ? fault(413, "Request too large") : "true";
@@ -236,7 +239,7 @@ export function gate(a: Map<string, string>): string {
     const personalized = action.startsWith("run") || action.startsWith("opp") || action.startsWith("sheet");
     if (expected !== "" && expected !== id && (theme || personalized || "trust switcher help settings memory".split(" ").includes(kind)))
         return fault(401, "Sign in required");
-    if (action === "switcher") {
+    if (action === "switcher" || action === "bootstrap") {
         const session = packed(raw(a, "session"));
         if (text(session, "email") === "" || raw(session, "email") !== raw(user, "email")
             || raw(session, "revision") !== raw(user, "revision")) return fault(401, "Sign in required");
@@ -359,6 +362,11 @@ export function capabilitiesView(extra: Items): string {
     return object([pair("service", quote("blasto-pulse")), pair("capabilities", object(all))]);
 }
 
+/// The parts of the first answer for a signed-in page, in order. src/app.ts reads each part from storage.
+export function bootstrapView(): string {
+    return texts(["user", "locale", "switcher", "runs", "prefill"]);
+}
+
 export function pageView(a: Map<string, string>): string {
     const site = clean(text(a, "site"));
     return object([pair("site_key", quote(site)), pair("headers", object([
@@ -385,6 +393,7 @@ export function routeOps(op: string, a: Map<string, string>): string {
         "route.storage" => storageProblem(yes(a, "conflict")),
         "route.health" => healthView(a),
         "route.capabilities" => capabilitiesView(list(raw(a, "extra"))),
+        "route.bootstrap" => bootstrapView(),
         "route.page" => pageView(a),
         "route.discovery" => health("1"),
         "route.recovery_status" => quote(recovery(!no(a, "safe"), !no(a, "locked"))),

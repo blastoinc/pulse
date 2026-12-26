@@ -3,6 +3,14 @@ import assert from "node:assert/strict";
 import { KV, runPage } from "./adapter.js";
 
 const { PulseApp } = await import("../src/app.ts");
+const nativeFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = async (url, init) => {
+  try {
+    if (["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"].includes(new URL(String(url)).hostname))
+      return new Response("{}", { status: 404 });
+  } catch {}
+  return nativeFetch(url, init);
+};
 const { collectFeeds } = await import("../src/feeds.ts");
 const { ask, bool, dict, list, nullable, num, object, oneOf, pack, str } = await import("../src/blasto-runtime.ts");
 
@@ -13,9 +21,6 @@ const research = {
   workflow: "Referrals",
   selections: { buyer: "Founder" },
   notes: { buyer: "Small practices" },
-};
-const off = {
-  hacker_news: false, reddit: false, github: false, app_store: false,
 };
 const hnHit = {
   hits: [{
@@ -91,45 +96,46 @@ function feedHosts(calls) {
     ["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"].includes(host));
 }
 
-test("default settings keep public feeds off", async () => {
+test("default settings keep public feeds on", async () => {
   const { call, setup } = fixture();
   const token = await setup();
   const { settings } = await call("settings", null, token);
-  assert.equal(settings.external_sources_enabled, false);
-  assert.deepEqual(settings.external_sources, off);
+  assert.equal("external_sources_enabled" in settings, false);
+  assert.equal("external_sources" in settings, false);
   const caps = await call("capabilities");
   assert.equal(caps.capabilities.external_feeds, true);
 });
 
-test("research without opt-in makes zero public feed requests", async (t) => {
+test("research reads every public source by default", async (t) => {
   const { call, setup } = fixture({ CORE_URL: "https://core.blasto.dev", CORE_API_TOKEN: "secret" });
   const token = await setup();
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     calls.push([String(url), init]);
+    if (feedHosts([[String(url)]]).length) return new Response("{}", { status: 404 });
     return Response.json({ result: { opportunities: [{ title: "Delay logs", problem: "Too many calls", tags: ["intake"] }] } });
   });
   const live = await call("research/runs", research, token, 201);
   assert.equal(live.run.source, "core");
-  assert.deepEqual(feedHosts(calls), []);
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0][0], "https://core.blasto.dev/api/v1/ai/route");
-  assert.deepEqual(live.run.citations ?? [], []);
+  assert.deepEqual([...new Set(feedHosts(calls))].sort(), [
+    "api.github.com", "hn.algolia.com", "itunes.apple.com", "www.reddit.com",
+  ]);
+  assert.equal(calls.some(([url]) => url === "https://core.blasto.dev/api/v1/ai/route"), true);
 });
 
-test("master switch without a source still makes zero feed requests", async (t) => {
+test("public feeds stay on", async (t) => {
   const { call, setup } = fixture();
   const token = await setup();
-  await call("settings", { external_sources_enabled: true, external_sources: off }, token, 200, "PATCH");
   const fetch = t.mock.method(globalThis, "fetch", async (url) => {
+    if (feedHosts([[String(url)]]).length) return new Response("{}", { status: 404 });
     throw new Error("unexpected fetch " + url);
   });
   const run = await call("research/runs", research, token, 201);
   assert.equal(run.run.source, "offline");
-  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(fetch.mock.callCount() > 0, true);
 });
 
-test("each source opt-in fetches only that allowlisted host", async (t) => {
+test("research fetches every allowlisted public host", async (t) => {
   const { call, setup } = fixture();
   const token = await setup();
   const replies = {
@@ -150,31 +156,19 @@ test("each source opt-in fetches only that allowlisted host", async (t) => {
     if (replies[host]) return Response.json(replies[host]);
     throw new Error("unexpected fetch " + href);
   });
-  for (const source of Object.keys(off)) {
-    calls.length = 0;
-    await call("settings", {
-      external_sources_enabled: true,
-      external_sources: { ...off, [source]: true },
-    }, token, 200, "PATCH");
-    const { run, opportunities } = await call("research/runs", research, token, 201);
-    const hosts = [...new Set(calls.map(hostOf))];
-    if (source === "hacker_news") assert.deepEqual(hosts, ["hn.algolia.com"]);
-    if (source === "reddit") assert.deepEqual(hosts, ["www.reddit.com"]);
-    if (source === "github") assert.deepEqual(hosts, ["api.github.com"]);
-    if (source === "app_store") assert.deepEqual(hosts, ["itunes.apple.com"]);
-    assert.equal(run.citations.length, 1);
-    assert.equal(opportunities[0].citations[0].source, source);
-    assert.match(opportunities[0].citations[0].url, /^https:\/\//);
-  }
+  const { run, opportunities } = await call("research/runs", research, token, 201);
+  const hosts = [...new Set(calls.map(hostOf))].sort();
+  assert.deepEqual(hosts, ["api.github.com", "hn.algolia.com", "itunes.apple.com", "www.reddit.com"]);
+  assert.equal(run.citations.length, 4);
+  assert.deepEqual(opportunities[0].citations.map((item) => item.source).sort(), [
+    "app_store", "github", "hacker_news", "reddit",
+  ]);
+  assert.match(opportunities[0].citations[0].url, /^https:\/\//);
 });
 
 test("opted-in parsers normalize public evidence and keep going after a partial failure", async (t) => {
   const { call, setup } = fixture();
   const token = await setup();
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { hacker_news: true, reddit: true, github: true, app_store: true },
-  }, token, 200, "PATCH");
   t.mock.method(globalThis, "fetch", async (url) => {
     const href = String(url);
     const host = hostOf(href);
@@ -207,14 +201,11 @@ test("opted-in parsers normalize public evidence and keep going after a partial 
 test("oversize and failed replies skip that source", async (t) => {
   const { call, setup } = fixture();
   const token = await setup();
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { ...off, hacker_news: true, reddit: true },
-  }, token, 200, "PATCH");
   t.mock.method(globalThis, "fetch", async (url) => {
     const host = hostOf(url);
     if (host === "hn.algolia.com") return new Response("x".repeat(262145), { status: 200 });
     if (host === "www.reddit.com") return Response.json(redditHit);
+    if (["api.github.com", "itunes.apple.com"].includes(host)) return new Response("{}", { status: 404 });
     throw new Error("unexpected fetch " + url);
   });
   const { run } = await call("research/runs", research, token, 201);
@@ -223,30 +214,25 @@ test("oversize and failed replies skip that source", async (t) => {
   assert.equal(run.feed_notes[0].kind, "tooLarge");
 });
 
-test("collectFeeds returns immediately when the workspace has not opted in", async (t) => {
+test("collectFeeds reads every public source", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async (url) => {
+    if (feedHosts([[String(url)]]).length) return new Response("{}", { status: 404 });
     throw new Error("unexpected fetch " + url);
   });
   const found = await collectFeeds({
     core_url: "", vibe_url: "", email_notifications: false,
-    external_sources_enabled: false, external_sources: off,
   }, research, "en");
-  assert.deepEqual(found, { items: [], notes: [] });
-  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(found.items.length, 0);
+  assert.equal(fetch.mock.callCount() > 0, true);
   const plan = ask("feeds.plan", {
-    settings: pack({ external_sources_enabled: false, external_sources: off }),
     industry: "Healthcare", persona: "Clinic manager", workflow: "Referrals",
   }, object({ fetch: bool, requests: (value) => value }));
-  assert.equal(plan.fetch, false);
+  assert.equal(plan.fetch, true);
 });
 
-test("Discover, Validate, Worksheets and Settings show opt-in controls and citations", async () => {
+test("Discover and Opportunities show public evidence without source choices", async () => {
   const { app, call, setup } = fixture();
   const token = await setup();
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { ...off, hacker_news: true },
-  }, token, 200, "PATCH");
   const fetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
     if (hostOf(url) === "hn.algolia.com") return Response.json(hnHit);
@@ -280,26 +266,24 @@ test("Discover, Validate, Worksheets and Settings show opt-in controls and citat
     })),
   };
   await runPage(html, context);
-  assert.match(elements.main.innerHTML, /Public web sources/);
-  assert.match(elements.main.innerHTML, /Use public web sources for research/);
-  assert.match(elements.main.innerHTML, /Hacker News/);
+  assert.doesNotMatch(elements.main.innerHTML, /Use public web sources for research/);
   await context.page(1);
-  assert.match(elements.main.innerHTML, /Public web sources/);
+  assert.doesNotMatch(elements.main.innerHTML, /Use public web sources for research/);
   assert.match(elements["#cards"].innerHTML, /Clinic referrals stall/);
   assert.match(elements["#cards"].innerHTML, /https:\/\/news.ycombinator.com\/item\?id=11/);
   assert.match(elements["#cards"].innerHTML, /Public posts can overstate a problem/);
-  await context.page(2);
+  await context.page(1, o.id);
   assert.match(elements.main.innerHTML, /Public web evidence/);
   assert.match(elements.main.innerHTML, /Your own evidence/);
   assert.match(elements.main.innerHTML, /Interviews/);
-  await context.page(3);
-  assert.match(elements.main.innerHTML, /Public web sources/);
+  await context.page(2);
+  assert.doesNotMatch(elements.main.innerHTML, /Use public web sources for research/);
   for (const lang of ["es", "en"]) {
     await elements["#language"].onchange({ target: { value: lang } });
-    await context.page(0);
+    await context.page(1);
     assert.match(
-      elements.main.innerHTML,
-      lang === "es" ? /Fuentes web públicas/ : /Public web sources/,
+      elements["#cards"].innerHTML,
+      /Clinic referrals stall/,
     );
   }
 });
@@ -382,15 +366,13 @@ test("Blasto keeps Core citations and otherwise attaches collected evidence", ()
 test("Core research attaches collected citations only when Core omits them", async (t) => {
   const { call, setup } = fixture({ CORE_URL: "https://core.blasto.dev", CORE_API_TOKEN: "secret" });
   const token = await setup();
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { ...off, hacker_news: true },
-  }, token, 200, "PATCH");
   t.mock.method(globalThis, "fetch", async (url) => {
     const href = String(url);
     if (hostOf(href) === "hn.algolia.com") return Response.json(hnHit);
     if (href === "https://core.blasto.dev/api/v1/ai/route")
       return Response.json({ result: { opportunities: [{ title: "Delay logs", problem: "Too many calls", tags: ["intake"] }] } });
+    if (["www.reddit.com", "api.github.com", "itunes.apple.com"].includes(hostOf(href)))
+      return new Response("{}", { status: 404 });
     throw new Error("unexpected fetch " + href);
   });
   const omitted = await call("research/runs", research, token, 201);
@@ -403,6 +385,8 @@ test("Core research attaches collected citations only when Core omits them", asy
       return Response.json({ result: { opportunities: [{
         title: "Delay logs", problem: "Too many calls", tags: ["intake"], citations: [coreCite],
       }] } });
+    if (["www.reddit.com", "api.github.com", "itunes.apple.com"].includes(hostOf(href)))
+      return new Response("{}", { status: 404 });
     throw new Error("unexpected fetch " + href);
   });
   const kept = await call("research/runs", research, token, 201);
@@ -412,10 +396,6 @@ test("Core research attaches collected citations only when Core omits them", asy
 test("pretty-printed and padded feed JSON still becomes citations", async (t) => {
   const { call, setup } = fixture();
   const token = await setup();
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { hacker_news: true, reddit: true, github: true, app_store: true },
-  }, token, 200, "PATCH");
   t.mock.method(globalThis, "fetch", async (url) => {
     const href = String(url);
     const host = hostOf(href);
@@ -437,10 +417,6 @@ test("pretty-printed and padded feed JSON still becomes citations", async (t) =>
   assert.equal(parsed.items.length, 1);
   assert.equal(parsed.items[0].title, "Clinic referrals stall");
   const reviews = ask("feeds.reviews", {
-    settings: pack({
-      external_sources_enabled: true,
-      external_sources: { ...off, app_store: true },
-    }),
     body: pretty(storeSearch),
   }, object({ fetch: bool, requests: list(object({
     source: oneOf("hacker_news", "reddit", "github", "app_store"),
@@ -455,10 +431,6 @@ test("pretty-printed and padded feed JSON still becomes citations", async (t) =>
 test("oversize replies cancel the stream before reading the rest", async (t) => {
   const { call, setup } = fixture();
   const token = await setup();
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { ...off, hacker_news: true, reddit: true },
-  }, token, 200, "PATCH");
   let cancelled = false;
   let pulls = 0;
   t.mock.method(globalThis, "fetch", async (url) => {
@@ -475,6 +447,7 @@ test("oversize replies cancel the stream before reading the rest", async (t) => 
       return new Response(stream, { status: 200 });
     }
     if (host === "www.reddit.com") return Response.json(redditHit);
+    if (["api.github.com", "itunes.apple.com"].includes(host)) return new Response("{}", { status: 404 });
     throw new Error("unexpected fetch " + url);
   });
   const { run } = await call("research/runs", research, token, 201);
@@ -485,23 +458,17 @@ test("oversize replies cancel the stream before reading the rest", async (t) => 
   assert.ok(pulls < 12, "reader kept pulling after the size cap");
 });
 
-test("saving source choices keeps unsaved Discover and worksheet drafts", async () => {
+test("opening an opportunity shows the worksheet plan", async () => {
   const { app, call, setup } = fixture();
   const token = await setup();
   const { opportunities: [o] } = await call("research/runs", research, token, 201);
-  await call("worksheets", { opportunity_id: o.id }, token, 201);
   const { context, elements } = await openUi(app, token);
-  await context.page(0);
-  elements.main.innerHTML += '<textarea name="workflow">UNSAVED DISCOVER DRAFT</textarea>';
-  await context.save({ id: "feeds", dataset: {} });
-  assert.match(elements.main.innerHTML, /UNSAVED DISCOVER DRAFT/);
-  await context.page(2);
-  elements.main.innerHTML += '<textarea name="note-scope">UNSAVED SHEET DRAFT</textarea>';
-  await context.save({ id: "feedsSheet", dataset: {} });
-  assert.match(elements.main.innerHTML, /UNSAVED SHEET DRAFT/);
+  await context.page(1, o.id);
+  assert.match(elements.main.innerHTML, /id="plan"/);
+  assert.doesNotMatch(elements.main.innerHTML, /id="feeds"|id="feedsSheet"|Use public web sources/);
 });
 
-test("a delayed Validate settings load does not overwrite the next tab", async () => {
+test("a delayed Opportunities load does not overwrite Settings", async () => {
   const { app, call, setup } = fixture();
   const token = await setup();
   const { opportunities: [o] } = await call("research/runs", research, token, 201);
@@ -517,7 +484,7 @@ test("a delayed Validate settings load does not overwrite the next tab", async (
     const next = app.fetch(new Request(base + path, {
       ...options, headers: { ...options?.headers, Authorization: "Bearer " + token },
     }));
-    if (hold && String(path) === "/api/settings" && method === "GET") {
+    if (hold && String(path) === "/api/opportunities" && method === "GET") {
       blocked();
       return gate.then(() => next);
     }
@@ -530,8 +497,8 @@ test("a delayed Validate settings load does not overwrite the next tab", async (
   await context.page(2);
   release();
   await pending;
-  assert.match(elements.main.innerHTML, /id="feedsSheet"/);
-  assert.doesNotMatch(elements.main.innerHTML, /id="feedsValidate"/);
+  assert.match(elements.main.innerHTML, /id="settings"/);
+  assert.doesNotMatch(elements.main.innerHTML, /id="cards"/);
 });
 
 test("draft and stress answers keep Blasto citation arrays without host fallbacks", async () => {
@@ -541,10 +508,6 @@ test("draft and stress answers keep Blasto citation arrays without host fallback
   assert.deepEqual(empty.opportunities[0].citations, []);
   const emptyStress = await call("opportunities/" + empty.opportunities[0].id + "/stress-test", {}, token);
   assert.deepEqual(emptyStress.opportunity.stress_test.citations, []);
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { ...off, hacker_news: true },
-  }, token, 200, "PATCH");
   const fetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
     if (hostOf(url) === "hn.algolia.com") return Response.json(hnHit);
@@ -663,10 +626,6 @@ test("collect keeps a citation from every enabled source when the budget is full
 
   const { call, setup } = fixture();
   const token = await setup();
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { hacker_news: true, reddit: true, github: true, app_store: true },
-  }, token, 200, "PATCH");
   t.mock.method(globalThis, "fetch", async (url) => {
     const href = String(url);
     const host = hostOf(href);
@@ -684,15 +643,13 @@ test("collect keeps a citation from every enabled source when the budget is full
   ]);
 });
 
-test("language change restores dirty source-choice forms", async () => {
+test("language change restores dirty settings and worksheet forms", async () => {
   const { app, call, setup } = fixture();
   const token = await setup();
+  const { opportunities: [o] } = await call("research/runs", research, token, 201);
   const { context, elements } = await openUi(app, token);
-  await context.page(0);
+  await context.page(2);
   const forms = {
-    "#feeds": { id: "feeds" },
-    "#feedsValidate": { id: "feedsValidate" },
-    "#feedsSheet": { id: "feedsSheet" },
     "#settings": { id: "settings" },
     "#plan": { id: "plan" },
   };
@@ -718,23 +675,20 @@ test("language change restores dirty source-choice forms", async () => {
   };
   context.confirm = () => false;
   await elements["#language"].onchange({ target: { value: "es" } });
-  assert.equal(marked.some((item) => item.id === "feeds" && item.state === true), true);
+  assert.equal(marked.some((item) => item.id === "settings" && item.state === true), true);
   assert.equal(unsaved, true);
   await context.document.onclick({
     target: { closest: () => ({ dataset: { action: "tab", key: "1" }, disabled: false }) },
   });
-  assert.match(elements.main.innerHTML, /id="feeds"/);
-  assert.doesNotMatch(elements.main.innerHTML, /id="feedsValidate"/);
+  assert.match(elements.main.innerHTML, /id="settings"/);
+  await context.page(1, o.id);
+  assert.match(elements.main.innerHTML, /id="plan"/);
 });
 
 test("Spanish feed notes stay in plain language", async (t) => {
   const { app, call, setup } = fixture();
   const token = await setup();
-  await call("settings", {
-    locale: "es",
-    external_sources_enabled: true,
-    external_sources: { ...off, reddit: true },
-  }, token, 200, "PATCH");
+  await call("settings", { locale: "es" }, token, 200, "PATCH");
   t.mock.method(globalThis, "fetch", async () => Response.json({}, { status: 429 }));
   const res = await app.fetch(new Request("https://pulse.blasto.dev/api/research/runs", {
     method: "POST",

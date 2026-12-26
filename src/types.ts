@@ -52,18 +52,10 @@ export interface Env extends Config {
   DB?: D1Database;
   HYPERDRIVE?: Hyperdrive;
 }
-export interface ExternalSources {
-  hacker_news: boolean;
-  reddit: boolean;
-  github: boolean;
-  app_store: boolean;
-}
 export interface Settings {
   core_url: string;
   vibe_url: string;
   email_notifications: boolean;
-  external_sources_enabled: boolean;
-  external_sources: ExternalSources;
 }
 export interface PublicCitation {
   source: "hacker_news" | "reddit" | "github" | "app_store";

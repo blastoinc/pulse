@@ -35,8 +35,12 @@ const project = object({
 });
 const vars = mapOf(copy);
 
+const researchShape = object(researchFields);
 export function input(b: Body): ResearchInput {
-  return ask("research.input", b, object(researchFields));
+  return ask("research.input", b, researchShape);
+}
+export function recorded(b: Body): ResearchInput {
+  return ask("research.recorded", b, researchShape);
 }
 export function score(b: Body): ScoreBreakdown {
   return ask("research.score", { score: b }, points);

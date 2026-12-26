@@ -1,12 +1,12 @@
 // Binary and JSON transport for the Blasto importer. Nothing in this module
 // writes to memory, sends an upload to a peer or extracts files to disk.
 import {
-  ask, bool, constant, flags, list, maybe, nullable, num, object, oneOf, str, type Answer,
+  ask, bool, constant, flags, list, maybe, nullable, num, object, oneOf, str, yes, type Answer,
 } from "./blasto-runtime.ts";
 import { Failure, RulesFailure } from "./failure.ts";
 import { id, type Body } from "./types.ts";
 
-const limits = () => constant("import.limits", object({ transport: num, json: num, files: num, expanded: num }));
+const limits = () => constant("import.limits", object({ transport: num, json: num }));
 function refuse(reason: "invalid" | "large" | "archiveInvalid"): never {
   return ask("import." + reason, {}, () => { throw new RulesFailure(); });
 }
@@ -61,9 +61,10 @@ function crc32(bytes: Uint8Array) {
   return (crc ^ -1) >>> 0;
 }
 
-// Single-disk ZIP, stored and raw DEFLATE. Read sizes from the directory so
-// streaming writers with data descriptors work. Bound output independently
-// of the declared sizes, and verify the local header, length and CRC.
+// Read the structure of a ZIP file and inflate its members. Blasto decides from
+// these facts whether the archive is acceptable and which members to read.
+// Sizes come from the directory, so streaming writers with data descriptors
+// work. The output of each member stays within its declared size.
 async function* unzip(buffer: ArrayBuffer) {
   const view = new DataView(buffer);
   const u16 = (at: number) => view.getUint16(at, true);
@@ -72,42 +73,51 @@ async function* unzip(buffer: ArrayBuffer) {
   let end = buffer.byteLength - 22;
   const min = Math.max(0, end - 65535);
   while (end >= min && (u32(end) !== 0x06054b50 || end + 22 + u16(end + 20) !== buffer.byteLength)) end--;
-  if (end < min || u32(end + 4) !== 0) refuse("archiveInvalid");
-  const count = u16(end + 10);
-  if (count > limits().files) refuse("large");
-  const start = u32(end + 16);
-  if (count !== u16(end + 8) || start + u32(end + 12) !== end) refuse("archiveInvalid");
-  let offset = start, total = 0;
+  const found = end >= min;
+  const start = found ? u32(end + 16) : 0;
+  const { count } = ask("import.archive", {
+    found, end, start, ...(found && { disk: u32(end + 4), here: u16(end + 8), count: u16(end + 10), size: u32(end + 12) }),
+  }, object({ count: num }));
   const entries = [];
+  let offset = start, expanded = 0;
   for (let i = 0; i < count; i++) {
-    if (offset + 46 > end || u32(offset) !== 0x02014b50 || u16(offset + 34)) refuse("archiveInvalid");
-    const size = u32(offset + 24);
-    total += size;
-    if (total > limits().expanded) refuse("large");
     const filename = name(offset + 46, u16(offset + 28));
-    if (filename.includes("\0")) refuse("archiveInvalid");
-    entries.push({ filename, size, local: u32(offset + 42), method: u16(offset + 10),
-      compressed: u32(offset + 20), checksum: u32(offset + 16) });
-    offset += 46 + u16(offset + 28) + u16(offset + 30) + u16(offset + 32);
+    const next = offset + 46 + u16(offset + 28) + u16(offset + 30) + u16(offset + 32);
+    entries.push({ filename, signature: u32(offset), disk: u16(offset + 34), size: u32(offset + 24), local: u32(offset + 42),
+      method: u16(offset + 10), compressed: u32(offset + 20), checksum: u32(offset + 16), next });
+    offset = next;
   }
-  if (offset !== end) refuse("archiveInvalid");
+  const batches = [];
   for (let i = 0; i < count; i += 100) {
-    const batch = entries.slice(i, i + 100);
-    const names = batch.map(e => e.filename);
-    const read = ask("import.names", { names }, flags(batch.length));
-    for (const [j, entry] of batch.entries()) {
-      if (!read[j]) continue;
-      const { filename, size, local, method, compressed, checksum } = entry;
-      if (local + 30 > start || u32(local) !== 0x04034b50 || (u16(local + 6) & 1) || u16(local + 8) !== method ||
-          name(local + 30, u16(local + 26)) !== filename || (method !== 0 && method !== 8)) refuse("archiveInvalid");
-      const at = local + 30 + u16(local + 26) + u16(local + 28);
-      if (at + compressed > start) refuse("archiveInvalid");
-      const packed = new Uint8Array(buffer, at, compressed);
+    const rows = entries.slice(i, i + 100);
+    const members = rows.map(({ signature, disk, size, next, filename }) => ({
+      signature, disk, size, next, name: filename.replaceAll("\0", "/../") }));
+    const { read, total } = ask("import.members", { members, end, expanded, last: i + 100 >= count },
+      object({ read: flags(rows.length), total: num }));
+    expanded = total;
+    batches.push(rows.filter((_, j) => read[j]));
+  }
+  for (const batch of batches) {
+    if (!batch.length) continue;
+    ask("import.locals", { start, members: batch.map(({ filename, local, method, compressed }) => ({
+      signature: u32(local), flags: u16(local + 6), method, local_method: u16(local + 8),
+      same: name(local + 30, u16(local + 26)) === filename,
+      stop: local + 30 + u16(local + 26) + u16(local + 28) + compressed,
+    })) }, yes);
+    let ready: { filename: string; bytes: Uint8Array<ArrayBuffer>; size: number; checksum: number }[] = [], held = 0;
+    for (const [i, { filename, size, local, method, compressed, checksum }] of batch.entries()) {
+      const packed = new Uint8Array(buffer, local + 30 + u16(local + 26) + u16(local + 28), compressed);
       const bytes = method === 0 ? packed :
         await bounded(new Blob([packed]).stream().pipeThrough(new DecompressionStream("deflate-raw")), size);
-      if (bytes.length !== size || crc32(bytes) !== checksum ||
-          (bytes[0] === 80 && bytes[1] === 75 && bytes[2] === 3 && bytes[3] === 4)) refuse("archiveInvalid");
-      yield { filename, text: utf8.decode(bytes) };
+      ready.push({ filename, bytes, size, checksum });
+      held += bytes.length;
+      if (held < 1048576 && i < batch.length - 1) continue;
+      ask("import.contents", { members: ready.map(({ bytes, size, checksum }) => ({
+        size, length: bytes.length, checksum, actual: crc32(bytes), head: [...bytes.subarray(0, 4)].join(" "),
+      })) }, yes);
+      for (const { filename, bytes } of ready) yield { filename, text: utf8.decode(bytes) };
+      ready = [];
+      held = 0;
     }
   }
 }
@@ -130,27 +140,38 @@ async function* documents(body: Body) {
   }
 }
 
+const bytesOf = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
+
 // Send complete lines where possible. Oversize lines use the same Blasto
-// framing rule to carry unfinished sentences and private key blocks.
-function* textBatches(text: string) {
+// framing rule to carry unfinished sentences and private key blocks. Text
+// inside a JSON export also has a limit in bytes, because escaping and other
+// alphabets need several bytes for one character.
+function* textBatches(text: string, limit = Infinity) {
   const lines = text.replace(/\r\n?/g, "\n");
   const shape = object({ value: str, inside: bool, tail: str });
   let start = 0;
   let frame: Answer<typeof shape> = { value: "", inside: false, tail: "" };
   do {
-    let end = start;
+    let end = start, size = 2;
+    const room = () => Math.max(256, limit - (limit < Infinity ? bytesOf(frame.tail) : 0));
     for (let i = 0; i < 200 && end < lines.length; i++) {
       const next = lines.indexOf("\n", end);
       const after = next < 0 ? lines.length : next + 1;
       if (end > start && after - start > 16384) break;
+      if (limit < Infinity) {
+        size += bytesOf(lines.slice(end, after)) - 2;
+        if (end > start && size > room()) break;
+      }
       end = after;
     }
-    if (!start && end === lines.length && end <= 16384) {
+    if (!start && end === lines.length && end <= 16384 && size <= limit) {
       yield lines;
       return;
     }
     while (start < end) {
       let stop = Math.min(start + 16384, end);
+      while (limit < Infinity && stop - start > 256 && bytesOf(lines.slice(start, stop)) > room())
+        stop = start + ((stop - start) >> 1);
       if (stop < end && /[\ud800-\udbff]/.test(lines[stop - 1])) stop--;
       frame = ask("import.frame", {
         value: lines.slice(start, stop), more: stop < end, inside: frame.inside, tail: frame.tail,
@@ -161,42 +182,95 @@ function* textBatches(text: string) {
   } while (start < lines.length);
 }
 
-// Partition large JSON collections without interpreting their fields.
-// Carry the enclosing shape through each bounded WASI invocation.
-function* jsonBatches(data: unknown, depth = 0): Generator<unknown> {
-  if (depth > 32) refuse("large");
-  const bytes = encoder.encode(JSON.stringify(data)).length;
-  if (bytes <= 38000 && (!Array.isArray(data) || data.length <= 500)) {
+const batching = () => constant("import.batches", object({
+  bytes: num, rows: num, context: list(str), collections: list(str),
+}));
+
+// Partition large JSON collections without interpreting their text. Every
+// piece fits the limit of one rule call, the fields around it included. Fields
+// that give a message its meaning, like its author, go with each piece. All
+// other content is sent exactly once, so no memory shows up twice.
+function* jsonBatches(data: unknown, limit = batching().bytes, collection = false, depth = 0): Generator<unknown> {
+  const { rows, context, collections } = batching();
+  if (depth > 32 || limit < 2048) refuse("large");
+  const fields = data && typeof data === "object" && !Array.isArray(data) ? Object.entries(data) : [];
+  if (bytesOf(data) <= limit && (Array.isArray(data) ? data.length : fields.length) <= rows) {
     yield data;
     return;
   }
   if (typeof data === "string") {
-    for (const batch of textBatches(data)) yield batch;
+    yield* textBatches(data, limit);
     return;
   }
   if (!data || typeof data !== "object") refuse("large");
+  // Two brackets around the piece, and a comma after each part of it.
   if (Array.isArray(data)) {
-    if (data.length === 1) {
-      for (const child of jsonBatches(data[0], depth + 1)) yield [child];
-    } else {
-      const middle = Math.floor(data.length / 2);
-      yield* jsonBatches(data.slice(0, middle), depth + 1);
-      yield* jsonBatches(data.slice(middle), depth + 1);
+    let batch: unknown[] = [], size = 2;
+    for (const item of data) {
+      const n = bytesOf(item) + 1;
+      if (batch.length && (batch.length >= rows || size + n > limit)) {
+        yield batch;
+        batch = [];
+        size = 2;
+      }
+      if (n + 2 > limit) {
+        for (const child of jsonBatches(item, limit - 3, false, depth + 1)) yield [child];
+      } else {
+        batch.push(item);
+        size += n;
+      }
     }
+    if (batch.length) yield batch;
     return;
   }
-  const fields = Object.entries(data);
-  if (fields.length === 1 && encoder.encode(fields[0][0]).length > 38000) refuse("large");
-  const sizes = fields.map(([, value]) => encoder.encode(JSON.stringify(value)).length);
-  const largest = sizes.reduce((a, b, i) => sizes[a] > b ? a : i, 0);
-  const [key, value] = fields[largest];
-  if (fields.length > 500 || sizes[largest] * 2 < bytes) {
-    const middle = Math.floor(fields.length / 2);
-    yield* jsonBatches(Object.fromEntries(fields.slice(0, middle)), depth + 1);
-    yield* jsonBatches(Object.fromEntries(fields.slice(middle)), depth + 1);
-  } else {
-    for (const child of jsonBatches(value, depth + 1)) yield { ...data, [key]: child };
+  const all = fields.map(([key, value]) => {
+    const name = bytesOf(key) + 2;
+    return { key, value, name, size: name + bytesOf(value) };
+  });
+  type Field = typeof all[number];
+  const total = (some: Field[]) => some.reduce((sum, field) => sum + field.size, 0);
+  const build = (some: Field[]) => Object.fromEntries(some.map(({ key, value }) => [key, value]));
+  const around = collection ? [] : all.filter(({ key, size }) => context.includes(key) && size <= 2000);
+  const base = 2 + total(around);
+  const groups: Field[][] = [], heavy: Field[] = [];
+  let group: Field[] = [], size = base;
+  function* split(field: Field, extra: Field[] = []) {
+    const { key, value, name } = field;
+    for (const child of jsonBatches(value, limit - base - total(extra) - name, collections.includes(key), depth + 1)) {
+      yield { ...build(around), ...build(extra), [key]: child };
+      extra = [];
+    }
   }
+  for (const field of all) {
+    if (around.includes(field)) continue;
+    const large = base + field.size > limit;
+    if (group.length && (large && collection || !large && (around.length + group.length >= rows || size + field.size > limit))) {
+      groups.push(group);
+      group = [];
+      size = base;
+    }
+    // A collection keeps its order, which is the order of the conversation.
+    if (large && collection) {
+      for (const done of groups.splice(0)) yield build(done);
+      yield* split(field);
+    } else if (large) heavy.push(field);
+    else {
+      group.push(field);
+      size += field.size;
+    }
+  }
+  if (group.length) groups.push(group);
+  if (collection) {
+    for (const done of groups) yield build(done);
+    return;
+  }
+  // Start with the largest field, because the first piece shows the format.
+  // A few small fields fit beside it and need no piece of their own.
+  const beside = heavy.length && groups.length === 1 && total(groups[0]) <= 4000 ? groups.pop()! : [];
+  heavy.sort((a, b) => b.size - a.size);
+  for (const [i, field] of heavy.entries()) yield* split(field, i ? [] : beside);
+  groups.sort((a, b) => Math.max(...b.map(field => field.size)) - Math.max(...a.map(field => field.size)));
+  for (const done of groups) yield { ...build(around), ...build(done) };
 }
 
 const category = oneOf("background", "interest", "preference", "convention", "project_learning", "goal");
@@ -211,8 +285,8 @@ const candidateFields = {
   selected: bool, status: oneOf("new", "duplicate", "forgotten_before", "secret_removed", "dropped_secret"),
   redactions: list(oneOf("contact", "secret")), note: maybe(oneOf("personal_only")),
 };
-export const candidate = object(candidateFields);
-export const legacyCandidate = object({ ...candidateFields,
+const candidate = object(candidateFields);
+const legacyCandidate = object({ ...candidateFields,
   status: oneOf("new", "duplicate", "previously_forgotten", "secret_removed", "dropped_secret"),
 });
 const counts = object({
@@ -242,7 +316,8 @@ export function expireImports(db: SyncKvStorage) {
   }
 }
 
-export function storePreview(db: SyncKvStorage, key: string, record?: Preview) {
+/** Saves a review, or removes it once it was used. */
+export function storePreview(db: Pick<SyncKvStorage, "put" | "delete">, key: string, record?: Preview) {
   if (record) {
     db.put(expiry + key, { key, expires: record.expires });
     db.put(key, record);
@@ -255,46 +330,64 @@ export function storePreview(db: SyncKvStorage, key: string, record?: Preview) {
 export async function makePreview(body: Body, user: string, scope: string, admin: boolean,
   match: (row: { category: string; content: string }) => Match | undefined) {
   const items: Item[] = [];
-  let format: string | undefined, skipped = 0, bytes = 0;
+  let format: string | undefined, known = false, skipped = 0, size = 0;
+  // Screen the parts of many small files and batches together.
+  let waiting: Answer<typeof part>[] = [], lines = 0, weight = 0;
+  const review = () => {
+    if (!waiting.length) return;
+    const batch = ask("import.prepare", { scope, parts: waiting }, object({ rows: list(prepared), skipped: num }));
+    waiting = [];
+    lines = weight = 0;
+    skipped += batch.skipped;
+    for (let j = 0; j < batch.rows.length; j += 250) {
+      const rows = batch.rows.slice(j, j + 250);
+      const matches = rows.map(row => {
+        const old = match(row);
+        return old && { id: old.id, active: old.active };
+      });
+      const reviewed = ask("import.review", { rows, matches, admin, start: items.length, size }, list(candidate));
+      if (reviewed.length !== rows.length) throw new RulesFailure();
+      size += encoder.encode(JSON.stringify(reviewed)).length;
+      items.push(...reviewed);
+    }
+  };
   for await (const doc of documents(body)) {
     let data: unknown = doc.text;
     if (/^\s*[\[{]/.test(doc.text)) {
       try { data = JSON.parse(doc.text); } catch { /* Let the format rule validate prose. */ }
     }
     const batches = typeof data === "string" ? textBatches(data) : jsonBatches(data);
-    let hint = doc.format;
+    let hint = doc.format, continued = false;
     for (const data of batches) {
-      const result = ask("import.parse", { format: hint, filename: doc.filename, data }, parsed);
+      const result = ask("import.parse", { format: hint, filename: doc.filename, data, continued }, parsed);
       hint = result.format_detected;
-      format ??= result.format_detected;
+      continued = true;
+      // The first piece with text names the format.
+      if (!known) format = result.format_detected;
+      known ||= result.parts.length > 0;
       skipped += result.skipped;
-      for (let i = 0; i < result.parts.length; i += 100) {
-        const parts = result.parts.slice(i, i + 100);
-        const batch = ask("import.prepare", { scope, parts }, object({ rows: list(prepared), skipped: num }));
-        skipped += batch.skipped;
-        for (let j = 0; j < batch.rows.length; j += 100) {
-          const rows = batch.rows.slice(j, j + 100);
-          const matches = rows.map(row => {
-            const old = match(row);
-            return old && { id: old.id, active: old.active };
-          });
-          const reviewed = ask("import.review", { rows, matches, admin, start: items.length }, list(candidate));
-          // Stop accumulating as soon as the review would exceed the
-          // compiler's 1 MiB packed JSON input for memory.response.
-          bytes += encoder.encode(JSON.stringify(reviewed)).length;
-          if (bytes > 1048576) refuse("large");
-          items.push(...reviewed);
-        }
+      for (const row of result.parts) {
+        const units = (row.content.match(/[\n.!?]/g)?.length ?? 0) + 1, n = bytesOf(row);
+        if (waiting.length >= 100 || lines + units > 900 || weight + n > 200000) review();
+        waiting.push(row);
+        lines += units;
+        weight += n;
       }
     }
   }
-  if (!format) refuse("invalid");
+  review();
   const statuses = [];
   for (let i = 0; i < items.length; i += 500) statuses.push(items.slice(i, i + 500).map(item => item.status));
-  const meta = ask("import.summary", { format, skipped, id: id(), now: Date.now(), statuses },
+  const meta = ask("import.summary", { format, size, skipped, id: id(), now: Date.now(), statuses },
     object({ ...summary, expires: num }));
   const key = previewKey(user, scope, meta.preview_id);
-  return { key, record: { ...meta, user, scope, items }, preview: { ...meta, expires_at: new Date(meta.expires).toISOString() } };
+  const candidates = [];
+  for (let i = 0; i < items.length; i += 500)
+    candidates.push(...ask("import.legacy", { items: items.slice(i, i + 500) }, list(legacyCandidate)));
+  return {
+    key, record: { ...meta, user, scope, items }, lists: { items, candidates },
+    preview: { ...meta, expires_at: new Date(meta.expires).toISOString() },
+  };
 }
 
 const edit = object({ index: num, content: maybe(str), category: maybe(str) });

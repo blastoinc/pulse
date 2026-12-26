@@ -1,10 +1,10 @@
 // External memory is untrusted data. Only the scrubbed review rows cross the
 // storage boundary. A submitted edit goes through the same screen again.
-import { array, clock, crowded, cut, fault, flag, isText, list, members, object, pair, parts, quote, raw, text, textOf, whole, yes } from "./json.blasto";
+import { array, clock, crowded, cut, failed, fault, flag, isText, list, members, object, pair, parts, quote, raw, text, textOf, whole, yes } from "./json.blasto";
 import { clean, digits, longer } from "./text.blasto";
 import { contextCategory, memoryRoot } from "./memory.blasto";
 import { digit, letter, maskBlocks, redactContext, space } from "./redaction.blasto";
-import { importFormats, ImportPart } from "./import-formats.blasto";
+import { importBatches, importFormats, ImportPart } from "./import-formats.blasto";
 
 export function invalidImport(): string {
     return fault(400, "INVALID_IMPORT");
@@ -21,24 +21,75 @@ export function importInput(a: Map<string, string>): string {
     return object([pair("format", quote(format)), pair("archive", flag(file && name.endsWith(".zip")))]);
 }
 
+// The structure of an upload is untrusted. The host reads raw numbers from the
+// ZIP file, and these rules decide whether to go on. Only a single-disk
+// archive whose directory ends exactly where its end record starts is accepted.
+export function invalidArchive(): string {
+    return fault(400, "IMPORT_ARCHIVE_INVALID");
+}
+
+export function archiveEnd(a: Map<string, string>): string {
+    if (!yes(a, "found") || whole(a, "disk") !== 0) return invalidArchive();
+    const count = whole(a, "count");
+    if (count > 2000) return fault(413, "IMPORT_TOO_LARGE");
+    if (count !== whole(a, "here") || whole(a, "start") + whole(a, "size") !== whole(a, "end")) return invalidArchive();
+    return `{"count":${count}}`;
+}
+
 // Never extract paths. Only these archive members can supply text.
-export function archiveNames(a: Map<string, string>): string {
-    const names = list(raw(a, "names"));
-    const actions: string[] = [];
-    for (const path of names.all) {
-        const name = path.replaceAll("\\", "/").toLowerCase();
-        if (name.includes("..") || name.startsWith("/") || name.includes(":")) {
-            actions.push("false");
-            continue;
-        }
-        if (name.endsWith(".zip")) return fault(400, "IMPORT_ARCHIVE_INVALID");
-        const rules = "/.cursor/rules/";
-        const full = "/" + name;
-        const pos = full.indexOf(rules) ?? full.length;
-        const cursor = name.endsWith(".mdc") && pos < full.length && !full.slice(i64(pos + rules.length), i64(full.length)).includes("/");
-        actions.push(flag(cursor || full.endsWith("/.cursorrules") || full.endsWith("/conversations.json")));
+export function archiveMember(path: string): string {
+    const name = path.replaceAll("\\", "/").toLowerCase();
+    if (name.includes("..") || name.startsWith("/") || name.includes(":")) return "false";
+    if (name.endsWith(".zip")) return invalidArchive();
+    const rules = "/.cursor/rules/";
+    const full = "/" + name;
+    const pos = full.indexOf(rules) ?? full.length;
+    const cursor = name.endsWith(".mdc") && pos < full.length && !full.slice(i64(pos + rules.length), i64(full.length)).includes("/");
+    return flag(cursor || full.endsWith("/.cursorrules") || full.endsWith("/conversations.json"));
+}
+
+export function archiveMembers(a: Map<string, string>): string {
+    const rows = parts(raw(a, "members"));
+    const read: string[] = [];
+    let total = whole(a, "expanded");
+    let next: i64 = 0;
+    for (const row of rows.all) {
+        const member = members(row);
+        next = whole(member, "next");
+        if (whole(member, "signature") !== 33639248 || whole(member, "disk") !== 0 || next > whole(a, "end")) return invalidArchive();
+        total += whole(member, "size");
+        if (total > 52428800) return fault(413, "IMPORT_TOO_LARGE");
+        const wanted = archiveMember(text(member, "name"));
+        if (failed(wanted)) return wanted;
+        read.push(wanted);
     }
-    return array(actions);
+    if (yes(a, "last") && next !== whole(a, "end")) return invalidArchive();
+    return `{"read":${array(read)},"total":${total}}`;
+}
+
+// The local header must describe the same stored or deflated member, without
+// encryption, and the member must end before the directory starts.
+export function archiveLocals(a: Map<string, string>): string {
+    const rows = parts(raw(a, "members"));
+    for (const row of rows.all) {
+        const member = members(row);
+        const method = whole(member, "method");
+        if (whole(member, "signature") !== 67324752 || whole(member, "flags") % 2 !== 0 || !yes(member, "same")
+            || !member.has("method") || method !== whole(member, "local_method") || (method !== 0 && method !== 8)
+            || whole(member, "stop") > whole(a, "start")) return invalidArchive();
+    }
+    return "true";
+}
+
+// Compare what was inflated with the directory, and refuse a disguised archive.
+export function archiveContents(a: Map<string, string>): string {
+    const rows = parts(raw(a, "members"));
+    for (const row of rows.all) {
+        const member = members(row);
+        if (!member.has("actual") || raw(member, "length") !== raw(member, "size") || raw(member, "actual") !== raw(member, "checksum")
+            || text(member, "head") === "80 75 3 4") return invalidArchive();
+    }
+    return "true";
 }
 
 // Carry multiline key masking across batches. The sentinel is consumed
@@ -69,7 +120,7 @@ export function importFrame(a: Map<string, string>): string {
         tail = cut(data, end, data.length);
         if (tail.length > 4096) tail = tail.slice(0, 2048) + tail.slice(-2048, i64(tail.length));
     }
-    return object([pair("value", quote(ready)), pair("inside", flag(covered)), pair("tail", quote(tail))]);
+    return `{"value":${quote(ready)},"inside":${covered},"tail":${quote(tail)}}`;
 }
 
 export function memoryLine(line: string): string {
@@ -147,10 +198,9 @@ export function prepareStatement(input: string, part: ImportPart, global: boolea
     const redacted = safe.includes("[REDACTED]");
     const content = shortenMemory(safe);
     const dropped = redacted && !contact && !usefulMemory(content);
-    return object([pair("content", quote(content)), pair("category", quote(category)),
-        pair("pinned", flag(part.pinned)), pair("company", flag(part.company)), pair("redacted", flag(redacted)),
-        pair("dropped", flag(dropped)), pair("contact", flag(contact)),
-        pair("confidence", phrase !== "" || part.category !== "" ? "0.7" : "0.4")]);
+    const confidence = phrase !== "" || part.category !== "" ? "0.7" : "0.4";
+    return `{"content":${quote(content)},"category":${quote(category)},"pinned":${part.pinned},"company":${part.company},`
+        + `"redacted":${redacted},"dropped":${dropped},"contact":${contact},"confidence":${confidence}}`;
 }
 
 // Mask multiline keys before breaking text into lines. Split conversations
@@ -209,10 +259,19 @@ export function reviewRows(a: Map<string, string>): string {
             pair("note", yes(item, "company") && !yes(a, "admin") ? quote("personal_only") : "")]));
         i++;
     }
-    return array(rows);
+    const reviewed = array(rows);
+    // One review has to fit in a single stored value.
+    if (whole(a, "size") + i64(reviewed.bytes()) > 1048576) return fault(413, "IMPORT_TOO_LARGE");
+    return reviewed;
+}
+
+// Older clients read the same rows with another name for one status.
+export function legacyRows(a: Map<string, string>): string {
+    return raw(a, "items").replaceAll("\"status\":\"forgotten_before\"", "\"status\":\"previously_forgotten\"");
 }
 
 export function importSummary(a: Map<string, string>): string {
+    if (text(a, "format") === "") return invalidImport();
     const statuses: string[][] = JSON.parse(raw(a, "statuses"));
     const counts: string[] = [pair("skipped", raw(a, "skipped"))];
     for (const name of "new|duplicate|forgotten_before|secret_removed|dropped_secret".split("|")) {
@@ -292,11 +351,16 @@ export function importOps(op: string, a: Map<string, string>): string {
         "import.frame" => importFrame(a),
         "import.input" => importInput(a),
         "import.transport" => text(a, "path") === memoryRoot() + "/import/preview" ? "22020096" : "16777216",
-        "import.limits" => "{\"transport\":22020096,\"json\":6295552,\"files\":2000,\"expanded\":52428800}",
+        "import.limits" => "{\"transport\":22020096,\"json\":6295552}",
+        "import.batches" => importBatches(),
         "import.invalid" => invalidImport(),
         "import.large" => fault(413, "IMPORT_TOO_LARGE"),
         "import.archiveInvalid" => fault(400, "IMPORT_ARCHIVE_INVALID"),
-        "import.names" => archiveNames(a),
+        "import.archive" => archiveEnd(a),
+        "import.members" => archiveMembers(a),
+        "import.locals" => archiveLocals(a),
+        "import.contents" => archiveContents(a),
+        "import.legacy" => legacyRows(a),
         "import.parse" => importFormats(op, a),
         "import.prepare" => prepareParts(a),
         "import.review" => reviewRows(a),

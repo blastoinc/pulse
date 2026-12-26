@@ -133,7 +133,8 @@ test("Core research, opportunity ranking and Vibe handoff use only the caller's 
   assert.doesNotMatch(requests[2].body.input.system_context, /Personal context|Telemetry details/);
   await call("settings", { core_url: "https://other.test" }, "PATCH");
   await call(runs, research);
-  assert.equal(requests[3].body.input.system_context, undefined);
+  assert.equal(new URL(requests[3].url).origin, "https://core.test");
+  assert.match(requests[3].body.input.system_context, /Personal context/);
 });
 
 test("background suggestions prefill editable, escaped inputs in both languages and themes", async () => {
@@ -239,19 +240,22 @@ test("off mode and Core refusals never contribute events, including through fall
   assert.deepEqual((await call(context + "?scope=all&include_suggested=true")).entries, []);
 });
 
-test("a shared workspace URL cannot redirect a teammate's private research context", async t => {
-  const { call, member } = await fixture();
+test("workspace settings cannot redirect a teammate's private research context", async t => {
+  const { call, member } = await fixture({ CORE_URL: "https://core.test" });
   const received = [];
-  t.mock.method(globalThis, "fetch", async (_url, options) => {
-    received.push(JSON.parse(options.body).input);
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    received.push({ origin: new URL(url).origin, ...JSON.parse(options.body).input });
     return Response.json({ opportunities: [{ title: "Missed follow-ups", problem: "Delay" }] });
   });
   await call(context + "/learn", { content: "Prefer plain language" });
   const settings = { core_url: "https://research.example.org" };
   await call("settings", settings, "PATCH", member);
   await call(runs, research);
-  assert.equal(received[0].system_context, undefined);
   await call("settings", settings, "PATCH");
   await call(runs, research);
-  assert.match(received[1].system_context, /Prefer plain language/);
+  assert.equal(received.length, 2);
+  for (const { origin, system_context } of received) {
+    assert.equal(origin, "https://core.test");
+    assert.match(system_context, /Prefer plain language/);
+  }
 });

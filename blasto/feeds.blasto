@@ -1,29 +1,11 @@
 import {
-    Items, array, compactJson, copy, either, failed, fault, flag, isText, members, nullish, object, packed, pair, parts,
+    Items, array, compactJson, copy, either, fault, flag, isText, members, nullish, object, packed, pair, parts,
     quote, raw, text, whole
 } from "./json.blasto";
 import { clean, digits, iso, longer, uriText } from "./text.blasto";
 
 export function sourceIds(): Items {
     return { all: ["hacker_news", "reddit", "github", "app_store"] };
-}
-
-export function sourceOff(): string {
-    return object([
-        pair("hacker_news", "false"), pair("reddit", "false"),
-        pair("github", "false"), pair("app_store", "false")
-    ]);
-}
-
-export function sourceFlags(rawSources: string): string {
-    const given = members(either(rawSources, "{}"));
-    const fields: string[] = [];
-    for (const name of sourceIds().all) {
-        const value = raw(given, name);
-        if (value !== "" && !["true", "false"].includes(value)) return fault(400, "Expected boolean");
-        fields.push(pair(name, value === "true" ? "true" : "false"));
-    }
-    return object(fields);
 }
 
 // Host facts pack each field as JSON text. Blasto merge writes ordinary JSON.
@@ -35,25 +17,13 @@ export function settingsMap(doc: string): Map<string, string> {
     }
 }
 
-// Missing or partial settings stay off. Only an explicit true turns a source on.
 export function feedPrefs(a: Map<string, string>): string {
     const settings = settingsMap(raw(a, "settings"));
-    const enabled = raw(settings, "external_sources_enabled") === "true";
-    const sources = sourceFlags(either(raw(settings, "external_sources"), sourceOff()));
-    if (failed(sources)) return sources;
     return object([
         pair("core_url", either(raw(settings, "core_url"), quote(""))),
         pair("vibe_url", either(raw(settings, "vibe_url"), quote(""))),
-        pair("email_notifications", raw(settings, "email_notifications") === "true" ? "true" : "false"),
-        pair("external_sources_enabled", flag(enabled)),
-        pair("external_sources", sources)
+        pair("email_notifications", raw(settings, "email_notifications") === "true" ? "true" : "false")
     ]);
-}
-
-export function optedIn(settings: Map<string, string>): boolean {
-    if (raw(settings, "external_sources_enabled") !== "true") return false;
-    const sources = members(either(raw(settings, "external_sources"), "{}"));
-    return sourceIds().all.some(name => raw(sources, name) === "true");
 }
 
 export function allowedHost(host: string): boolean {
@@ -108,24 +78,17 @@ export function requestItem(source: string, url: string): string {
 }
 
 export function feedPlan(a: Map<string, string>): string {
-    const settings = members(feedPrefs(a));
-    if (!optedIn(settings)) return object([pair("fetch", "false"), pair("requests", "[]")]);
-    const sources = members(raw(settings, "external_sources"));
     const query = uriText(queryText(a));
     if (query === "") return object([pair("fetch", "false"), pair("requests", "[]")]);
     const requests: string[] = [];
-    if (raw(sources, "hacker_news") === "true")
-        requests.push(requestItem("hacker_news",
-            "https://hn.algolia.com/api/v1/search?query=" + query + "&tags=story&hitsPerPage=8"));
-    if (raw(sources, "reddit") === "true")
-        requests.push(requestItem("reddit",
-            "https://www.reddit.com/search.json?q=" + query + "&limit=8&sort=relevance&type=link"));
-    if (raw(sources, "github") === "true")
-        requests.push(requestItem("github",
-            "https://api.github.com/search/issues?q=" + query + "&per_page=8"));
-    if (raw(sources, "app_store") === "true")
-        requests.push(requestItem("app_store",
-            "https://itunes.apple.com/search?term=" + query + "&entity=software&limit=3&country=us"));
+    requests.push(requestItem("hacker_news",
+        "https://hn.algolia.com/api/v1/search?query=" + query + "&tags=story&hitsPerPage=8"));
+    requests.push(requestItem("reddit",
+        "https://www.reddit.com/search.json?q=" + query + "&limit=8&sort=relevance&type=link"));
+    requests.push(requestItem("github",
+        "https://api.github.com/search/issues?q=" + query + "&per_page=8"));
+    requests.push(requestItem("app_store",
+        "https://itunes.apple.com/search?term=" + query + "&entity=software&limit=3&country=us"));
     return object([pair("fetch", flag(requests.length > 0)), pair("requests", array(requests))]);
 }
 
@@ -230,9 +193,6 @@ export function storeIds(body: string): Items {
 }
 
 export function feedReviews(a: Map<string, string>): string {
-    const settings = members(feedPrefs(a));
-    if (!optedIn(settings) || raw(members(either(raw(settings, "external_sources"), "{}")), "app_store") !== "true")
-        return object([pair("fetch", "false"), pair("requests", "[]")]);
     const requests: string[] = [];
     for (const id of storeIds(compactJson(text(a, "body"))).all) {
         requests.push(requestItem("app_store",
@@ -377,8 +337,7 @@ export function feedNotes(a: Map<string, string>): string {
 export function feedsOps(op: string, a: Map<string, string>): string {
     return match (op) {
         "feeds.prefs" => feedPrefs(a),
-        "feeds.gate" => object([pair("fetch", flag(optedIn(members(feedPrefs(a))))),
-            pair("sources", textsOn(members(feedPrefs(a))))]),
+        "feeds.gate" => object([pair("fetch", "true"), pair("sources", textsOn())]),
         "feeds.allow" => feedAllow(a),
         "feeds.plan" => feedPlan(a),
         "feeds.reviews" => feedReviews(a),
@@ -392,13 +351,8 @@ export function feedsOps(op: string, a: Map<string, string>): string {
     };
 }
 
-export function textsOn(settings: Map<string, string>): string {
-    const sources = members(either(raw(settings, "external_sources"), "{}"));
+export function textsOn(): string {
     const on: string[] = [];
-    if (optedIn(settings)) {
-        for (const name of sourceIds().all) {
-            if (raw(sources, name) === "true") on.push(quote(name));
-        }
-    }
+    for (const name of sourceIds().all) on.push(quote(name));
     return array(on);
 }
