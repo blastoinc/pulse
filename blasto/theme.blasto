@@ -1,4 +1,4 @@
-import { array, fault, object, packed, pair, quote, raw, text } from "./json.blasto";
+import { array, fault, object, pair, quote, raw, text } from "./json.blasto";
 
 export function themeName(raw: string): string {
     return ["\"system\"", "\"light\"", "\"dark\""].includes(raw) ? raw : "";
@@ -10,14 +10,12 @@ export function cachedTheme(header: string): string {
     return quote(["system", "light", "dark"].find(name => cookies.includes(";blasto_theme_preference=" + name + ";")) ?? "system");
 }
 
-// The shared sign-in session goes first, then the personal Core connection.
+// Theme sync uses the shared sign-in session only.
 export function themePlan(a: Map<string, string>): string {
     const save = raw(a, "save");
     const all: string[] = [];
     const sso = text(a, "sso");
-    const link = packed(raw(a, "link"));
     if (sso !== "" && text(a, "sid") !== "") all.push(themeCall(sso, text(a, "sid"), sso, save));
-    if (text(link, "origin") !== "") all.push(themeCall(text(link, "origin"), text(link, "token"), sso, save));
     return object([pair("calls", array(all)), pair("fallback", save === "" ? cachedTheme(text(a, "cookie")) : save)]);
 }
 

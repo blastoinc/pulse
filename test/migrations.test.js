@@ -22,14 +22,12 @@ test("preview is read-only, expansion preserves explicit values and reruns are i
   db.put("settings:a", { custom: true });
   db.put("share:x:b", { role: "editor" });
   const before = [...db];
-  assert.deepEqual((await engine.run(true)).versions, [1, 2, 3]);
+  assert.deepEqual((await engine.run(true)).versions, [1, 2, 3, 4]);
   assert.deepEqual([...db], before);
   await engine.run();
   assert.deepEqual(db.get("settings:a"), {
     custom: true,
     email_notifications: false,
-    external_sources_enabled: false,
-    external_sources: { hacker_news: false, reddit: false, github: false, app_store: false },
   });
   assert.equal(db.get("share:x:b").role, "editor");
   const status = await engine.status();
@@ -388,11 +386,30 @@ test("worker-style synchronous transaction groups all steps and snapshot precede
   const health = await (
     await app.fetch(new Request(base + "/api/health"))
   ).json();
-  assert.equal(health.schema_version, 3);
+  assert.equal(health.schema_version, 4);
   assert.deepEqual(commits, [
     { snapshots: 1, applied: 0 },
-    { snapshots: 1, applied: 3 },
+    { snapshots: 1, applied: 4 },
   ]);
+});
+
+test("cleanup drops leftover settings fields and help-core records", async () => {
+  const db = new KV(),
+    engine = new MigrationEngine(db);
+  db.put("settings:a", {
+    email_notifications: true,
+    core_url: "https://core.example.org",
+    vibe_url: "https://vibe.example.org",
+    external_sources_enabled: false,
+    external_sources: { hacker_news: false, reddit: false, github: false, app_store: false },
+  });
+  db.put("help-core:u1", { origin: "https://core.example.org", token: "secret", bot_id: "bot/1" });
+  await engine.run();
+  assert.deepEqual(db.get("settings:a"), { email_notifications: true });
+  assert.equal(db.has("help-core:u1"), false);
+  assert.deepEqual((await engine.run()).versions, []);
+  assert.deepEqual(db.get("settings:a"), { email_notifications: true });
+  assert.equal(db.has("help-core:u1"), false);
 });
 
 test("invalid legacy input is caught in preview without side effects", async () => {

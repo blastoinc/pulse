@@ -22,9 +22,6 @@ const research = {
   selections: { buyer: "Founder" },
   notes: { buyer: "Small practices" },
 };
-const off = {
-  hacker_news: false, reddit: false, github: false, app_store: false,
-};
 const hnHit = {
   hits: [{
     title: "Clinic referrals stall",
@@ -103,10 +100,8 @@ test("default settings keep public feeds on", async () => {
   const { call, setup } = fixture();
   const token = await setup();
   const { settings } = await call("settings", null, token);
-  assert.equal(settings.external_sources_enabled, true);
-  assert.deepEqual(settings.external_sources, {
-    hacker_news: true, reddit: true, github: true, app_store: true,
-  });
+  assert.equal("external_sources_enabled" in settings, false);
+  assert.equal("external_sources" in settings, false);
   const caps = await call("capabilities");
   assert.equal(caps.capabilities.external_feeds, true);
 });
@@ -128,10 +123,9 @@ test("research reads every public source by default", async (t) => {
   assert.equal(calls.some(([url]) => url === "https://core.blasto.dev/api/v1/ai/route"), true);
 });
 
-test("saved source flags cannot turn public feeds off", async (t) => {
+test("public feeds stay on", async (t) => {
   const { call, setup } = fixture();
   const token = await setup();
-  await call("settings", { external_sources_enabled: false, external_sources: off }, token, 200, "PATCH");
   const fetch = t.mock.method(globalThis, "fetch", async (url) => {
     if (feedHosts([[String(url)]]).length) return new Response("{}", { status: 404 });
     throw new Error("unexpected fetch " + url);
@@ -175,10 +169,6 @@ test("research fetches every allowlisted public host", async (t) => {
 test("opted-in parsers normalize public evidence and keep going after a partial failure", async (t) => {
   const { call, setup } = fixture();
   const token = await setup();
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { hacker_news: true, reddit: true, github: true, app_store: true },
-  }, token, 200, "PATCH");
   t.mock.method(globalThis, "fetch", async (url) => {
     const href = String(url);
     const host = hostOf(href);
@@ -211,10 +201,6 @@ test("opted-in parsers normalize public evidence and keep going after a partial 
 test("oversize and failed replies skip that source", async (t) => {
   const { call, setup } = fixture();
   const token = await setup();
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { ...off, hacker_news: true, reddit: true },
-  }, token, 200, "PATCH");
   t.mock.method(globalThis, "fetch", async (url) => {
     const host = hostOf(url);
     if (host === "hn.algolia.com") return new Response("x".repeat(262145), { status: 200 });
@@ -228,19 +214,17 @@ test("oversize and failed replies skip that source", async (t) => {
   assert.equal(run.feed_notes[0].kind, "tooLarge");
 });
 
-test("collectFeeds reads public sources even when saved settings are off", async (t) => {
+test("collectFeeds reads every public source", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async (url) => {
     if (feedHosts([[String(url)]]).length) return new Response("{}", { status: 404 });
     throw new Error("unexpected fetch " + url);
   });
   const found = await collectFeeds({
     core_url: "", vibe_url: "", email_notifications: false,
-    external_sources_enabled: false, external_sources: off,
   }, research, "en");
   assert.equal(found.items.length, 0);
   assert.equal(fetch.mock.callCount() > 0, true);
   const plan = ask("feeds.plan", {
-    settings: pack({ external_sources_enabled: false, external_sources: off }),
     industry: "Healthcare", persona: "Clinic manager", workflow: "Referrals",
   }, object({ fetch: bool, requests: (value) => value }));
   assert.equal(plan.fetch, true);
@@ -249,10 +233,6 @@ test("collectFeeds reads public sources even when saved settings are off", async
 test("Discover and Opportunities show public evidence without source choices", async () => {
   const { app, call, setup } = fixture();
   const token = await setup();
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { ...off, hacker_news: true },
-  }, token, 200, "PATCH");
   const fetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
     if (hostOf(url) === "hn.algolia.com") return Response.json(hnHit);
@@ -386,10 +366,6 @@ test("Blasto keeps Core citations and otherwise attaches collected evidence", ()
 test("Core research attaches collected citations only when Core omits them", async (t) => {
   const { call, setup } = fixture({ CORE_URL: "https://core.blasto.dev", CORE_API_TOKEN: "secret" });
   const token = await setup();
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { ...off, hacker_news: true },
-  }, token, 200, "PATCH");
   t.mock.method(globalThis, "fetch", async (url) => {
     const href = String(url);
     if (hostOf(href) === "hn.algolia.com") return Response.json(hnHit);
@@ -420,10 +396,6 @@ test("Core research attaches collected citations only when Core omits them", asy
 test("pretty-printed and padded feed JSON still becomes citations", async (t) => {
   const { call, setup } = fixture();
   const token = await setup();
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { hacker_news: true, reddit: true, github: true, app_store: true },
-  }, token, 200, "PATCH");
   t.mock.method(globalThis, "fetch", async (url) => {
     const href = String(url);
     const host = hostOf(href);
@@ -445,10 +417,6 @@ test("pretty-printed and padded feed JSON still becomes citations", async (t) =>
   assert.equal(parsed.items.length, 1);
   assert.equal(parsed.items[0].title, "Clinic referrals stall");
   const reviews = ask("feeds.reviews", {
-    settings: pack({
-      external_sources_enabled: true,
-      external_sources: { ...off, app_store: true },
-    }),
     body: pretty(storeSearch),
   }, object({ fetch: bool, requests: list(object({
     source: oneOf("hacker_news", "reddit", "github", "app_store"),
@@ -463,10 +431,6 @@ test("pretty-printed and padded feed JSON still becomes citations", async (t) =>
 test("oversize replies cancel the stream before reading the rest", async (t) => {
   const { call, setup } = fixture();
   const token = await setup();
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { ...off, hacker_news: true, reddit: true },
-  }, token, 200, "PATCH");
   let cancelled = false;
   let pulls = 0;
   t.mock.method(globalThis, "fetch", async (url) => {
@@ -544,10 +508,6 @@ test("draft and stress answers keep Blasto citation arrays without host fallback
   assert.deepEqual(empty.opportunities[0].citations, []);
   const emptyStress = await call("opportunities/" + empty.opportunities[0].id + "/stress-test", {}, token);
   assert.deepEqual(emptyStress.opportunity.stress_test.citations, []);
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { ...off, hacker_news: true },
-  }, token, 200, "PATCH");
   const fetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
     if (hostOf(url) === "hn.algolia.com") return Response.json(hnHit);
@@ -666,10 +626,6 @@ test("collect keeps a citation from every enabled source when the budget is full
 
   const { call, setup } = fixture();
   const token = await setup();
-  await call("settings", {
-    external_sources_enabled: true,
-    external_sources: { hacker_news: true, reddit: true, github: true, app_store: true },
-  }, token, 200, "PATCH");
   t.mock.method(globalThis, "fetch", async (url) => {
     const href = String(url);
     const host = hostOf(href);
@@ -732,11 +688,7 @@ test("language change restores dirty settings and worksheet forms", async () => 
 test("Spanish feed notes stay in plain language", async (t) => {
   const { app, call, setup } = fixture();
   const token = await setup();
-  await call("settings", {
-    locale: "es",
-    external_sources_enabled: true,
-    external_sources: { ...off, reddit: true },
-  }, token, 200, "PATCH");
+  await call("settings", { locale: "es" }, token, 200, "PATCH");
   t.mock.method(globalThis, "fetch", async () => Response.json({}, { status: 429 }));
   const res = await app.fetch(new Request("https://pulse.blasto.dev/api/research/runs", {
     method: "POST",

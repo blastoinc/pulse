@@ -69,11 +69,11 @@
       "blasto/sso.blasto": "Core token claims, introspection, role mapping, account linking, session checks, silent entry, the 90-second silent-check pause, callback, password sign-in and back-channel logout for src/core-sso.ts.",
       "blasto/switcher.blasto": "App names and settings, signed, configured and sibling addresses in order of preference, safe app origins, signed product filtering, the rule that always lists Admin, the empty list for signed-out visitors and the FNV-1a revision for src/switcher.ts.",
       "blasto/text.blasto": "Trimming, length limits, lists, cookies, URI encoding, numbers and dates that match API v1.",
-      "blasto/theme.blasto": "Theme values, the shared cookie and the order of Core credentials for src/theme.ts.",
+      "blasto/theme.blasto": "Theme values, the shared cookie and the Core session for src/theme.ts.",
       "blasto/trust.blasto": "Guardrail discovery, operation planning, lease checks, reply validation and credential removal for src/trust.ts.",
       "blasto/turnstile.blasto": "When a bot check is required, its request, its result and the page Content-Security-Policy for src/turnstile.ts.",
       "blasto/validation.blasto": "Language tags and Accept-Language and hostname labels. entitled remains available for Access checks. switcherApps lists the six canonical app IDs and siblingEnv the shared environment suffix for a Blasto host, defaulting localhost and other hosts to production.",
-      "blasto/workspace.blasto": "Project access, list filters, shares, settings, the personal Core connection, SSO origin binding and the setup checklist for src/app.ts."
+      "blasto/workspace.blasto": "Project access, list filters, shares, email settings, SSO origin binding and the setup checklist for src/app.ts."
     },
     "target": "wasm32-wasip1",
     "artifact": "generated/blasto/program.wasm",
@@ -157,7 +157,7 @@
     "roles": { "admin": "owner", "analyst": "member", "viewer": "viewer" },
     "access": "Core permissions decide the role: pulse:admin is owner, pulse:research or pulse:manage is member, anything else is viewer. Viewers can read, ask Help and change their language and theme.",
     "theme": "GET and PUT /api/profile/theme use the stored Core session. Never return or log it.",
-    "help": "Help and Trust use the SSO session only with CORE_SSO_URL. A different workspace Core address never receives that session. The personal Core connection still has to match the workspace Core address.",
+    "help": "Help and Trust use the SSO session only with CORE_SSO_URL. A different CORE_URL never receives that session.",
     "session": "Introspected with Core at most every 15 seconds. Requests for one session that wait for Core at the same time share its answer. Ended when Core reports it inactive. An unreachable Core returns 503.",
     "bearer": "Pulse session tokens and Core access tokens issued to a client whose app is pulse",
     "accounts": "Linked by Core sub, then by email. Local setup, registration and password reset return 403.",
@@ -188,7 +188,6 @@
       "src/ui.markdown.ts": "renderMarkdown escapes raw HTML, then formats headings, emphasis, strikethrough, lists, blockquotes, inline code, fenced code, tables and http, https or mailto links. Other schemes stay plain text. The inline page script embeds the same function.",
       "src/ui.style.ts": "style applies the kit tokens to desktop and mobile controls, including #logoutError. headerStyle holds the rules that the license page shares. The kit sets the 56px header layout. Markdown surfaces use .markdown and .helpText.markdown.",
       "src/ui.switcher.ts": "switcherList adds localized descriptions to entitled_apps, or to the kit's default apps when the list is empty. switcherUI passes the result to BlastoUI.initAppSwitcher, refreshes it and runs the quick jump dialog styled by quickJumpStyle.",
-      "src/ui.trust.ts": "Pulse links to Blasto Core for approvals and emergency stop. The local Trust console is not shown.",
       "src/theme.ts": "blasto/theme.blasto and blasto/routes.blasto hold the rules for the authenticated Core profile proxy. themePreference validates ThemePreference values. profileTheme uses the signed-in account and falls back to the cached browser preference. PulseApp rejects a mismatched X-Pulse-User before forwarding a request."
     },
     "delivery": {
@@ -300,7 +299,7 @@
       "service": "blasto-core",
       "method": "POST",
       "path": "/api/help/ask",
-      "authentication": "SSO session bearer bound to CORE_SSO_URL, then the personal Core connection bound to core_url",
+      "authentication": "SSO session bearer bound to CORE_SSO_URL",
       "fallback": "Localized bundled excerpts",
       "optional": true
     },
@@ -315,7 +314,7 @@
       "service": "blasto-core",
       "methods": ["GET", "PUT"],
       "path": "/api/profile/theme",
-      "authentication": "Shared sign-in session bearer, then the personal Core connection",
+      "authentication": "Shared sign-in session bearer",
       "fallback": "The browser cookie and localStorage keep the preference",
       "optional": true
     },
@@ -331,7 +330,7 @@
       "path": "/api/trust",
       "contract": "blastoinc/core/spec/trust-guardrails.blasto.blastospec",
       "optional": true,
-      "authentication": "Origin-bound personal bearer with fleet:manage and X-Blasto-Surface pulse",
+      "authentication": "SSO session bearer with X-Blasto-Surface pulse",
       "api_version": "v1"
     }
   ],
@@ -671,11 +670,11 @@
       "authenticated": true,
       "produces": "application/json",
       "additional_fields": [
-        "settings.help_connected",
-        "settings.trust_bot_id",
-        "settings.external_sources_enabled",
-        "settings.external_sources"
-      ]
+        "settings.core_url",
+        "settings.vibe_url",
+        "settings.email_notifications"
+      ],
+      "notes": "core_url and vibe_url come from CORE_URL and VIBE_URL. They are not stored on the workspace."
     },
     {
       "method": "PATCH",
@@ -683,17 +682,15 @@
       "authenticated": true,
       "produces": "application/json",
       "additional_fields": [
-        "settings.help_connected",
-        "settings.trust_bot_id",
-        "settings.external_sources_enabled",
-        "settings.external_sources"
+        "settings.core_url",
+        "settings.vibe_url",
+        "settings.email_notifications"
       ],
       "optional_body": {
-        "core_token": "Write-only personal Blasto Core token. Empty string disconnects. Changing core_url clears the previous token.",
-        "trust_bot_id": "Optional Core bot for automatic Pulse signals. Empty disables reporting. Bound to the personal connection.",
-        "external_sources_enabled": "Boolean. Public sources stay on. Pulse always reads the four public sources.",
-        "external_sources": "Object of booleans for hacker_news, reddit, github and app_store. Pulse always treats every source as on."
-      }
+        "email_notifications": "Boolean. Saved on the workspace.",
+        "preferred_language": "Optional en or es account preference."
+      },
+      "notes": "Stores email_notifications and preferred_language only. Leftover connection and source fields are ignored. core_url and vibe_url stay the installation values."
     },
     {
       "method": "GET",
@@ -956,12 +953,13 @@
     ],
     "access": "Service owner only across all workspaces. Health remains public.",
     "scope": "Workspace settings, research runs, opportunities, shares, worksheets and schema history. Empty automatic baselines restore only schema history. Accounts, credentials and sessions remain current. Rollback cannot reinstate revoked shares or elevate current viewers.",
-    "watchdog": "Three boot crashes within five minutes trigger automatic rollback and safe mode. Run migrations or restore a verified snapshot to resume writes."
+    "watchdog": "Three boot crashes within five minutes trigger automatic rollback and safe mode. Run migrations or restore a verified snapshot to resume writes.",
+    "cleanup": "Migration 4 deletes leftover settings fields external_sources_enabled, external_sources, core_url and vibe_url, and deletes help-core records. The step is idempotent."
   },
   "trust_guardrails": {
-    "discovery": "GET /api/trust/capabilities returns trust_guardrails or null and the optional monitored bot_id. Require Core 2026-12-22 capabilities.trust_guardrails v1 at /api/trust and literal true per feature.",
+    "discovery": "GET /api/trust/capabilities returns trust_guardrails or null. Pulse does not store a monitored bot_id. Require Core 2026-12-22 capabilities.trust_guardrails v1 at /api/trust and literal true per feature.",
     "boundary": "Pulse API 1. Core owns the principal, tenant, stops, grants, usage and audit. Never forward caller identity headers. Project shares convey no access.",
-    "signals": "One source=pulse signal per mapped occurrence. Research failures and failed imports report error, malformed research and watchdog crashes report invariant. Core handles rolling thresholds and pauses. Never signal on reads or retry writes.",
+    "signals": "Pulse does not map a Core bot, so automatic signals are skipped. Research failures and failed imports still fall back offline. Core handles rolling thresholds and pauses. Never signal on reads or retry writes.",
     "health": "Pulse links to Blasto Core for approvals and emergency stop. Core owns pauses, usage and audit.",
     "review": "Approvals stay in Blasto Core. Pulse does not show a local review console.",
     "leases": "Temporary task permissions stay in Blasto Core. Pulse never stores or returns those tokens."

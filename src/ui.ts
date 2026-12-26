@@ -1,6 +1,5 @@
 import { quickJumpStyle, switcherList, switcherUI } from "./ui.switcher.ts";
 import { headerStyle, style } from "./ui.style.ts";
-import { trustUI } from "./ui.trust.ts";
 // Generated from src/blasto-ui by scripts/sync-ui.js.
 import ui from "./blasto-ui.json" with { type: "json" };
 import { catalogs, messageFor, translate } from "./i18n/catalog.ts";
@@ -218,7 +217,6 @@ const appScript = String.raw`
         }
         loadChat();
         const target = helpTarget();
-        discoverTrust();
         loadTheme();
         return target ? page(3, target) : page(0, undefined, undefined, !!start);
       }
@@ -412,7 +410,6 @@ const appScript = String.raw`
         }
         return result;
       }
-      ${trustUI}
       function loginAlertBody(message) {
         return '<svg class="login-alert-icon" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">' +
           '<circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="2.6"/>' +
@@ -455,8 +452,6 @@ const appScript = String.raw`
       }
       function auth(mode) {
         BlastoUI.closeNavSheet();
-        leaveHealth();
-        trustFlags = null;
         switcher.reset();
         user = runs = null;
         opps = [];
@@ -746,7 +741,6 @@ const appScript = String.raw`
       async function page(tab, key, article, fresh = false) {
         // A later view or a sign-out makes the answers of this one irrelevant.
         const view = ++views, left = () => view !== views, seen = changes;
-        leaveHealth();
         main.oninput = null;
         sharedProject = null;
         currentTab = tab;

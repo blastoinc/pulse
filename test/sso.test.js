@@ -210,7 +210,7 @@ test("Core permissions map to Pulse roles and viewers are read-only", async (t) 
     [path + "/send-to-vibe", { data: {} }],
     ["worksheets", { data: { opportunity_id: opportunity.id } }],
     ["projects/" + opportunity.id + "/shares", { data: { email: "other@example.org" } }],
-    ["settings", { data: { vibe_url: "https://vibe.example.org" }, method: "PATCH" }],
+    ["settings", { data: { email_notifications: true }, method: "PATCH" }],
     ["trust/kill-switch/pause", { data: {} }],
     ["recovery/snapshots", { data: {} }],
   ]) assert.equal((await call(route, { token, ...options }, 403)).error, translate("en", "readOnly"));
@@ -499,9 +499,20 @@ test("Help sends the SSO session only to the issuing Core", async (t) => {
   const connected = await ask();
   assert.equal(connected.ai_configured, true);
   assert.deepEqual(help, [{ origin: core, authorization: "Bearer " + sid }]);
-  await call("settings", { token, data: { core_url: other }, method: "PATCH" });
   help.length = 0;
-  const isolated = await ask();
+  const isolatedApp = fixture(t, { env: { CORE_URL: other } });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === "/api/help/ask") {
+      help.push({ origin: parsed.origin, authorization: init.headers.Authorization });
+      return Response.json({ ai_configured: true, answer: "leaked", provider: "example", model: "test" });
+    }
+    return isolatedApp.serve(url, init);
+  });
+  const isolatedLogin = await isolatedApp.login();
+  const isolated = await isolatedApp.call("help/ask", {
+    token: isolatedLogin.token, data: { messages: [{ role: "user", content: "How do scores work?" }] },
+  });
   assert.equal(isolated.ai_configured, false);
   assert.equal(help.length, 0);
   assert.ok(!JSON.stringify(isolated).includes(sid));
