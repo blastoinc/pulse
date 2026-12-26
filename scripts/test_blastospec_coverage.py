@@ -51,7 +51,8 @@ class BlastoRoutes(unittest.TestCase):
     def test_relative_tables(self):
         self.assertEqual(found('if (key === "POST audit/:id/undo") {}'), {"POST audit/:id/undo"})
         self.assertEqual(found('if (rest === "invites/redeem" || rest === "") {}'), {"invites/redeem"})
-        self.assertEqual(found('const row = record(rest.stripPrefix("billing/"), "products deals", "none");'), {"products", "deals"})
+        self.assertEqual(found('if (parts.rest === "invites/redeem") {}'), {"invites/redeem"})
+        self.assertEqual(found('const row = record(rest.stripPrefix("billing/"), "products deals", "none");'), {"billing/products", "billing/deals"})
         self.assertEqual(found('const part = record(rest, "tenants", "extend status");'), {"tenants", "{}/extend", "{}/status"})
 
     def test_comments_and_assertions_are_not_routes(self):
@@ -90,11 +91,32 @@ export function other(name: string): boolean { return ["unrelated"].includes(nam
     def test_paths_relative_to_a_prefix(self):
         self.assertEqual(found('if (path === "audit/export" || path === "" || rule.path === "other") {}'), {"audit/export"})
 
+    def test_relative_routes_join_the_prefix_that_was_removed(self):
+        cases = {
+            'const path = text(a, "path").stripPrefix("/api/trust/"); if (path === "capabilities") {}': "/api/trust/capabilities",
+            'const rest = path.stripPrefix("/api/billing/"); if (rest === "deals") {}': "/api/billing/deals",
+            'const part = record(path.stripPrefix("/api/admin/"), "tenants", "none");': "/api/admin/tenants",
+            'const step = method + " " + path.stripPrefix("/api/auth/sso/"); if (step === "GET callback") {}': "GET /api/auth/sso/callback",
+        }
+        for source, route in cases.items():
+            with self.subTest(source):
+                self.assertIn(route, found(source))
+                self.assertFalse([r for r in found(source) if not r.rpartition(" ")[2].startswith("/")])
+
     def test_repository_route_tables_are_scanned(self):
         routes = coverage.code_routes(REPO)
-        for route in ["/api/health", "/api/auth/register", "/api/worksheets*", "/api/trust/*", "/repo-icons/*", "GET callback", "kill-switch/pause"]:
+        for route in ["/api/health", "/api/auth/register", "/api/worksheets*", "/api/trust/*", "/repo-icons/*",
+                      "GET /api/auth/sso/callback", "/api/trust/capabilities", "/api/trust/kill-switch/pause"]:
             with self.subTest(route):
                 self.assertTrue(routes.get(route, "").endswith(".blasto"))
+
+    def test_repository_trust_capabilities_needs_its_own_entry(self):
+        paths = coverage.spec_paths("\n".join(coverage.read(f) for f in coverage.spec_files(REPO)))
+        routes = coverage.code_routes(REPO)
+        self.assertEqual([r for r in routes if not coverage.listed(r, paths)], [])
+        self.assertIn("/api/capabilities", paths)
+        paths.remove("/api/trust/capabilities")
+        self.assertEqual([r for r in routes if not coverage.listed(r, paths)], ["/api/trust/capabilities"])
 
 
 class CodeRoutes(unittest.TestCase):
@@ -185,6 +207,47 @@ class Enforcement(unittest.TestCase):
         self.assertEqual(self.check()[0], 1)
         self.spec("/api/admin/trust/usage")
         self.assertEqual(self.check()[0], 0)
+
+    def test_same_suffix_under_another_mount_is_not_an_entry(self):
+        self.write("blasto/routes.blasto", 'if (path === "/api/capabilities") {}\nif (path.startsWith("/api/trust/")) {}')
+        self.write("blasto/trust.blasto", '''
+export function trustPlan(a: Map<string, string>): string {
+    const path = text(a, "path").stripPrefix("/api/trust/");
+    return path === "capabilities" ? "view" : trustReads(path);
+}
+function trustReads(path: string): string { return path === "usage" ? "usage" : ""; }
+        ''')
+        self.spec("/api/capabilities", "/api/trust/capabilities", "/api/trust/usage")
+        self.assertEqual(self.check()[0], 0)
+        for missing, spec in {"/api/trust/capabilities": ["/api/capabilities", "/api/trust/usage"],
+                              "/api/trust/usage": ["/api/capabilities", "/api/trust/capabilities", "/api/usage"]}.items():
+            with self.subTest(missing):
+                self.spec(*spec)
+                code, output = self.check()
+                self.assertEqual(code, 1, output)
+                self.assertIn(missing + " (blasto/trust.blasto) is not listed", output)
+
+    def test_mount_is_followed_into_an_imported_function(self):
+        self.write("blasto/routes.blasto", '''
+import { table } from "./table.blasto";
+if (path.startsWith("/api/a/")) {}
+function go(path: string): string { return table("GET", path.stripPrefix("/api/b/")); }
+        ''')
+        self.write("blasto/table.blasto", 'export function table(method: string, rest: string): string { return rest === "x" ? "x" : ""; }')
+        self.spec("/api/a/x", "/api/b/y")
+        code, output = self.check()
+        self.assertEqual(code, 1, output)
+        self.assertIn("/api/b/x (blasto/table.blasto) is not listed", output)
+        self.spec("/api/a/y", "/api/b/x")
+        self.assertEqual(self.check()[0], 0)
+
+    def test_unclear_mount_fails_even_when_every_mount_lists_the_path(self):
+        self.write("blasto/routes.blasto", 'if (path.startsWith("/api/a/")) {}\nif (path.startsWith("/api/b/")) {}')
+        self.write("blasto/table.blasto", 'if (rest === "x") {}')
+        self.spec("/api/a/x", "/api/b/x")
+        code, output = self.check()
+        self.assertEqual(code, 1, output)
+        self.assertIn("The prefix it is mounted under is unclear.", output)
 
     def test_missing_spec_or_pointer_fails(self):
         self.write("AGENTS.md", "No pointer.")
