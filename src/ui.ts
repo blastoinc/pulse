@@ -1,6 +1,5 @@
 import { quickJumpStyle, switcherList, switcherUI } from "./ui.switcher.ts";
 import { headerStyle, style } from "./ui.style.ts";
-import { trustUI } from "./ui.trust.ts";
 // Generated from src/blasto-ui by scripts/sync-ui.js.
 import ui from "./blasto-ui.json" with { type: "json" };
 import { catalogs, messageFor, translate } from "./i18n/catalog.ts";
@@ -8,6 +7,7 @@ import type { Language } from "./i18n/languages.ts";
 import { normalizeLanguage } from "./ui.locale.ts";
 import { INTL_LOCALES } from "./i18n/locale-format.ts";
 import { formatLocalized } from "./i18n/datetime.ts";
+import { renderMarkdown } from "./ui.markdown.ts";
 
 type Translate = (key: string) => string;
 
@@ -30,12 +30,15 @@ const navSheet = (t: Translate, sections = "") => `<div class="blasto-nav-backdr
       <div data-blasto-app-list></div>${sections}
     </div>`;
 
-export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoError = "", turnstileSiteKey = "", switcherPayload: unknown = null) {
+/** Server values as inline script text. */
+const inline = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
+
+/** The page for one visitor. It is never stored, so it carries only what differs between visits and links the rest. */
+export function html(
+  links: Record<PageFile, string>, capabilities: unknown, lang: Language, preferred?: Language,
+  ssoLogin = "", ssoError = "", turnstileSiteKey = "", switcherPayload: unknown = null,
+) {
   const t = (key: string) => translate(lang, key);
-  // Fetch article text through the authenticated endpoint only.
-  const uiCatalogs = JSON.stringify(catalogs, (key, value) =>
-    key.startsWith("doc.") ? undefined : value,
-  ).replaceAll("<", "\\u003c");
   const languages = '<option value="en" lang="en">' + t("english") + '</option><option value="es" lang="es"' +
     (lang === "es" ? " selected" : "") + ">" + t("spanish") + "</option>";
   const themeControl = '<div data-blasto-theme-control data-label="themeLabel" aria-label="' + t("themeLabel") + '"></div>';
@@ -46,11 +49,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>${t("title")}</title>
-    <style>${ui.css}</style>
-    <style>
-      ${style}
-      ${quickJumpStyle}
-    </style>
+    <link rel="stylesheet" href="${links["app.css"]}">
   </head>
   <body>
     ${topbar(t, `
@@ -63,7 +62,7 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
       ${themeControl}
     </div>
     <nav class="wrap" data-label="pages" aria-label="${t("pages")}"></nav>
-    <main></main>
+    <main><p role="status" data-text="loading">${t("loading")}</p></main>
     <footer>${t("footer")}</footer>
     ${navSheet(t, `
       <div id="sheetPages" class="sheet-section"></div>
@@ -82,9 +81,26 @@ export function html(lang: Language, preferred?: Language, ssoLogin = "", ssoErr
       <div aria-live="polite"></div>
     </dialog>
     <script>
-${ui.js}
+      const pageLanguage = ${inline(lang)}, preferredLanguage = ${inline(preferred ?? null)};
+      const initialSwitcher = ${inline(switcherPayload)};
+      const ssoLogin = ${inline(ssoLogin)}, ssoError = ${inline(ssoError)};
+      const turnstileSiteKey = ${inline(turnstileSiteKey)};
+      const cap = ${inline(capabilities)};
     </script>
-    <script>
+    <script src="${links["kit.js"]}"></script>
+    <script src="${links["app.js"]}"></script>
+  </body>
+</html>
+`;
+}
+
+// Fetch article text through the authenticated endpoint only.
+const uiCatalogs = JSON.stringify(catalogs, (key, value) =>
+  key.startsWith("doc.") ? undefined : value,
+).replaceAll("<", "\\u003c");
+
+// The same bytes for every visitor. Values for one visit belong in the inline script of html().
+const appScript = String.raw`
       const $ = (s) => document.querySelector(s),
         main = $("main");
       const esc = (v) =>
@@ -98,18 +114,18 @@ ${ui.js}
       const locales = ${JSON.stringify(INTL_LOCALES)};
       const normalize = ${normalizeLanguage};
       const formatLocalized = ${formatLocalized};
+      const markdown = ${renderMarkdown};
       const device = globalThis.navigator;
       let lang =
-        ${JSON.stringify(preferred ?? null)} ||
+        preferredLanguage ||
         normalize(localStorage.locale) ||
         [...(device?.languages || []), device?.language]
           .map(normalize)
           .find(Boolean) ||
-        "${lang}";
+        pageLanguage;
       const messageFor = ${messageFor};
       const t = (key, vars) => messageFor(catalogs[lang], key, vars);
       const dateTime = (value) => formatLocalized(value, locales[lang]);
-      const initialSwitcher = ${JSON.stringify(switcherPayload).replaceAll("<", "\\u003c")};
       ${switcherUI}
       function syncLanguage() {
         switcher.render();
@@ -127,11 +143,9 @@ ${ui.js}
         BlastoUI.syncThemeControls();
       }
       syncLanguage();
-      const ssoLogin = ${JSON.stringify(ssoLogin)}, ssoError = ${JSON.stringify(ssoError)};
-      const turnstileSiteKey = ${JSON.stringify(turnstileSiteKey)};
       let turnstileLoading;
       if (ssoError) history.replaceState(null, "", "/");
-      let currentTab, currentKey, authMode, pendingLanguage, sharedProject, setupDatabase;
+      let currentTab, currentKey, authMode, pendingLanguage, sharedProject;
       let loginError = ssoError ? t(ssoError) : "", loginErrorKey = ssoError || "";
       $("#language").onchange = async (event) => {
         lang = localStorage.locale = normalize(event.target.value);
@@ -151,7 +165,7 @@ ${ui.js}
           const project = sharedProject;
           try {
             await Promise.all([saveLanguage(), page(currentTab, currentKey)]);
-            if (project && currentTab === 3) await sharing(project);
+            if (project && currentTab === 2) await sharing(project);
           } catch (e) {
             return report(e);
           }
@@ -165,19 +179,18 @@ ${ui.js}
             old.type !== field.type
           )
             return;
-          if (field.name === "lease_token") return;
           if (field.id === "helpCategory" || field.name === "question") return;
           if (field.type === "checkbox") field.checked = old.checked;
           else field.value = old.value;
         });
         if (unsaved) {
-          for (const id of ["#settings", "#plan", "#feeds", "#feedsValidate", "#feedsSheet"]) {
+          for (const id of ["#settings", "#plan"]) {
             const form = $(id);
             if (form) BlastoUI.setFormDirty(form, true);
           }
         }
-        if (user && currentTab === 1) cards();
-        if (user && currentTab === 4) $('#helpPanel input')?.oninput?.();
+        if (user && currentTab === 1 && $("#cards")) cards();
+        if (user && currentTab === 3) $('#helpPanel input')?.oninput?.();
       };
       $("#sheetLanguage").onchange = (event) => $("#language").onchange(event);
       async function saveLanguage() {
@@ -187,12 +200,15 @@ ${ui.js}
           report(e);
         }
       }
-      async function signedIn(account) {
+      /** start is the bootstrap answer, which spares the first view and the app menu their own requests. */
+      async function signedIn(account, start) {
         loginError = "";
         loginErrorKey = "";
         user = account;
         $("#logout").hidden = false;
-        switcher.reset(account);
+        switcher.reset(account, start?.switcher);
+        runs = start?.runs ?? null;
+        prefill = start?.prefill ?? {};
         if (pendingLanguage) {
           await saveLanguage();
           pendingLanguage = null;
@@ -202,9 +218,8 @@ ${ui.js}
         }
         loadChat();
         const target = helpTarget();
-        discoverTrust();
         loadTheme();
-        return target ? page(4, target) : page(0);
+        return target ? page(3, target) : page(0, undefined, undefined, !!start);
       }
       const human = (v) => esc(t(v));
       // variant: true for the primary action, or the name of another kit variant.
@@ -273,30 +288,6 @@ ${ui.js}
         ">" +
         esc(t) +
         "</option>";
-      const sourceIds = ["hacker_news", "reddit", "github", "app_store"];
-      const feedPrefs = (s = {}) => ({
-        external_sources_enabled: !!s.external_sources_enabled,
-        external_sources: Object.fromEntries(sourceIds.map((id) => [id, !!s.external_sources?.[id]])),
-      });
-      const feedForm = (s, id) => {
-        const prefs = feedPrefs(s);
-        return '<form id="' + id + '"><h2>' + t("publicSources") + "</h2><p>" + t("publicSourcesHint") + "</p>" +
-          check("external_sources_enabled", "yes", prefs.external_sources_enabled, t("enablePublicSources")) +
-          "<fieldset><legend>" + t("publicSources") + "</legend>" +
-          sourceIds.map((name) => check(name, name, prefs.external_sources[name], t(name))).join("") +
-          "</fieldset><p class=\"feed-status\">" + (prefs.external_sources_enabled ? t("publicSourcesOn") : t("publicSourcesOff")) + "</p>" +
-          (canEdit() ? submit(t("saveSources")) : "<p>" + t("readOnly") + "</p>") + "</form>";
-      };
-      const paintFeedForm = (form, settings) => {
-        if (!form) return;
-        const prefs = feedPrefs(settings);
-        for (const box of form.querySelectorAll?.("input[type=checkbox]") ?? []) {
-          if (box.name === "external_sources_enabled") box.checked = prefs.external_sources_enabled;
-          else if (sourceIds.includes(box.name)) box.checked = !!prefs.external_sources[box.name];
-        }
-        const status = form.querySelector?.(".feed-status");
-        if (status) status.textContent = prefs.external_sources_enabled ? t("publicSourcesOn") : t("publicSourcesOff");
-      };
       const citationList = (items) =>
         (items || []).map((item) =>
           "<p><b>" + esc(t(item.source)) + "</b> · <a href=\"" + esc(item.url) +
@@ -362,15 +353,17 @@ ${ui.js}
       const tabs = () => [
         t("discover"),
         t("opportunities"),
-        t("worksheets"),
         t("settings"),
         t("helpTitle"),
-        ...(trustFlags ? [t("trust.health")] : []),
       ];
-      let cap,
-        user,
+      // Lists stay in memory until sign-out, so a view opened before appears at once. runs is null before the first load.
+      let user,
         opps = [],
+        runs = null,
+        prefill = {},
         sheets = [],
+        views = 0,
+        changes = 0,
         reset = location.hash.match(/^#reset=(.+)$/)?.[1];
       if (reset) history.replaceState(null, "", "/");
       const notice = (message, kind = "success") => BlastoUI.toast(message, { kind });
@@ -415,21 +408,10 @@ ${ui.js}
         const result = await response.json();
         if (!response.ok) {
           if (response.status === 402 && result.code === "LICENSE_SUSPENDED") { switcher.reset(); location.reload(); }
-          if (response.status === 401 && !result.code && !path.startsWith("auth/")) auth("login");
+          if (response.status === 401 && user && !result.code && !path.startsWith("auth/")) auth("login");
           throw Object.assign(new Error(result.error), result, { status: response.status });
         }
         return result;
-      }
-      ${trustUI}
-      function databaseChoice(database) {
-        const name = (id) => human("database." + id);
-        return "<h2>" + t("databaseTitle") + "</h2><p>" + t("databaseCurrent") + " · " +
-          name(database.backend) + "</p>" +
-          database.options.map((o) =>
-            "<p><b>" + name(o.id) + (o.recommended ? " (" + t("recommended") + ")" : "") +
-            "</b><br>" + name(o.id + ".hint") + "</p>",
-          ).join("") +
-          "<p>" + t("databaseNotice") + "</p>";
       }
       function loginAlertBody(message) {
         return '<svg class="login-alert-icon" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">' +
@@ -473,10 +455,12 @@ ${ui.js}
       }
       function auth(mode) {
         BlastoUI.closeNavSheet();
-        leaveHealth();
-        trustFlags = null;
         switcher.reset();
-        user = null;
+        user = runs = null;
+        prefill = {};
+        opps = [];
+        sheets = [];
+        views++;
         $("#logout").hidden = true;
         $("#logoutError").hidden = true;
         loadChat();
@@ -523,8 +507,6 @@ ${ui.js}
           turnstileWidget(mode) +
           submit(names[mode]) +
           "</form>" +
-          (mode === "setup" && setupDatabase
-            ? "<section>" + databaseChoice(setupDatabase) + "</section>" : "") +
           (creating
             ? '<details><summary>' + t("needInvite") +
               '</summary><form id="waitlist">' +
@@ -622,7 +604,7 @@ ${ui.js}
       if (typeof window !== "undefined") {
         window.addEventListener("hashchange", () => {
           const target = helpTarget();
-          if (user && target && mayLeave()) return page(4, target).catch(report);
+          if (user && target && mayLeave()) return page(3, target).catch(report);
         });
       }
       function navigateHelp(view, article) {
@@ -632,7 +614,7 @@ ${ui.js}
           url.hash = view ? "help/" + view : "";
           history.replaceState(null, "", url);
         }
-        if (view) return page(4, view, article);
+        if (view) return page(3, view, article);
       }
       async function helpView(view, article) {
         const assistant = view === "assistant";
@@ -662,7 +644,7 @@ ${ui.js}
             '<article class="card"><small>' + esc(doc.category) + '</small><details id="doc-' +
             esc(doc.id) + '"' + (article === doc.id ? " open" : "") +
             '><summary>' + esc(doc.title) + '<p>' + esc(doc.summary) +
-            '</p></summary><div class="helpText">' + esc(doc.body) +
+            '</p></summary><div class="helpText markdown">' + markdown(doc.body) +
             '</div></details></article>'
           ).join("") || "<p>" + t("helpNone") + "</p>";
         }
@@ -679,7 +661,8 @@ ${ui.js}
         panel.innerHTML = '<p>' + t("helpIntro") + '</p><div id="chat" role="log">' +
           chat.map(m => '<article class="card"><small>' +
             (m.role === "user" ? t("helpYou") : t("helpAssistant")) +
-            '</small><div class="helpText">' + esc(m.content) +
+            '</small><div class="helpText' + (m.role === "user" ? " plain" : " markdown") + '">' +
+            (m.role === "user" ? esc(m.content) : markdown(m.content)) +
             '</div><div class="row sources">' +
             (m.citations || []).map(c => btn(c.title, "citation", c.id)).join("") +
             '</div></article>').join("") +
@@ -717,7 +700,7 @@ ${ui.js}
         }
         sending = false;
         storeChat();
-        if (currentTab === 4 && currentKey === "assistant") {
+        if (currentTab === 3 && currentKey === "assistant") {
           renderChat();
           const input = $("#ask textarea");
           if (failed) input.value = content;
@@ -735,23 +718,42 @@ ${ui.js}
         $("#pageTitle").textContent = names[currentTab] ?? "";
         $("#sheetAccount").innerHTML = "<p>" + esc(user.email) + "</p>" + btn(t("logout"), "logout");
       }
-      async function page(tab, key, article) {
-        const previousHealth = health;
-        leaveHealth();
+      const loading = () => '<p role="status">' + t("loading") + "</p>";
+      const recentRuns = () => runs
+        ? runs
+            .slice(0, 8)
+            .map(
+              (r) =>
+                "<hr><b>" +
+                esc(r.workflow) +
+                "</b><p>" +
+                esc(r.industry) +
+                " · " +
+                human(r.source) +
+                " · " +
+                (r.opportunity_ids.length === 1
+                  ? t("idea")
+                  : t("ideas", { count: r.opportunity_ids.length })) +
+                "<br>" +
+                dateTime(r.created_at) +
+                "</p>" +
+                btn(t("review"), "review", r.id),
+            )
+            .join("") || "<p>" + t("noRuns") + "</p>"
+        : loading();
+      /** Draws what is already in memory, then the current answer. fresh says that memory was just loaded. */
+      async function page(tab, key, article, fresh = false) {
+        // A later view or a sign-out makes the answers of this one irrelevant.
+        const view = ++views, left = () => view !== views, seen = changes;
         main.oninput = null;
         sharedProject = null;
         currentTab = tab;
         currentKey = key;
         renderNav();
-        main.innerHTML = '<p role="status">' + t("loading") + "</p>";
+        main.innerHTML = loading();
         scrollTo(0, 0);
-        if (tab === 4) return helpView(key, article);
-        if (tab === 5) return healthView(previousHealth);
+        if (tab === 3) return helpView(key, article);
         if (tab === 0) {
-          const account = user;
-          const { runs, prefill = {} } = await api("research/runs");
-          const { settings: discoverSettings } = await api("settings");
-          if (currentTab !== tab || user !== account) return;
           main.innerHTML =
             "<small>" +
             t("discovery") +
@@ -759,7 +761,7 @@ ${ui.js}
             t("friction") +
             "</h1><p>" +
             t("start") +
-            "</p>" + feedForm(discoverSettings, "feeds") +
+            "</p>" +
             '<div class="grid"><article class="card">' +
             (canEdit() ? '<form id="run"><h2>' +
             t("newRun") +
@@ -768,188 +770,94 @@ ${ui.js}
             field(t("persona"), "persona", t("manager"), "text", prefill.persona) +
             "</div>" +
             longField(t("workflow"), "workflow", t("referrals"), prefill.workflow) +
-            "<fieldset><legend>" +
-            t("lenses") +
-            "</legend>" +
-            cap.lenses.map((l) => check("lenses", l, true)).join("") +
-            "</fieldset><label>" +
-            t("model") +
-            '<select name="model">' +
-            cap.models.map((x) => option(x, t(x))).join("") +
-            "</select></label><hr><h2>" +
+            "<hr><h2>" +
             t("questions") +
             "</h2>" +
             questions(cap.prompts) +
             submit(t("run")) +
             '<div id="runStatus"></div></form>' : "<p>" + t("readOnly") + "</p>") +
-            '</article><div><aside class="card"><small>' +
+            '</article><aside class="card"><small>' +
             t("history") +
             "</small><h2>" +
             t("recent") +
-            "</h2>" +
-            (runs
-              .slice(0, 8)
-              .map(
-                (r) =>
-                  "<hr><b>" +
-                  esc(r.workflow) +
-                  "</b><p>" +
-                  esc(r.industry) +
-                  " · " +
-                  human(r.source) +
-                  " · " +
-                  (r.opportunity_ids.length === 1
-                    ? t("idea")
-                    : t("ideas", { count: r.opportunity_ids.length })) +
-                  "<br>" +
-                  dateTime(r.created_at) +
-                  "</p>" +
-                  btn(t("review"), "review", r.id),
-              )
-              .join("") || "<p>" + t("noRuns") + "</p>") +
-            '</aside><aside class="card"><h2>' +
-            t("scoreGuide") +
-            "</h2><p>" +
-            t("weights") +
-            "</p></aside></div></div>";
+            '</h2><div id="recentRuns">' + recentRuns() +
+            "</div></aside></div>";
+          if (fresh) return;
+          const latest = await api("research/runs");
+          if (left()) return;
+          const same = JSON.stringify(latest.runs) === JSON.stringify(runs);
+          runs = latest.runs;
+          if (!same) $("#recentRuns").innerHTML = recentRuns();
+          // New suggestions never replace what is already typed.
+          for (const name of ["industry", "persona", "workflow"]) {
+            const input = $("#run [name=" + name + "]"), next = latest.prefill?.[name] ?? "";
+            if (input && input.value === (prefill[name] ?? "")) input.value = next;
+          }
+          prefill = latest.prefill ?? {};
           return;
         }
-        opps = (await api("opportunities")).opportunities;
-        if (currentTab !== tab) return;
         if (tab === 1) {
-          const { runs } = await api("research/runs");
-          if (currentTab !== tab) return;
-          const { settings: validateSettings } = await api("settings");
-          if (currentTab !== tab) return;
-          main.innerHTML =
-            "<small>" +
-            t("ranked") +
-            "</small><h1>" +
-            t("opportunities") +
-            '</h1><div id="runResult"></div><div class="fields">' +
-            field(t("search"), "search", t("searchHint"), "search", "", true) +
-            "<label>" +
-            t("minimum") +
-            '<select id="min">' +
-            [0, 60, 75, 85, 90].map((x) => option(x, x)).join("") +
-            "</select></label><label>" +
-            t("research") +
-            '<select id="source">' +
-            option("", t("allRuns")) +
-            runs
-              .map((r) => option(r.id, r.workflow, key === r.id))
-              .join("") +
-            '</select></label></div>' + feedForm(validateSettings, "feedsValidate") +
-            '<div id="cards"></div>';
-          main.oninput = cards;
-          cards();
+          const known = key && opps.find((o) => o.id === key);
+          if (known) {
+            main.innerHTML = opportunityHeader(known) + loading();
+            const [found, plans] = await Promise.all([api("opportunities"), api("worksheets")]);
+            if (left()) return;
+            if (seen === changes) opps = found.opportunities;
+            sheets = plans.worksheets;
+            const detail = opps.find((o) => o.id === key);
+            if (detail) return opportunityDetail(detail, left);
+          }
+          const ready = runs && opps.length && (!key || runs.some((r) => r.id === key));
+          if (ready) opportunityList(key);
+          const before = ready && JSON.stringify([opps, runs]);
+          const [found, latest] = await Promise.all([api("opportunities"), api("research/runs")]);
+          if (left()) return;
+          // A stress test that finished in the meantime is newer than this answer.
+          if (seen === changes) opps = found.opportunities;
+          runs = latest.runs;
+          const detail = key && opps.find((o) => o.id === key);
+          if (detail) {
+            sheets = (await api("worksheets")).worksheets;
+            if (left()) return;
+            return opportunityDetail(detail, left);
+          }
+          if (before === JSON.stringify([opps, runs])) return;
+          // Something changed since this view was opened before. Keep the filters that are already set.
+          const typed = ready && $("[name=search]").value;
+          opportunityList(ready ? $("#source").value : key);
+          if (typed) {
+            $("[name=search]").value = typed;
+            cards();
+          }
           return;
         }
-        if (tab === 2) {
-          sheets = (await api("worksheets")).worksheets;
-          const { settings: sheetSettings } = await api("settings");
-          if (currentTab !== tab) return;
-          const w = sheets.find((x) => x.id === key) ?? sheets[0];
-          main.innerHTML =
-            "<small>" +
-            t("planning") +
-            "</small><h1>" +
-            t("worksheets") +
-            "</h1>" + feedForm(sheetSettings, "feedsSheet") +
-            (w
-              ? '<div class="grid"><article class="card"><label>' +
-                t("opportunity") +
-                '<select id="sheet">' +
-                sheets
-                  .map((x) =>
-                    option(
-                      x.id,
-                      opps.find((o) => o.id === x.opportunity_id)?.title,
-                      x.id === w.id,
-                    ),
-                  )
-                  .join("") +
-                '</select></label><form id="plan" data-key="' +
-                w.id +
-                '">' +
-                questions(w.sections, w) +
-                (canEdit() ? submit(t("savePlan")) : "") +
-                '</form></article><aside class="card"><h2>' +
-                t("complete", { percent: w.completion_pct }) +
-                '</h2><progress max="100" value="' +
-                w.completion_pct +
-                '"></progress><p>' +
-                t("confirm") +
-                "</p><h2>" + t("publicWeb") + "</h2><p>" + t("publicWebHint") + "</p>" +
-                citationList(opps.find((o) => o.id === w.opportunity_id)?.citations) +
-                "<h2>" + t("manualEvidence") + "</h2><p>" +
-                ["Interviews", "Support tickets", "Time logs", "Paid pilots"].map((name) => t(name)).join(" · ") +
-                "</p>" +
-                w.sections
-                  .map(
-                    (s) =>
-                      '<p><a href="#sec-' + s.id + '">' + human(s.label) + "</a></p>",
-                  )
-                  .join("") +
-                '<a class="btn btn-secondary" href="/api/worksheets/' +
-                w.id +
-                '/export">' +
-                t("export") +
-                "</a></aside></div>"
-              : '<article class="card">' +
-                t("open") +
-                " " +
-                btn(t("opportunities"), "tab", 1) +
-                "</article>");
-          if (w) $("#sheet").onchange = (e) => {
-            if (mayLeave()) return page(2, e.target.value).catch(report);
-            e.target.value = w.id;
-          };
-          return;
-        }
-        const { settings: s } = await api("settings"),
-          { license, checklist, database } = await api("setup/walkthrough");
-        const recovery = user.role === "owner" ? await recoveryCard() : "";
-        if (currentTab !== tab) return;
-        const labels = {
-          owner: t("owner"),
-          core: t("coreName"),
-          vibe: t("vibeName"),
-          email: t("mailName"),
-          license: t("license"),
-        };
+        const [found, { settings: s }, { license }] =
+          await Promise.all([api("opportunities"), api("settings"), api("license/status")]);
+        if (left()) return;
+        opps = found.opportunities;
+        const coreLink = s.core_url
+          ? '<p><a class="btn btn-secondary" href="' + esc(s.core_url) + '" target="_blank" rel="noopener noreferrer">' +
+            t("openCore") + "</a></p>"
+          : "<p>" + t("coreMissing") + "</p>";
         main.innerHTML =
           "<small>" +
           esc(user.email) +
           "</small><h1>" +
           t("settings") +
           "</h1>" +
-          recovery +
           '<article class="card"><h2>' + t("appearance") + "</h2><p>" + t("appearanceHint") +
           "</p>" + themeControl() + "</article>" +
-          (trustFlags ? btn(t("trust.health"), "tab", 5) : "") +
           '<div class="grid"><div><article class="card"><h2>' +
           t("connections") +
           '</h2><form id="settings">' +
-          field(t("coreUrl"), "core_url", t("offlineHint"), "url", s.core_url, true) +
-          '<label>' + t("helpToken") + '<input type="password" autocomplete="off" name="core_token" placeholder="' +
-          esc(s.help_connected ? t("helpSaved") : t("helpOptional")) + '"></label>' +
-          (s.help_connected ? check("disconnect", "yes", false, t("helpDisconnect")) : "") +
-          field(t("trust.monitor"), "trust_bot_id", "", "text", s.trust_bot_id, true) +
-          "<p>" + t("trust.monitorHint") + "</p>" +
-          field(t("vibeUrl"), "vibe_url", t("download"), "url", s.vibe_url, true) +
           check("notify", "notify", s.email_notifications) +
-          "<hr><h2>" + t("publicSources") + "</h2><p>" + t("publicSourcesHint") + "</p>" +
-          check("external_sources_enabled", "yes", !!s.external_sources_enabled, t("enablePublicSources")) +
-          sourceIds.map((name) => check(name, name, !!s.external_sources?.[name], t(name))).join("") +
-          "<p>" + (s.external_sources_enabled ? t("publicSourcesOn") : t("publicSourcesOff")) + "</p>" +
           "<p>" +
           t("memory") +
           "</p>" +
           (canEdit() ? submit(t("save")) : "<p>" + t("readOnly") + "</p>") +
-          '</form></article><article class="card"><h2>' +
+          '</form></article><details class="card"><summary>' +
           t("sharing") +
-          "</h2>" +
+          "</summary>" +
           opps
             .map((o) =>
               o.workspace_id === user.workspace_id
@@ -957,55 +865,156 @@ ${ui.js}
                 : "<p>" + t("shared") + " · " + esc(o.title) + "</p>",
             )
             .join("") +
-          '<div id="sharing"></div></article></div><aside class="card"><h2>' +
+          '<div id="sharing"></div></details></div><aside class="card"><h2>' +
           t("setup") +
-          "</h2>" +
-          Object.entries(checklist)
-            .map(([k, v]) => "<p>" + (v ? "✓ " : "○ ") + labels[k] + "</p>")
-            .join("") +
-          "<hr>" +
-          databaseChoice(database) +
+          "</h2><p>" + t("setupHint") + "</p><h3>" + t("trust.health") + "</h3><p>" + t("trustLink") + "</p>" +
+          coreLink +
           "<hr><b>" +
           t("license") +
           " · " +
           human(license.status) +
           "</b><p>" +
           dateTime(license.expires_at) +
-          "</p>" +
+          "</p><p>" + t("licenseHint") + "</p>" +
           btn(t("logout"), "logout") +
           "</aside></div>";
         BlastoUI.syncThemeControls();
       }
-      async function recoveryCard() {
-        const status = await api("migrations/status");
-        const { snapshots } = await api("recovery/snapshots");
-        const watch = status.watchdog;
-        const options = snapshots.map((s) => {
-          const before = /^Before schema ([0-9]+)$/.exec(s.label);
-          const label = before
-            ? t("beforeSchema", { version: before[1] })
-            : s.label === "Manual snapshot" ? t("manualSnapshot") : s.label;
-          return '<option value="' + esc(s.id) + '"' + (s.is_last_known_good ? " selected" : "") + ">" +
-            (s.is_last_known_good ? t("lastGood") + " · " : "") + esc(label) +
-            (s.schema_only ? " (" + t("schemaOnly") + ")" : "") + " · v" +
-            s.schema_version + " · " + esc(dateTime(s.created_at)) + "</option>";
-        });
-        const kind = { healthy: "success", running: "info" }[status.recovery_status] || "warning";
-        return '<article class="card"><h2>' + t("recoveryTitle") + "</h2>" +
-          strip(kind, human("recovery." + status.recovery_status), [
-            t("schemaVersion", { version: status.schema_version }),
-            t("migrations") + " · " + human("migration." + status.migration_status),
-            t("watchdog", { crashes: watch.crashes, threshold: watch.threshold }),
-          ].join(" · ")) +
-          (options.length
-            ? "<p><label>" + t("snapshots", { count: options.length }) +
-              '<select id="snapshot">' + options.join("") + "</select></label></p>"
-            : "<p>" + t("noSnapshots") + "</p>") +
+      function opportunityList(run) {
+        main.innerHTML =
+          "<small>" +
+          t("ranked") +
+          "</small><h1>" +
+          t("opportunities") +
+          '</h1><div id="runResult"></div><div class="fields">' +
+          field(t("search"), "search", t("searchHint"), "search", "", true) +
+          "<label>" +
+          t("research") +
+          '<select id="source">' +
+          option("", t("allRuns")) +
+          runs
+            .map((r) => option(r.id, r.workflow, run === r.id))
+            .join("") +
+          '</select></label></div><div id="cards"></div>';
+        main.oninput = cards;
+        cards();
+      }
+      function opportunityCard(o) {
+        return '<article class="card"><div class="row"><h2>' +
+          esc(o.title) +
+          '</h2><span class="score">' +
+          o.score.pulse_score +
+          '<small> / 100</small></span></div><div class="markdown">' +
+          markdown(o.problem) +
+          "</div>" +
+          o.tags
+            .map(
+              (tag) =>
+                '<span class="tag">' +
+                (cap.lenses.includes(tag) ? human(tag) : esc(tag)) +
+                "</span>",
+            )
+            .join("") +
+          '<hr><div class="fields">' +
+          Object.entries(o.score)
+            .filter(([k]) => k !== "pulse_score")
+            .map(
+              ([k, v]) =>
+                "<label>" +
+                human(k) +
+                " · " +
+                v +
+                '<progress max="100" value="' +
+                v +
+                '"></progress></label>',
+            )
+            .join("") +
+          "</div><details><summary>" +
+          t("evidence") +
+          "</summary>" +
+          [...o.evidence, ...o.mvp_scope]
+            .map((x) => '<div class="markdown">' + markdown(x) + "</div>")
+            .join("") +
+          "<h3>" + t("publicWeb") + "</h3>" + citationList(o.citations) +
+          "</details>" +
+          (o.stress_test
+            ? '<aside class="card"><h2>' +
+              t("stress") +
+              "</h2>" +
+              Object.entries(o.stress_test)
+                .filter(([k]) => k !== "citations")
+                .map(
+                  ([k, v]) =>
+                    "<b>" +
+                    human(k) +
+                    "</b>" +
+                    [v]
+                      .flat()
+                      .map((x) => '<div class="markdown">' + markdown(x) + "</div>")
+                      .join(""),
+                )
+                .join("") +
+              "<h3>" + t("publicWeb") + "</h3>" +
+              citationList(o.stress_test.citations || o.citations) +
+              "</aside>"
+            : "") +
           '<div class="action-group">' +
-          (status.safe_mode ? "" : btn(t("createSnapshot"), "snapshot", "", true)) +
-          btn(t("runMigrations"), "migrate") +
-          (options.length ? btn(t("rollback"), "rollback", "", "danger") : "") +
-          "</div><p>" + t("rollbackWarning") + "</p></article>";
+          (canEdit() ? btn(t("stress"), "stress", o.id) : "") +
+          btn(t("worksheet"), "worksheet", o.id) +
+          (canEdit() && o.workspace_id === user.workspace_id
+            ? btn(t("send"), "send", o.id, true)
+            : "") +
+          "</div></article>";
+      }
+      const opportunityHeader = (o) =>
+        "<small>" +
+        t("planning") +
+        "</small><h1>" +
+        esc(o.title) +
+        "</h1>" +
+        btn(t("opportunities"), "tab", 1) +
+        '<div id="opportunity">' + opportunityCard(o) + "</div>";
+      async function opportunityDetail(o, left) {
+        let w = sheets.find((x) => x.opportunity_id === o.id);
+        if (!w && canEdit()) {
+          w = (await api("worksheets", { opportunity_id: o.id })).worksheet;
+          if (left()) return;
+          sheets = [w, ...sheets];
+        }
+        main.innerHTML = opportunityHeader(o) +
+          (w
+            ? '<div class="grid"><article class="card"><h2>' +
+              t("worksheets") +
+              '</h2><form id="plan" data-key="' +
+              w.id +
+              '" data-opportunity="' +
+              o.id +
+              '">' +
+              questions(w.sections, w) +
+              (canEdit() ? submit(t("savePlan")) : "") +
+              '</form></article><aside class="card"><h2>' +
+              t("complete", { percent: w.completion_pct }) +
+              '</h2><progress max="100" value="' +
+              w.completion_pct +
+              '"></progress><p>' +
+              t("confirm") +
+              "</p><h2>" + t("publicWeb") + "</h2><p>" + t("publicWebHint") + "</p>" +
+              citationList(o.citations) +
+              "<h2>" + t("manualEvidence") + "</h2><p>" +
+              ["Interviews", "Support tickets", "Time logs", "Paid pilots"].map((name) => t(name)).join(" · ") +
+              "</p>" +
+              w.sections
+                .map(
+                  (s) =>
+                    '<p><a href="#sec-' + s.id + '">' + human(s.label) + "</a></p>",
+                )
+                .join("") +
+              '<a class="btn btn-secondary" href="/api/worksheets/' +
+              w.id +
+              '/export">' +
+              t("export") +
+              "</a></aside></div>"
+            : '<article class="card">' + t("open") + "</article>");
       }
       function cards() {
         if (!$("#cards")) return;
@@ -1016,83 +1025,13 @@ ${ui.js}
             .filter(
               (o) =>
                 (!run || o.run_id === run) &&
-                o.score.pulse_score >= Number($("#min").value) &&
                 [o.title, o.problem, o.target_customer, ...o.tags]
                   .join(" ")
                   .toLowerCase()
                   .includes(q),
             )
-            .map(
-              (o) =>
-                '<article class="card"><div class="row"><h2>' +
-                esc(o.title) +
-                '</h2><span class="score">' +
-                o.score.pulse_score +
-                "<small> / 100</small></span></div><p>" +
-                esc(o.problem) +
-                "</p>" +
-                o.tags
-                  .map(
-                    (tag) =>
-                      '<span class="tag">' +
-                      (cap.lenses.includes(tag) ? human(tag) : esc(tag)) +
-                      "</span>",
-                  )
-                  .join("") +
-                '<hr><div class="fields">' +
-                Object.entries(o.score)
-                  .filter(([k]) => k !== "pulse_score")
-                  .map(
-                    ([k, v]) =>
-                      "<label>" +
-                      human(k) +
-                      " · " +
-                      v +
-                      '<progress max="100" value="' +
-                      v +
-                      '"></progress></label>',
-                  )
-                  .join("") +
-                "</div><details><summary>" +
-                t("evidence") +
-                "</summary>" +
-                [...o.evidence, ...o.mvp_scope]
-                  .map((x) => "<p>" + esc(x) + "</p>")
-                  .join("") +
-                "<h3>" + t("publicWeb") + "</h3>" + citationList(o.citations) +
-                "</details>" +
-                (o.stress_test
-                  ? '<aside class="card"><h2>' +
-                    t("stress") +
-                    "</h2>" +
-                    Object.entries(o.stress_test)
-                      .filter(([k]) => k !== "citations")
-                      .map(
-                        ([k, v]) =>
-                          "<b>" +
-                          human(k) +
-                          "</b>" +
-                          [v]
-                            .flat()
-                            .map((x) => "<p>" + esc(x) + "</p>")
-                            .join(""),
-                      )
-                      .join("") +
-                    "<h3>" + t("publicWeb") + "</h3>" +
-                    citationList(o.stress_test.citations || o.citations) +
-                    "</aside>"
-                  : "") +
-                (canEdit()
-                  ? '<div class="action-group">' +
-                    btn(t("stress"), "stress", o.id) +
-                    btn(t("worksheet"), "worksheet", o.id) +
-                    (o.workspace_id === user.workspace_id
-                      ? btn(t("send"), "send", o.id, true)
-                      : "") +
-                    "</div>"
-                  : "") +
-                "</article>",
-            )
+            .sort((a, b) => b.score.pulse_score - a.score.pulse_score)
+            .map(opportunityCard)
             .join("") ||
           '<article class="card">' +
             t("noMatches") +
@@ -1133,12 +1072,9 @@ ${ui.js}
       const mayLeave = () => !BlastoUI.hasUnsavedChanges() || confirm(t("leaveUnsaved"));
       // These only change what is on screen. The new view is the feedback.
       const navigation = ["tab", "auth", "help", "citation", "review", "clearChat"];
-      const leaving = ["tab", "help", "citation", "review", "logout", "snapshot", "migrate", "rollback"];
+      const leaving = ["tab", "help", "citation", "review", "logout"];
       // Pending and success labels by action or form ID. The kit supplies the default ones.
       const labels = {
-        snapshot: ["creatingSnapshot", "snapshotCreated"],
-        migrate: ["runningMigrations", "migrationsComplete"],
-        rollback: ["restoringSnapshot", "snapshotRestored"],
         stress: ["stressRunning", "stressReady"],
         worksheet: ["openingWorksheet"],
         shares: ["loading", "sharesLoaded"],
@@ -1147,17 +1083,9 @@ ${ui.js}
         auth: ["submitting"],
         waitlist: ["sending", "requestSent"],
         run: ["running"],
-        feeds: ["saving", "saved"],
-        feedsValidate: ["saving", "saved"],
-        feedsSheet: ["saving", "saved"],
         settings: ["saving", "saved"],
         plan: ["saving", "saved"],
         share: ["sharingProject", "projectShared"],
-        "trust-check": ["checking", "checked"],
-        "trust-search": ["searching"],
-        "trust-preview": ["checking", "checked"],
-        "trust.csv": ["preparing", "exported"],
-        "trust.json": ["preparing", "exported"],
       };
       /** Runs a task with the kit's pending, success and error states on its button. */
       function act(button, name, task, opts = {}) {
@@ -1177,7 +1105,6 @@ ${ui.js}
         });
       }
       async function click({ action, key: k, reason }) {
-        if (action.startsWith("trust.")) return trustClick(action.slice(6), k, reason);
         if (action === "help") return navigateHelp(k);
         if (action === "citation") return navigateHelp("docs", k);
         if (action === "clearChat") {
@@ -1186,31 +1113,13 @@ ${ui.js}
           return renderChat();
         }
         if (action === "tab") {
-          if (Number(k) === 4) return navigateHelp("docs");
+          if (Number(k) === 3) return navigateHelp("docs");
           if (helpTarget()) navigateHelp();
           return page(Number(k));
         }
         if (action === "auth") return auth(k);
         if (action === "review") return page(1, k);
         if (action === "shares") return sharing(k);
-        if (["snapshot","migrate","rollback"].includes(action)) {
-          if (action === "snapshot") await api("recovery/snapshots",{});
-          if (action === "migrate") {
-            try {
-              await api("migrations/run", {});
-            } catch (error) {
-              await page(3);
-              throw error;
-            }
-          }
-          if (action === "rollback") await api("recovery/rollback",{snapshot_id:$("#snapshot").value});
-          await page(3);
-          return notice({
-            snapshot: t("snapshotCreated"),
-            migrate: t("migrationsComplete"),
-            rollback: t("snapshotRestored"),
-          }[action]);
-        }
         if (action === "logout") {
           switcher.reset();
           const { logout_url } = await api("auth/logout", {});
@@ -1225,19 +1134,15 @@ ${ui.js}
             {},
           );
           opps[opps.findIndex((o) => o.id === k)] = opportunity;
-          cards();
+          changes++;
+          if (currentKey === k) {
+            const card = $("#opportunity");
+            if (card) card.innerHTML = opportunityCard(opportunity);
+            else return page(1, k);
+          } else cards();
           return notice(t("stressReady"));
         }
-        if (action === "worksheet") {
-          const existing = (await api("worksheets")).worksheets.find(
-            (w) => w.opportunity_id === k,
-          );
-          return page(
-            2,
-            (existing ?? (await api("worksheets", { opportunity_id: k })).worksheet)
-              .id,
-          );
-        }
+        if (action === "worksheet") return page(1, k);
         if (action === "send") {
           const { sent, bundle } = await api(
             "opportunities/" + k + "/send-to-vibe",
@@ -1260,7 +1165,6 @@ ${ui.js}
         const data = new FormData(form),
           b = Object.fromEntries(data),
           k = form.dataset.key;
-        if (form.id.startsWith("trust-")) return trustSubmit(form, b);
         if (form.id === "ask") return ask(b.question);
         if (form.id === "waitlist") {
           try {
@@ -1294,8 +1198,6 @@ ${ui.js}
             industry: b.industry,
             persona: b.persona,
             workflow: b.workflow,
-            model: b.model,
-            lenses: data.getAll("lenses"),
             ...answers(data, cap.prompts),
           });
           const ready = run.source === "offline" ? t("offlineReady") : t("coreReady");
@@ -1307,32 +1209,14 @@ ${ui.js}
             (run.feed_notes || []).map((note) => " · " + note.text).join(""));
           return;
         }
-        if (form.id === "feeds" || form.id === "feedsValidate" || form.id === "feedsSheet") {
-          const { settings } = await api("settings", {
-            external_sources_enabled: data.has("external_sources_enabled"),
-            external_sources: Object.fromEntries(sourceIds.map((name) => [name, data.has(name)])),
-          }, "PATCH");
-          notice(t("saved"));
-          paintFeedForm(form, settings);
-          return BlastoUI.setFormDirty(form, "saved");
-        }
         if (form.id === "settings") {
           await api(
             "settings",
-            {
-              core_url: b.core_url,
-              core_token: data.has("disconnect") ? "" : b.core_token || undefined,
-              trust_bot_id: b.trust_bot_id,
-              vibe_url: b.vibe_url,
-              email_notifications: data.has("notify"),
-              external_sources_enabled: data.has("external_sources_enabled"),
-              external_sources: Object.fromEntries(sourceIds.map((name) => [name, data.has(name)])),
-            },
+            { email_notifications: data.has("notify") },
             "PATCH",
           );
-          await discoverTrust();
           notice(t("saved"));
-          await page(3);
+          await page(2);
           return BlastoUI.setFormDirty($("#settings"), "saved");
         }
         if (form.id === "plan") {
@@ -1342,7 +1226,7 @@ ${ui.js}
             "PATCH",
           );
           notice(t("saved"));
-          await page(2, k);
+          await page(1, form.dataset.opportunity);
           return BlastoUI.setFormDirty($("#plan"), "saved");
         }
         if (form.id === "share") {
@@ -1356,17 +1240,13 @@ ${ui.js}
         if (!button) return;
         const data = { ...button.dataset }, { action } = data;
         if (leaving.includes(action) && !mayLeave()) return;
-        if (action === "trust.reset" || action === "trust.resume") {
-          data.reason = prompt(t("trust.reason"))?.trim();
-          if (!data.reason) return;
-        }
         if (!navigation.includes(action)) return act(button, action, () => click(data));
         button.disabled = true;
         click(data)
           .catch(report)
           .finally(() => (button.disabled = false));
       };
-      const keepsEdits = (form) => canEdit() && ["settings", "plan", "feeds", "feedsValidate", "feedsSheet"].includes(form?.id);
+      const keepsEdits = (form) => canEdit() && ["settings", "plan"].includes(form?.id);
       document.oninput = (e) => {
         if (keepsEdits(e.target.form)) BlastoUI.setFormDirty(e.target.form, true);
       };
@@ -1386,9 +1266,6 @@ ${ui.js}
             BlastoUI.statusStrip.create($("#runStatus"), {});
           opts.onError = () => (status.hidden = true);
         }
-        if (form.id === "trust-preview" && form.elements.lease_token?.value)
-          // The lease token is never kept, so a retry could not repeat this request.
-          opts.onError = () => form.querySelector(".action-error-actions .link-btn")?.remove();
         return act(button, form.id, async () => {
           if (opts.statusStrip) {
             opts.statusStrip.hidden = false;
@@ -1406,15 +1283,17 @@ ${ui.js}
         }, opts);
       };
       async function init() {
-        cap = (await api("capabilities")).capabilities;
         if (reset) return auth("reset-password");
+        let start;
         try {
-          user = (await api("auth/me")).user;
+          start = await api("bootstrap");
         } catch (e) {
-          setupDatabase = e.database;
-          return auth(e.setup_required ? "setup" : "login");
+          auth(e.setup_required ? "setup" : "login");
+          // Signed out is a normal start. Anything else needs an explanation.
+          if (e.status !== 401) showLoginError(e);
+          return;
         }
-        await signedIn(user);
+        await signedIn(start.user, start);
       }
       init().catch((error) => {
         if (!user) {
@@ -1423,11 +1302,11 @@ ${ui.js}
         }
         report(error);
       });
-    </script>
-  </body>
-</html>
 `;
-}
+
+/** Files that a browser may keep, by name. blasto/delivery.blasto lists the same names. */
+export const pageFiles = { "app.css": ui.css + "\n" + style + quickJumpStyle, "kit.js": ui.js, "app.js": appScript };
+export type PageFile = keyof typeof pageFiles;
 
 export function billing(lang: Language, renewUrl: string, nonce: string, preferred?: Language, signedIn = false, switcherPayload: unknown = null) {
   const labels = (language: Language) => Object.fromEntries(["title", "billing.lock", "billing.renew", "logout", "menu", "closeMenu",

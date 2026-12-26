@@ -6,9 +6,9 @@ export function botRefused(): string {
 }
 
 export function pageCsp(site: string): string {
-    if (site === "") return "default-src 'self'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
-    return "default-src 'self'; img-src 'self'; script-src 'unsafe-inline' https://challenges.cloudflare.com; "
-        + "style-src 'unsafe-inline'; frame-src https://challenges.cloudflare.com; "
+    if (site === "") return "default-src 'self'; img-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+    return "default-src 'self'; img-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; "
+        + "style-src 'self' 'unsafe-inline'; frame-src https://challenges.cloudflare.com; "
         + "connect-src 'self' https://challenges.cloudflare.com; "
         + "frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 }

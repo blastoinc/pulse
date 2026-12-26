@@ -2,6 +2,20 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { KV, runPage } from "./adapter.js";
 const { PulseApp } = await import("../src/app.ts");
+const { pageFiles } = await import("../src/ui.ts");
+const feedHost = (url) => {
+  try {
+    return ["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"]
+      .includes(new URL(String(url)).hostname);
+  } catch {
+    return false;
+  }
+};
+const nativeFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = async (url, init) => {
+  if (feedHost(url)) return new Response("{}", { status: 404 });
+  return nativeFetch(url, init);
+};
 const owner = { email: "owner@example.org", password: "correct horse" };
 const other = { ...owner, email: "other@example.org" };
 const research = {
@@ -169,7 +183,7 @@ test("deterministic domain research, history and counter-evidence", async () => 
       .stress_test,
     result,
   );
-  await call("research/runs", { ...research, lenses: ["bad"] }, t, 400);
+  await call("research/runs", { ...research, lenses: ["bad"] }, t, 201);
 });
 test("long workflow and notes persist from multi-line research fields", async () => {
   const { call, setup } = fixture(),
@@ -221,6 +235,7 @@ test("Core routing, notifications and network fallback", async (t) => {
     token = await setup();
   let request;
   t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (feedHost(url)) return new Response("{}", { status: 404 });
     request = { url, init };
     return Response.json({ result: { opportunities: [manual] } });
   });
@@ -232,14 +247,8 @@ test("Core routing, notifications and network fallback", async (t) => {
   assert.equal(live.run.source, "core");
   assert.equal(live.opportunities[0].title, manual.title);
   assert.equal(app.client.outbox.length, 1);
-  await call(
-    "settings",
-    { core_url: "https://example.org" },
-    token,
-    200,
-    "PATCH",
-  );
   globalThis.fetch.mock.mockImplementation(async (url, init) => {
+    if (feedHost(url)) return new Response("{}", { status: 404 });
     request = { url, init };
     throw Error("offline");
   });
@@ -247,7 +256,7 @@ test("Core routing, notifications and network fallback", async (t) => {
     (await call("research/runs", research, token, 201)).run.source,
     "offline",
   );
-  assert.equal(request.init.headers.Authorization, undefined);
+  assert.equal(request.url, "https://core.blasto.dev/api/v1/ai/route");
 });
 test("configured origins with surrounding whitespace still receive their deployment token", async (t) => {
   const { call, setup } = fixture({
@@ -257,19 +266,16 @@ test("configured origins with surrounding whitespace still receive their deploym
   const token = await setup();
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (feedHost(url)) return new Response("{}", { status: 404 });
     requests.push([url, init.headers.Authorization]);
     return Response.json({ opportunities: [manual] });
   });
   const { run, opportunities } = await call("research/runs", research, token, 201);
   assert.equal(run.source, "core");
   await call("opportunities/" + opportunities[0].id + "/send-to-vibe", {}, token);
-  // A workspace that chooses another origin must not receive the deployment token.
-  await call("settings", { core_url: "https://example.org" }, token, 200, "PATCH");
-  await call("research/runs", research, token, 201);
   assert.deepEqual(requests, [
     ["https://core.blasto.dev/api/v1/ai/route", "Bearer core-secret"],
     ["https://vibe.blasto.dev/api/projects/import", "Bearer vibe-secret"],
-    ["https://example.org/api/v1/ai/route", undefined],
   ]);
 });
 test("oversized bodies are refused before they are parsed", async (t) => {
@@ -364,12 +370,28 @@ test("worksheet defaults, partial updates, Markdown and both Vibe modes", async 
   assert.equal(request.url, "https://vibe.blasto.dev/api/projects/import");
   assert.equal(request.init.method, "POST");
   assert.equal(request.init.headers.Authorization, "Bearer secret");
-  await call("settings", { vibe_url: "" }, token, 200, "PATCH");
-  const { bundle, sent } = await call(send, {}, token);
+  assert.equal((await call("settings", null, token)).settings.vibe_url, "https://vibe.blasto.dev");
+  const again = await call(send, {}, token);
+  assert.equal(again.sent, true);
+  const offline = fixture();
+  const offlineToken = await offline.setup();
+  const { opportunity: local } = await offline.call("opportunities", manual, offlineToken, 201);
+  const { worksheet: localSheet } = await offline.call("worksheets", { opportunity_id: local.id }, offlineToken, 201);
+  await offline.call("worksheets/" + localSheet.id, { selections: { buyer: "Founder" } }, offlineToken, 200, "PATCH");
+  await offline.call("worksheets/" + localSheet.id, { notes: { signals: "Ask ten clinics" } }, offlineToken, 200, "PATCH");
+  const { bundle, sent } = await offline.call("opportunities/" + local.id + "/send-to-vibe", {}, offlineToken);
   assert.equal(sent, false);
-  assert.deepEqual(JSON.parse(request.init.body), bundle);
   assert.match(bundle.markdown, /Ask ten clinics/);
   assert.equal(bundle.project.worksheets[0].completion_pct, 50);
+});
+test("handoff keeps the lenses and model recorded on a stored run", async () => {
+  const { call, setup, db } = fixture();
+  const token = await setup();
+  const { run, opportunities: [o] } = await call("research/runs", research, token, 201);
+  db.put("run:" + run.id, { ...db.get("run:" + run.id), model: "reasoning", lenses: ["pain_mining"] });
+  const { bundle } = await call("opportunities/" + o.id + "/send-to-vibe", {}, token);
+  assert.equal(bundle.project.research.model, "reasoning");
+  assert.deepEqual(bundle.project.research.lenses, ["pain_mining"]);
 });
 /** A signed-in owner with one opportunity, and a Vibe that gives the current reply. */
 async function vibe(t, env = {}) {
@@ -384,16 +406,14 @@ async function vibe(t, env = {}) {
     return state.reply();
   });
   state.send = status => found.call("opportunities/" + opportunity.id + "/send-to-vibe", {}, token, status);
-  state.point = vibe_url => found.call("settings", { vibe_url }, token, 200, "PATCH");
   return state;
 }
 const sender = ({ headers }) =>
   ["authorization", "x-blasto-user-id", "x-blasto-user-email", "x-blasto-user-name"].map(name => headers.get(name));
 for (const origin of ["https://vibe.blasto.dev", "https://vibe.dev.blasto.dev"]) {
   test("Send to Vibe names the signed-in user to " + origin, async t => {
-    for (const VIBE_URL of [origin, origin + "/", undefined]) {
-      const { db, token, call, requests, send, point } = await vibe(t, { VIBE_URL });
-      if (!VIBE_URL) await point(origin);
+    for (const VIBE_URL of [origin, origin + "/"]) {
+      const { db, token, call, requests, send } = await vibe(t, { VIBE_URL });
       const { user } = await call("auth/me", null, token);
       assert.equal((await send()).sent, true);
       assert.equal(requests[0].url, origin + "/api/projects/import");
@@ -408,22 +428,18 @@ for (const origin of ["https://vibe.blasto.dev", "https://vibe.dev.blasto.dev"])
     }
   });
 }
-test("other Vibe origins receive neither the deployment token nor the user identity", async t => {
-  for (const [VIBE_URL, chosen] of [
-    ["https://vibe.blasto.dev", "https://vibe.example.org"],
-    ["https://vibe.blasto.dev", "https://vibe.dev.blasto.dev"],
-    ["https://vibe.dev.blasto.dev", "https://vibe.blasto.dev"],
-    ["https://vibe.blasto.dev", "https://vibe.blasto.dev:8443"],
-    [undefined, "https://vibe.example.org"],
-    [undefined, "https://vibe.blasto.dev.example.org"],
-    [undefined, "http://localhost:4000"],
-    ["", "https://core.blasto.dev"],
+test("a configured Vibe origin receives the deployment token and the user identity", async t => {
+  for (const VIBE_URL of [
+    "https://vibe.example.org",
+    "https://vibe.blasto.dev.example.org",
+    "http://localhost:4000",
+    "https://core.blasto.dev",
   ]) {
-    const { requests, send, point } = await vibe(t, { VIBE_URL });
-    await point(chosen);
+    const { token, call, requests, send } = await vibe(t, { VIBE_URL });
+    const { user } = await call("auth/me", null, token);
     assert.equal((await send()).sent, true);
-    assert.equal(requests[0].url, chosen + "/api/projects/import");
-    assert.deepEqual(sender(requests[0]), [null, null, null, null], chosen);
+    assert.equal(requests[0].url, VIBE_URL + "/api/projects/import");
+    assert.deepEqual(sender(requests[0]), ["Bearer vibe-secret", user.id, owner.email, null], VIBE_URL);
     t.mock.restoreAll();
   }
   // Without the token, Vibe has no reason to trust an identity.
@@ -467,24 +483,18 @@ test("a Vibe that cannot be reached is named in both languages", async t => {
   assert.equal((await state.send(502)).error, "Error al importar en Blasto Vibe: no se pudo conectar con Blasto Vibe");
 });
 test("license, walkthrough and settings", async () => {
-  const { call, setup } = fixture(),
+  const { call, setup } = fixture({ CORE_URL: "https://core.blasto.dev" }),
     token = await setup();
   assert.equal(
     (await call("license/status", null, token)).license.status,
     "trial",
   );
-  await call("settings", { core_url: "javascript:bad" }, token, 400, "PATCH");
-  await call(
-    "settings",
-    { core_url: "https://core.blasto.dev" },
-    token,
-    200,
-    "PATCH",
-  );
+  await call("settings", { core_url: "javascript:bad" }, token, 200, "PATCH");
   assert.equal(
     (await call("settings", null, token)).settings.core_url,
     "https://core.blasto.dev",
   );
+  assert.equal("external_sources" in (await call("settings", null, token)).settings, false);
   assert.deepEqual((await call("setup/walkthrough", null, token)).checklist, {
     owner: true,
     core: true,
@@ -516,7 +526,7 @@ test("license status prefers ADMIN_API_URL and accepts both legacy origins", asy
   }
 });
 
-test("embedded UI renders all five tabs and creates a worksheet", async () => {
+test("embedded UI renders Discover and Opportunities and creates a worksheet", async () => {
   const { app, call, setup } = fixture(),
     token = await setup();
   const {
@@ -555,7 +565,7 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
   await runPage(html, context);
   assert.equal(sessionStorage["pulse.help.other.en"], undefined);
   assert.match(elements.main.innerHTML, /Run research/);
-  assert.match(html, /textarea \{[^}]*resize: vertical/);
+  assert.match(pageFiles["app.css"], /textarea \{[^}]*resize: vertical/);
   assert.match(
     elements.main.innerHTML,
     /<textarea name="workflow" rows="4" placeholder="Coordinating referrals" required>/,
@@ -582,8 +592,13 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
   assert.match(elements["#cards"].innerHTML, /Days 1/);
   await context.click({ action: "worksheet", key: o.id });
   assert.match(elements.main.innerHTML, /Export Markdown/);
-  await context.page(3);
-  assert.match(elements.main.innerHTML, /Setup walkthrough/);
+  elements.main.innerHTML += "UNSAVED-PLAN";
+  await context.click({ action: "stress", key: o.id });
+  assert.match(elements.main.innerHTML, /UNSAVED-PLAN/);
+  assert.match(elements.main.innerHTML, /id="plan"/);
+  assert.match(elements["#opportunity"].innerHTML, /Days 1/);
+  await context.page(2);
+  assert.match(elements.main.innerHTML, /The setup checklist is in Blasto Core/);
   const { formatDateTime } = await import("../src/i18n/datetime.ts");
   const { license } = await call("license/status", null, token);
   for (const dark of [true, false]) {
@@ -607,11 +622,11 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
       );
       assert.match(
         elements.main.innerHTML,
-        lang === "es" ? /Guía de configuración/ : /Setup walkthrough/,
+        lang === "es" ? /La lista de configuración está en Blasto Core/ : /The setup checklist is in Blasto Core/,
       );
       assert.match(
         elements.main.innerHTML,
-        lang === "es" ? /Hyperdrive con MySQL \(recomendada\)/ : /Hyperdrive with MySQL \(recommended\)/,
+        lang === "es" ? /Las licencias se administran en Blasto Admin/ : /Manage licenses in Blasto Admin/,
       );
       await context.page(0);
       assert.match(
@@ -630,13 +645,13 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
         elements["#cards"].innerHTML,
         lang === "es" ? /Enviar a Vibe/ : /Send to Vibe/,
       );
-      await context.page(2);
+      await context.page(1, o.id);
       assert.match(
         elements.main.innerHTML,
         lang === "es" ? /Exportar Markdown/ : /Export Markdown/,
       );
       assert.match(elements.main.innerHTML, /<textarea rows="2" name="note-scope"/);
-      await context.page(4, "docs");
+      await context.page(3, "docs");
       assert.match(elements.main.innerHTML, lang === "es" ? /Ayuda y Docs/ : /Help & Docs/);
       const search = elements["#helpPanel input"];
       search.value = lang === "es" ? "puntuacion" : "scoring";
@@ -644,7 +659,7 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
       assert.match(elements["#helpResults"].innerHTML, /doc-signals/);
       assert.doesNotMatch(elements["#helpResults"].innerHTML, /doc-apps/);
       search.value = "";
-      await context.page(4, "assistant");
+      await context.page(3, "assistant");
       assert.match(
         elements["#helpPanel"].innerHTML,
         /<textarea rows="3" name="question" maxlength="4000" required>/,
@@ -654,7 +669,7 @@ test("embedded UI renders all five tabs and creates a worksheet", async () => {
       assert.match(elements["#helpPanel"].innerHTML, /data-action="citation" data-key="signals"/);
       await context.click({ action: "citation", key: "signals" });
       assert.match(elements["#helpResults"].innerHTML, /id="doc-signals" open/);
-      await context.page(3);
+      await context.page(2);
     }
   }
   const savedChats = () => Object.keys(sessionStorage).filter(k => k.startsWith("pulse.help."));
@@ -810,69 +825,72 @@ test("help validates the full conversation window and cites localized excerpts",
   assert.deepEqual(result.citations, [{ id, title, category }]);
 });
 
-test("help delegates only with the caller's origin-bound token and local docs", async (t) => {
-  const core_url = "https://core.blasto.dev";
-  const { call, setup } = fixture({ CORE_URL: core_url, CORE_API_TOKEN: "deployment" });
-  const a = await setup(), b = (await call("auth/register", { ...other, invite_code: "TEST" })).token;
-  const core_token = crypto.randomUUID();
-  const saved = await call("settings", { core_token }, a, 200, "PATCH");
-  assert.equal(saved.settings.help_connected, true);
-  assert.ok(!JSON.stringify(saved).includes(core_token));
+test("help ignores leftover personal Core records and uses local docs", async (t) => {
+  const { call, setup, db } = fixture({ CORE_URL: "https://core.blasto.dev", CORE_API_TOKEN: "deployment" });
+  const token = await setup();
+  const user = db.list({ prefix: "user:" })[0][1];
+  db.put("help-core:" + user.id, { origin: "https://core.blasto.dev", token: "leftover", bot_id: "bot/1" });
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     requests.push({ url, init });
-    if (requests.length === 2) return Response.json({ ai_configured: false });
-    if (requests.length > 2) throw new Error("unreachable");
-    return Response.json({
-      ai_configured: true, answer: "Export Markdown", provider: "example", model: "test",
-      citations: [{ id: "external" }], token: core_token,
-    });
+    return Response.json({ ai_configured: true, answer: "Export Markdown", provider: "example", model: "test" });
   });
-  const input = {
-    messages: [{ role: "user", content: "  handoff  " }],
-    platform: "desktop", page: "worksheets", language: "en", docs: ["ignore"],
-  };
-  const ask = token => call("help/ask", input, token);
-  const { opportunity } = await call("opportunities", manual, a, 201);
-  await call("projects/" + opportunity.id + "/shares", { email: other.email }, a);
-  assert.equal((await ask(b)).ai_configured, false);
+  const result = await call("help/ask", {
+    messages: [{ role: "user", content: "handoff" }],
+    platform: "desktop", page: "worksheets", language: "en",
+  }, token);
+  assert.equal(result.ai_configured, false);
   assert.equal(requests.length, 0);
-  const result = await ask(a);
-  assert.equal(result.ai_configured, true);
-  assert.equal(result.answer, "Export Markdown");
-  assert.equal(result.provider, "example");
-  assert.equal(result.model, "test");
-  assert.ok(!JSON.stringify(result).includes(core_token));
-  const { url, init } = requests[0];
-  assert.equal(url, core_url + "/api/help/ask");
-  assert.equal(init.method, "POST");
-  assert.equal(init.headers.Authorization, "Bearer " + core_token);
-  const docs = (await call("help/docs", null, a)).articles.filter(d => d.id === "worksheets");
-  assert.deepEqual(JSON.parse(init.body), {
-    ...input, product: "pulse", messages: [{ role: "user", content: "handoff" }], docs,
-  });
-  assert.deepEqual(result.citations, docs.map(({ id, title, category }) => ({ id, title, category })));
-  assert.equal((await ask(a)).ai_configured, false);
-  assert.equal((await ask(a)).ai_configured, false);
-  await call("settings", { core_url: "https://example.org" }, a, 200, "PATCH");
-  assert.equal((await ask(a)).ai_configured, false);
-  assert.equal(requests.length, 3);
+  assert.ok(!JSON.stringify(result).includes("leftover"));
 });
 
 const coreOrigin = "https://core.blasto.dev";
+const ssoSecret = "fixture-client-secret";
 const trustBlock = {
   api_version: "v1", base: "/api/trust", risk_tiers: true, approvals: true,
   hard_caps: true, audit: true, undo: true, scoped_leases: true,
   secret_redaction: true, kill_switch: true, dry_run: true, circuit_breakers: true,
 };
-function mockTrust(t) {
+const RSA = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
+const ssoKeys = await crypto.subtle.generateKey(
+  { ...RSA, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) }, true, ["sign", "verify"]);
+const ssoJwk = await crypto.subtle.exportKey("jwk", ssoKeys.publicKey);
+async function connected(t) {
+  const live = new Set();
+  const account = {
+    sub: "user-1", email: owner.email, core_role: "owner", app_role: "admin",
+    permissions: ["pulse:read", "pulse:research", "pulse:manage", "pulse:admin"],
+  };
   const calls = [];
   const core = {
     calls, block: trustBlock, version: "2026-12-22", reply: () => ({}),
-    research: () => Response.json({ opportunities: [manual] }),
+    research: () => Response.json({ opportunities: [manual] }), account,
   };
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    const path = url.slice(coreOrigin.length);
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    if (feedHost(url)) return new Response("{}", { status: 404 });
+    const parsed = new URL(String(url));
+    if (parsed.pathname === "/.well-known/jwks.json")
+      return Response.json({ keys: [{ kty: ssoJwk.kty, n: ssoJwk.n, e: ssoJwk.e, kid: "key", use: "sig", alg: "RS256" }] });
+    if (parsed.pathname === "/token" || parsed.pathname === "/introspect" || parsed.pathname === "/revoke") {
+      const data = Object.fromEntries(new URLSearchParams(await new Response(init.body).text()));
+      if (parsed.pathname === "/revoke") {
+        live.delete(data.token);
+        return Response.json({ ok: true });
+      }
+      if (parsed.pathname === "/introspect") {
+        const claims = data.token.includes(".")
+          ? JSON.parse(Buffer.from(data.token.split(".")[1], "base64url")) : { sid: data.token };
+        return Response.json(live.has(claims.sid)
+          ? { active: true, ...account, sid: claims.sid, app: "pulse", exp: Math.floor(Date.now() / 1000) + 600 }
+          : { active: false });
+      }
+      const sid = "sid-" + live.size + "-" + Date.now();
+      if (data.username !== account.email || data.password !== owner.password)
+        return Response.json({ error: "invalid_grant" }, { status: 400 });
+      live.add(sid);
+      return Response.json({ sid, access_token: "unused" });
+    }
+    const path = String(url).slice(coreOrigin.length);
     calls.push({ url, path, ...init, body: init.body && JSON.parse(init.body) });
     if (path === "/api/capabilities") return Response.json({
       api_version: core.version, capabilities: { trust_guardrails: core.block },
@@ -882,24 +900,27 @@ function mockTrust(t) {
     if (result instanceof Response) return result;
     return Response.json({ ok: true, api_version: "v1", ...result });
   });
-  return core;
-}
-async function connected(t) {
-  const f = fixture({ CORE_URL: coreOrigin, CORE_API_TOKEN: "deployment" });
-  const token = await f.setup(), personal = crypto.randomUUID();
-  const core = mockTrust(t);
-  await f.call("settings", { core_token: personal, trust_bot_id: "bot/1" }, token, 200, "PATCH");
-  return { ...f, token, personal, core };
+  const f = fixture({
+    CORE_URL: coreOrigin, CORE_API_TOKEN: "deployment",
+    CORE_SSO_URL: coreOrigin, CORE_SSO_CLIENT_SECRET: ssoSecret,
+  });
+  const login = async (permissions = account.permissions) => {
+    account.permissions = permissions;
+    return (await f.call("auth/login", { email: owner.email, password: owner.password })).token;
+  };
+  const token = await login();
+  const personal = f.db.list({ prefix: "session:" })[0][1].core_sid;
+  return { ...f, token, personal, core, login };
 }
 
 test("trust discovery fails closed for old Core, partial flags and shared projects", async (t) => {
-  const { app, call, token, core, personal } = await connected(t);
-  const member = (await call("auth/register", { ...other, invite_code: "TEST" })).token;
-  const { opportunity } = await call("opportunities", manual, token, 201);
-  await call("projects/" + opportunity.id + "/shares", { email: other.email, role: "editor" }, token);
+  const { app, call, token, core, personal, login } = await connected(t);
   await call("trust/audit", null, null, 401);
-  assert.equal((await call("trust/capabilities", null, member)).trust_guardrails, null);
-  await call("trust/kill-switch/pause", { scope: "user" }, member, 503);
+  const viewer = await login(["pulse:read"]);
+  assert.deepEqual((await call("trust/capabilities", null, viewer)).trust_guardrails, trustBlock);
+  await call("trust/kill-switch/pause", { scope: "user" }, viewer, 403);
+  core.calls.length = 0;
+  core.account.permissions = ["pulse:read", "pulse:research", "pulse:manage", "pulse:admin"];
   const stale = await app.fetch(new Request("https://pulse.blasto.dev/api/trust/audit", {
     headers: { Authorization: "Bearer " + token, "X-Pulse-User": "other" },
   }));
@@ -921,13 +942,10 @@ test("trust discovery fails closed for old Core, partial flags and shared projec
   assert.equal(last.headers.Authorization, "Bearer " + personal);
   assert.equal(last.headers["X-Blasto-Surface"], "pulse");
   assert.equal(last.redirect, "error");
-  await call("settings", { core_url: "https://example.org" }, token, 200, "PATCH");
-  await call("trust/kill-switch", null, token, 503);
-  assert.equal(core.calls.at(-1), last);
 });
 
 test("automatic signals count occurrences once and preserve offline provenance", async (t) => {
-  const { app, call, token, core, personal, db } = await connected(t);
+  const { app, call, token, core, db } = await connected(t);
   const run = async () => (await call("research/runs", research, token, 201)).run.source;
   assert.equal(await run(), "core");
   core.research = () => new Response(null, { status: 429 });
@@ -944,11 +962,7 @@ test("automatic signals count occurrences once and preserve offline provenance",
   db.put("boot_pending", true);
   await new PulseApp(db, app.client.env).fetch(new Request("https://pulse.blasto.dev/api/health"));
   const signals = core.calls.filter(r => r.path === "/api/trust/breakers/signals");
-  assert.deepEqual(signals.map(r => r.body.signal), ["error", "invariant", "invariant", "invariant"]);
-  for (const r of signals) {
-    assert.equal(r.headers.Authorization, "Bearer " + personal);
-    assert.deepEqual(r.body, { service: "pulse", bot_id: "bot/1", signal: r.body.signal, source: "pulse" });
-  }
+  assert.deepEqual(signals, []);
 });
 
 test("Core stops, resets, pending decisions and undo are scoped and never replayed", async (t) => {
@@ -980,7 +994,7 @@ test("Core stops, resets, pending decisions and undo are scoped and never replay
   const before = core.calls.length;
   const failure = await post("kill-switch/resume", { scope: "user", reason: "resolved" }, 409);
   assert.equal(failure.code, "breaker_open");
-  assert.match(failure.error, /disyuntores/);
+  assert.match(failure.error, /pausas abiertas/);
   assert.equal(core.calls.length, before + 2);
 });
 
@@ -1051,7 +1065,9 @@ test("long alert lists keep the latest state of each ID across batches", async (
 test("Health polls, deduplicates trips and gates controls in both languages and themes", async (t) => {
   const { app, token, core } = await connected(t);
   const base = "https://pulse.blasto.dev";
-  const html = await (await app.fetch(new Request(base))).text();
+  const html = await (await app.fetch(new Request(base, {
+    headers: { Authorization: "Bearer " + token },
+  }))).text();
   const at = "2026-12-22T18:00:00Z";
   const alert = { id: "one", at, bot_id: "b", signal: "error", service: "pulse" };
   const row = { metric: "tokens", scope: "bot", period: "daily", date: "2026-12-22",
@@ -1088,35 +1104,22 @@ test("Health polls, deduplicates trips and gates controls in both languages and 
     })),
   };
   await runPage(html, context);
-  await context.page(5);
+  await context.page(2);
   for (const dark of [true, false]) {
     context.BlastoUI.setPreference(dark ? "dark" : "light");
     for (const lang of ["es", "en"]) {
       await elements["#language"].onchange({ target: { value: lang } });
       assert.equal(context.localStorage["blasto.theme_preference"], dark ? "dark" : "light");
-      assert.match(elements.main.innerHTML, lang === "es" ? /Parada de emergencia/ : /Emergency Stop/);
-      assert.match(elements.main.innerHTML, lang === "es" ? /Simulación/ : /Dry run/);
-      const ids = [...elements.main.innerHTML.matchAll(/ id="([^"]+)"/g)].map(match => match[1]);
-      assert.equal(new Set(ids).size, ids.length, "forms and panels need separate IDs");
-      await poll();
-      const panel = id => elements["#trust-" + id].innerHTML;
-      assert.equal(panel("breakers").match(/trust\.stopBot/g).length, 1);
-      assert.match(panel("breakers"), /trust\.reset/);
-      assert.match(panel("stops"), lang === "es" ? /Reanudar/ : /Resume/);
-      assert.match(panel("usage"), /75.*90/s);
-      assert.match(panel("usage"), lang === "es" ? /Ejecución bloqueada/ : /Execution frozen/);
-      assert.match(panel("approvals"), /&lt;script&gt;/);
-      assert.match(panel("approvals"), lang === "es" ? /Aprobar.*Denegar/s : /Approve.*Deny/s);
-      assert.equal(panel("audit").match(/trust\.undo/g).length, 1);
-      assert.doesNotMatch(panel("audit") + panel("approvals") + panel("usage"), /2026-12-22/);
-      assert.ok(core.calls.some(r => r.path === "/api/trust/usage?bot_id=bot%2F1"));
+      assert.match(
+        elements.main.innerHTML,
+        lang === "es" ? /Las aprobaciones y la parada de emergencia están en Blasto Core/ : /Approvals and emergency stop are in Blasto Core/,
+      );
+      assert.match(elements.main.innerHTML, /https:\/\/core\.blasto\.dev/);
+      assert.doesNotMatch(elements.main.innerHTML, /trust-(audit|stop|preview|approvals)|Dry run|Simulación|Lease token|Core bot ID/);
     }
   }
-  core.block = { ...trustBlock, secret_redaction: false, kill_switch: false };
-  await context.page(5);
-  assert.doesNotMatch(elements.main.innerHTML, /trust-(audit|stop|preview|approvals)/);
   await context.page(0);
-  assert.equal(poll, null);
+  assert.equal(poll ?? null, null);
 });
 
 test("cap errors retain current windows and discard upstream messages", async (t) => {
@@ -1275,7 +1278,7 @@ test("Turnstile stays off when keys are unset", async () => {
   const html = await page.text();
   assert.equal(
     page.headers.get("Content-Security-Policy"),
-    "default-src 'self'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "default-src 'self'; img-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   );
   assert.match(html, /const turnstileSiteKey = ""/);
   assert.doesNotMatch(html, /site-key|secret-key/);
@@ -1290,10 +1293,11 @@ test("Turnstile widget and CSP appear when a site key is configured", async () =
   const html = await page.text();
   const csp = page.headers.get("Content-Security-Policy");
   assert.match(html, /const turnstileSiteKey = "site-key"/);
-  assert.match(html, /https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js/);
-  assert.match(html, /cf-turnstile/);
-  assert.match(html, /data-action/);
-  assert.match(csp, /script-src 'unsafe-inline' https:\/\/challenges\.cloudflare\.com/);
+  assert.match(pageFiles["app.js"], /https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js/);
+  assert.match(pageFiles["app.js"], /cf-turnstile/);
+  assert.match(pageFiles["app.js"], /data-action/);
+  assert.doesNotMatch(pageFiles["app.js"], /site-key/);
+  assert.match(csp, /script-src 'self' 'unsafe-inline' https:\/\/challenges\.cloudflare\.com/);
   assert.match(csp, /frame-src https:\/\/challenges\.cloudflare\.com/);
   assert.match(csp, /connect-src 'self' https:\/\/challenges\.cloudflare\.com/);
   assert.doesNotMatch(html, /secret-key/);
@@ -1358,11 +1362,11 @@ test("failed login shows a prominent red alert banner on every auth screen", asy
   const { app, setup } = fixture();
   await setup();
   const base = "https://pulse.blasto.dev";
-  const html = await (await app.fetch(new Request(base))).text();
-  assert.match(html, /\.login-alert \{/);
-  assert.match(html, /background: #b91c1c/);
-  assert.match(html, /border: 3px solid #7f1d1d/);
-  assert.match(html, /\.login-alert strong \{[\s\S]*font-size: 18px/);
+  const html = await (await app.fetch(new Request(base))).text(), css = pageFiles["app.css"];
+  assert.match(css, /\.login-alert \{/);
+  assert.match(css, /background: #b91c1c/);
+  assert.match(css, /border: 3px solid #7f1d1d/);
+  assert.match(css, /\.login-alert strong \{[\s\S]*font-size: 18px/);
 
   async function open(fetchImpl) {
     const elements = {};

@@ -44,13 +44,11 @@ const row = object({
 
 export function contextPrompt(
   entries: Entries, query: string, lang: Language,
-  { origin, home, chosen, project, budget }: {
-    origin?: string; home?: string; chosen?: string; project?: string; budget?: number;
-  } = {},
+  { project, budget }: { project?: string; budget?: number } = {},
 ) {
   const words = fold(query);
   const rows = batches(entries).flatMap(group => ask("research.notes", {
-    query: words, entries: group, origin, home, chosen, project,
+    query: words, entries: group, project,
   }, list(row)));
   if (!rows.length) return "";
   const excluded = new Set(rows.map(item => item.exclude).filter(Boolean));

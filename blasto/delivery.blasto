@@ -1,0 +1,45 @@
+import { object, pair, quote, text } from "./json.blasto";
+
+// The page's own script and styles. They hold only code and interface copy, the same bytes for everyone.
+// Account data stays in the page and the API, which are never stored.
+
+export function assetType(file: string): string {
+    return match (file) {
+        "app.css" => "text/css; charset=utf-8",
+        "app.js" => "text/javascript; charset=utf-8",
+        "kit.js" => "text/javascript; charset=utf-8",
+        _ => ""
+    };
+}
+
+/// True when the browser already holds this content. A compressing proxy may have marked the tag as weak.
+export function seen(header: string, etag: string): boolean {
+    if (const tags: string[] = header.split(",")) {
+        return tags.some(tag => ["*", etag, "W/" + etag].includes(tag.trim()));
+    } else {
+        return false;
+    }
+}
+
+/// How one file is sent. An address that names the current content never changes, so it stays for a year.
+/// A missing or old version gets five minutes and a tag. Any other name is not a file.
+export function asset(a: Map<string, string>): string {
+    const path = text(a, "path");
+    const file = path.startsWith("/assets/") ? path.stripPrefix("/assets/") : "";
+    const hash = text(a, "hash");
+    const kind = assetType(file);
+    if (kind === "" || hash === "") return object([pair("send", quote("none")), pair("file", quote("")),
+        pair("headers", object([pair("Cache-Control", quote("no-store"))]))]);
+    const etag = "\"" + hash + "\"";
+    const life = text(a, "version") === hash ? "public, max-age=31536000, immutable" : "public, max-age=300";
+    return object([pair("send", quote(seen(text(a, "seen"), etag) ? "unchanged" : "file")), pair("file", quote(file)),
+        pair("headers", object([pair("Content-Type", quote(kind)), pair("X-Content-Type-Options", quote("nosniff")),
+            pair("Cache-Control", quote(life)), pair("ETag", quote(etag))]))]);
+}
+
+export function deliveryOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "delivery.asset" => asset(a),
+        _ => ""
+    };
+}

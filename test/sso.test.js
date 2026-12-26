@@ -31,7 +31,9 @@ function fixture(t, { role = "analyst", env = {} } = {}) {
   const live = new Set(), codes = new Map(), requests = [];
   const state = { user, live, requests, online: true, tokenClaims: {} };
   async function serve(url, init) {
-    const { pathname, origin } = new URL(url);
+    const { pathname, origin, hostname } = new URL(url);
+    if (["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"].includes(hostname))
+      return new Response("{}", { status: 404 });
     assert.equal(origin, core);
     if (!state.online) throw Error("offline");
     if (pathname === "/.well-known/jwks.json")
@@ -208,7 +210,7 @@ test("Core permissions map to Pulse roles and viewers are read-only", async (t) 
     [path + "/send-to-vibe", { data: {} }],
     ["worksheets", { data: { opportunity_id: opportunity.id } }],
     ["projects/" + opportunity.id + "/shares", { data: { email: "other@example.org" } }],
-    ["settings", { data: { vibe_url: "https://vibe.example.org" }, method: "PATCH" }],
+    ["settings", { data: { email_notifications: true }, method: "PATCH" }],
     ["trust/kill-switch/pause", { data: {} }],
     ["recovery/snapshots", { data: {} }],
   ]) assert.equal((await call(route, { token, ...options }, 403)).error, translate("en", "readOnly"));
@@ -221,6 +223,32 @@ test("Core permissions map to Pulse roles and viewers are read-only", async (t) 
   await use("none", ["pulse:research"]);
   assert.equal(user.role, "member");
   assert.equal(db.list({ prefix: "user:" }).length, 1);
+});
+
+test("parts of one view that load together share one check with Core", async (t) => {
+  let now = Date.now();
+  const { db, request, signIn, state } = fixture(t);
+  t.mock.method(Date, "now", () => now);
+  const checks = () => state.requests.filter((r) => r.pathname === "/introspect").length;
+  const cookie = await signIn();
+  const together = async () => {
+    const before = checks();
+    const all = await Promise.all(["opportunities", "settings", "license/status", "bootstrap"].map((path) => request("/api/" + path, { cookie })));
+    return [checks() - before, all.map((response) => response.status)];
+  };
+  now += 16000;
+  assert.deepEqual(await together(), [1, [200, 200, 200, 200]]);
+  // An outage refuses all of them, and its failure is never kept.
+  now += 16000;
+  state.online = false;
+  assert.deepEqual((await together())[1], [503, 503, 503, 503]);
+  state.online = true;
+  assert.deepEqual(await together(), [1, [200, 200, 200, 200]]);
+  // Withdrawn access ends every waiting request.
+  now += 16000;
+  state.live.clear();
+  assert.deepEqual(await together(), [1, [401, 401, 401, 401]]);
+  assert.equal(db.list({ prefix: "session:" }).length, 0);
 });
 
 test("sessions are checked every 15 seconds and end when Core withdraws access", async (t) => {
@@ -447,6 +475,79 @@ test("the sign-in page offers Core and signs out everywhere in both languages an
   await viewer.context.click({ action: "logout" });
   assert.equal(viewer.elements["#logout"].hidden, true);
   assert.equal(viewer.location.href, core + "/logout?post_logout_redirect_uri=" + encodeURIComponent(base + "/"));
+});
+
+test("Help sends the SSO session only to the issuing Core", async (t) => {
+  const other = "https://other.example.org";
+  const { db, call, login, serve } = fixture(t, { env: { CORE_URL: core } });
+  const help = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === "/api/help/ask") {
+      help.push({ origin: parsed.origin, authorization: init.headers.Authorization });
+      return Response.json({ ai_configured: true, answer: "Scores use five signals", provider: "example", model: "test" });
+    }
+    if (parsed.origin === other) {
+      help.push({ origin: parsed.origin, authorization: init.headers?.Authorization });
+      return Response.json({ ai_configured: true, answer: "leaked", provider: "example", model: "test" });
+    }
+    return serve(url, init);
+  });
+  const { token } = await login();
+  const sid = db.list({ prefix: "session:" })[0][1].core_sid;
+  const ask = () => call("help/ask", { token, data: { messages: [{ role: "user", content: "How do scores work?" }] } });
+  const connected = await ask();
+  assert.equal(connected.ai_configured, true);
+  assert.deepEqual(help, [{ origin: core, authorization: "Bearer " + sid }]);
+  help.length = 0;
+  const isolatedApp = fixture(t, { env: { CORE_URL: other } });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === "/api/help/ask") {
+      help.push({ origin: parsed.origin, authorization: init.headers.Authorization });
+      return Response.json({ ai_configured: true, answer: "leaked", provider: "example", model: "test" });
+    }
+    return isolatedApp.serve(url, init);
+  });
+  const isolatedLogin = await isolatedApp.login();
+  const isolated = await isolatedApp.call("help/ask", {
+    token: isolatedLogin.token, data: { messages: [{ role: "user", content: "How do scores work?" }] },
+  });
+  assert.equal(isolated.ai_configured, false);
+  assert.equal(help.length, 0);
+  assert.ok(!JSON.stringify(isolated).includes(sid));
+});
+
+test("viewers can open an existing worksheet from Opportunities", async (t) => {
+  const { app, request, call, login, state } = fixture(t, { role: "admin" });
+  const { token: owner } = await login();
+  const { opportunity } = await call("opportunities", { token: owner, data: { title: "Delay logs", problem: "Too many calls" } }, 201);
+  await call("worksheets", { token: owner, data: { opportunity_id: opportunity.id } }, 201);
+  Object.assign(state.user, { app_role: "viewer", permissions: roles.viewer });
+  const { token } = await login();
+  const elements = {};
+  const context = {
+    window: { addEventListener() {} }, history: { replaceState() {} },
+    location: { hash: "", search: "", href: base + "/" }, scrollTo() {},
+    navigator: { languages: ["en"], language: "en" }, localStorage: { theme: "light" },
+    sessionStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    document: {
+      getElementById() { return null; },
+      querySelector: (key) => (elements[key] ??= { value: "" }),
+      documentElement: { classList: { toggle() {} } },
+    },
+    fetch: (path, options) => app.fetch(new Request(base + path, {
+      ...options, headers: { ...options.headers, Authorization: "Bearer " + token },
+    })),
+  };
+  await runPage(await (await request("/", { cookie: "pulse=" + token })).text(), context);
+  await context.page(1);
+  assert.match(elements["#cards"].innerHTML, /data-action="worksheet"/);
+  assert.doesNotMatch(elements["#cards"].innerHTML, /data-action="stress"|data-action="send"/);
+  await context.click({ action: "worksheet", key: opportunity.id });
+  assert.match(elements.main.innerHTML, /Export Markdown/);
+  assert.match(elements.main.innerHTML, /id="plan"/);
+  assert.doesNotMatch(elements.main.innerHTML, /Save decisions|data-action="stress"/);
 });
 
 test("a live Pulse session loads the app and a missing session starts one silent Core check", async (t) => {

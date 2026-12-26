@@ -18,6 +18,7 @@
   "api": {
     "GET /api/app-switcher": "Preserve canonical product names in both languages. Localize the switcher_* strings, including the short app descriptions, with branding app-switcher-v1 copy and formal Spanish.",
     "GET /api/auth/me": "locale is the effective language. user.preferred_language is optional.",
+    "GET /api/bootstrap": "user and locale match GET /api/auth/me.",
     "GET /api/settings": "settings.locale is effective. settings.preferred_language is the optional saved account preference. Public feed labels are UI copy. Feed notes use localized catalog strings.",
     "PATCH /api/settings": "Accept optional preferred_language or locale alias. Normalize supported regional tags and reject unsupported preferences with 400.",
     "GET /api/help/docs": "Use lang, saved preference, Accept-Language, then en. Both bundled catalogs share stable article IDs.",

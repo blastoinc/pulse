@@ -258,8 +258,13 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
     ["https://pulse.test", "https://admin.blasto.dev"]);
   const active = result;
   let checks = 0;
-  globalThis.fetch.mock.mockImplementation(async () =>
-    Response.json(++checks === 1 ? active : issue("revoked")));
+  globalThis.fetch.mock.mockImplementation(async (url) => {
+    try {
+      if (["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"].includes(new URL(String(url)).hostname))
+        return new Response("{}", { status: 404 });
+    } catch {}
+    return Response.json(++checks === 1 ? active : issue("revoked"));
+  });
   const blocked = await post("research/runs", {
     industry: "Healthcare", persona: "Clinic manager", workflow: "Referrals",
   }, token);

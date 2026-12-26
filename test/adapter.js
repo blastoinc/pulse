@@ -29,8 +29,10 @@ export class KV extends Map {
 /** Runs the page script with the vendored UI kit. DOM-only kit helpers are stubbed and toasts recorded. */
 export async function runPage(html, context) {
   const { runInNewContext } = await import("node:vm");
-  // In order: the blocking theme snippet, the vendored kit and the page itself.
-  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+  const { pageFiles } = await import("../src/ui.ts");
+  // In order: the blocking theme snippet, the values for this visit, the vendored kit and the page itself.
+  const scripts = [...html.matchAll(/<script(?: src="\/assets\/([\w.]+)\?v=\w+")?>([\s\S]*?)<\/script>/g)]
+    .map(([, file, text]) => file ? pageFiles[file] : text);
   const { document, localStorage } = context;
   const matchMedia = () => ({ matches: false, addEventListener() {} });
   const window = { addEventListener() {}, removeEventListener() {}, ...context.window, location: context.location, matchMedia };
@@ -47,8 +49,7 @@ export async function runPage(html, context) {
   document.documentElement.getAttribute ??= function (name) { return this[name] ?? null; };
   localStorage.getItem ??= function (key) { return this[key] ?? null; };
   localStorage.setItem ??= function (key, value) { this[key] = value; };
-  runInNewContext(scripts[0], context);
-  runInNewContext(scripts[1], context);
+  for (const script of scripts.slice(0, -1)) runInNewContext(script, context);
   context.toasts = [];
   context.BlastoUI = Object.assign(window.BlastoUI, {
     toast: (message, opts) => context.toasts.push({ message, kind: opts?.kind }),

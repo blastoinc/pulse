@@ -8,12 +8,7 @@ You do not need technical knowledge to install Blasto Pulse. At most, you need t
 
 The [Blasto Stack Installer](https://github.com/blastoinc/stack-installer) is a separate product that handles the technical setup, in a window or from the command line. Blasto Node is also separate. It installs compute and the AI worker.
 
-You have one choice to make, the database:
-
-* **Hyperdrive with MySQL (recommended).** More reliable than D1.
-* **D1.** Supported and fine for many cases.
-
-If you are unsure, keep the recommended option. Choose before you create the owner account, because switching later does not move your data.
+The installer chooses Hyperdrive with MySQL. Operators can still set the database in the manual setup notes.
 
 Blasto ships as compiled packages, so you never clone a repository or build anything. To run the licensed Docker image on your own server, see [self-hosting](docs/self-hosting.md).
 
@@ -69,11 +64,11 @@ Both `POST /api/auth/setup` and `POST /api/auth/register` accept `invite_code` o
 
 Optional Cloudflare Turnstile is off unless `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are set. When enabled, browser auth and waitlist posts must include a valid `cf-turnstile-response`. See [setup](docs/SETUP.md#optional-cloudflare-turnstile).
 
-1. In **Discover**, describe a task, such as a clinic manager coordinating referrals. Choose lenses and identify the budget holder and available evidence.
-2. In **Opportunities**, filter by run or score. Try **Devil’s Advocate** to plan a seven-day test of the riskiest assumptions.
-3. Open a **Worksheet**, refine the suggested decisions, save and export Markdown. Each section counts once when it has a saved choice or a note.
+1. In **Discover**, describe a task, such as a clinic manager coordinating referrals. Identify the budget holder and available evidence.
+2. In **Opportunities**, filter by run. Try **Devil’s Advocate** to plan a seven-day test of the riskiest assumptions.
+3. Open an opportunity to refine the suggested decisions, save and export Markdown. Each section counts once when it has a saved choice or a note.
 4. Choose **Send to Vibe** on the opportunity. This downloads a JSON bundle with an embedded Markdown brief or imports it directly when connected.
-5. Use **Settings / Setup** to check connections, configure messages and share a project with an existing account.
+5. Use **Settings** to configure messages, share a project and open Blasto Core for approvals and stop.
 
 ## Interpreting results
 

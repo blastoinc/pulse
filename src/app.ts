@@ -18,6 +18,7 @@ import {
 import {
   bundle,
   input,
+  recorded,
   markdown,
   opportunity,
   researchRun,
@@ -52,10 +53,11 @@ import {
   type Language,
 } from "./i18n/languages.ts";
 import { render, translate } from "./i18n/catalog.ts";
-import { reportIncident, trustRoute, TrustFailure, type CoreLink } from "./trust.ts";
+import { reportIncident, trustRoute, TrustFailure } from "./trust.ts";
 import { appSwitcher, appIcon } from "./switcher.ts";
 import { profileTheme, themePreference } from "./theme.ts";
 import { html } from "./ui.ts";
+import { assetLinks, pageAsset } from "./assets.ts";
 import { databaseSetup } from "./storage_options.ts";
 import { verifyTurnstile } from "./turnstile.ts";
 
@@ -65,7 +67,8 @@ const target = object({
   action: oneOf(
     "memory.list", "memory.export", "memory.learn", "memory.settings", "memory.clear", "memory.sync",
     "memory.approve", "memory.forget", "memory.pin", "memory.edit", "memory.reserved", "memory.missing",
-    "preflight", "icon", "page", "health", "capabilities", "sso.login", "sso.callback", "sso.logout", "sso.missing",
+    "preflight", "icon", "asset", "page", "bootstrap", "health", "capabilities",
+    "sso.login", "sso.callback", "sso.logout", "sso.missing",
     "waitlist", "auth.setup", "auth.register", "auth.login", "auth.logout", "auth.forgot-password", "auth.reset-password",
     "session", "switcher", "theme.read", "theme.save", "theme.missing", "trust", "recovery.status", "recovery.list",
     "recovery.run", "recovery.snapshot", "recovery.rollback", "recovery.report", "recovery.missing", "me", "docs", "help",
@@ -76,10 +79,8 @@ const target = object({
   ),
 });
 type Target = Answer<typeof target>;
-const sourceShape = object({ hacker_news: bool, reddit: bool, github: bool, app_store: bool });
 const settingsShape = object({
   core_url: str, vibe_url: str, email_notifications: bool,
-  external_sources_enabled: bool, external_sources: sourceShape,
 });
 const healthShape = object({
   ok: yes, service: oneOf("blasto-pulse"), api_version: str, capabilities: listOf(str), schema_version: num,
@@ -132,12 +133,11 @@ export class PulseApp {
   private incident(user: User, signal: "error" | "invariant") {
     return reportIncident(this.connection(user), signal);
   }
-  private connection(user: User) {
-    const link = this.db.get<CoreLink>("help-core:" + user.id);
-    if (!link) return;
-    const settings = this.db.get<Settings>("settings:" + user.workspace_id);
-    const core = settings?.core_url ?? endpoint(this.client.env.CORE_URL);
-    if (ask("workspace.linked", { origin: link.origin, core }, bool)) return link;
+  private connection(user: User, sid?: string) {
+    const core = this.preferences(user.workspace_id).core_url || endpoint(this.client.env.CORE_URL);
+    const issuer = coreOrigin(this.client.env);
+    if (sid && ask("workspace.sso", { issuer, origin: issuer, core }, bool))
+      return { origin: issuer, token: sid, bot_id: "" };
   }
   list<T>(prefix: string) {
     return Array.from(this.db.list<T>({ prefix }), ([, v]) => v);
@@ -202,6 +202,9 @@ export class PulseApp {
     if (retry) response.headers.set("Retry-After", retry);
     return cors ? open(response) : response;
   }
+  private capabilities() {
+    return ask("route.capabilities", { extra: capabilities }, capabilitiesShape);
+  }
   private async page(req: Request, lang: Language, error?: Failure) {
     // Only the language is needed, so this skips the check with Core.
     const u = await Auth.lookup(this.db, req, true);
@@ -214,8 +217,8 @@ export class PulseApp {
       return startLogin(req, env, true);
     const { site_key, headers } = ask("route.page", { lang, site: env.TURNSTILE_SITE_KEY },
       object({ site_key: str, headers: mapOf(str) }));
-    return new Response(html(lang, u?.preferred_language, sso ? policy().login_path : "", error?.message, site_key,
-      appSwitcher(env, u, sso, req.url)), {
+    return new Response(html(await assetLinks(), this.capabilities().capabilities, lang, u?.preferred_language,
+      sso ? policy().login_path : "", error?.message, site_key, appSwitcher(env, u, sso, req.url)), {
       status: error?.status ?? 200, headers,
     });
   }
@@ -251,6 +254,7 @@ export class PulseApp {
   private async route(req: Request, at: Target, lang: Language): Promise<Response> {
     const url = new URL(req.url), { kind, action, key } = at, { db, engine } = this, env = this.client.env;
     if (action === "icon") return appIcon(url.pathname);
+    if (action === "asset") return pageAsset(req);
     if (action === "page") return this.page(req, lang);
     if (action === "health")
       return json(ask("route.health", {
@@ -258,7 +262,7 @@ export class PulseApp {
         asked: req.headers.get("X-API-Version"),
       }, healthShape));
     if (action === "capabilities")
-      return json(ask("route.capabilities", { extra: capabilities }, capabilitiesShape));
+      return json(this.capabilities());
     if (action.startsWith("sso.")) return this.sso(req, action, lang);
     const b = at.body ? await this.body(req, kind) : {};
     if (action === "waitlist") {
@@ -318,14 +322,24 @@ export class PulseApp {
       case "theme.read":
       case "theme.save": {
         const save = action === "theme.save" ? themePreference(b.theme_preference) : undefined;
-        return json(await profileTheme(req, env, session?.core_sid, this.connection(u), save));
+        return json(await profileTheme(req, env, session?.core_sid, save));
       }
       case "trust": {
-        const result = await trustRoute(this.connection(u), req.method, url, b);
+        const result = await trustRoute(this.connection(u, session?.core_sid), req.method, url, b);
         return result instanceof Response ? result : json({ ok: true, ...result });
       }
       case "me":
         return json({ user: profile(u), locale: lang });
+      // Everything the first view needs, in one answer behind one session check.
+      case "bootstrap": {
+        const parts = {
+          user: () => profile(u), locale: () => lang,
+          switcher: () => appSwitcher(env, session, sso, req.url), runs: () => this.runs(ws),
+          prefill: () => researchPrefill(contextEntries(db, u)),
+        };
+        const names = ask("route.bootstrap", {}, listOf(oneOf("user", "locale", "switcher", "runs", "prefill")));
+        return json(Object.fromEntries(names.map((name) => [name, parts[name]()])));
+      }
       case "docs": {
         const language = this.language(url.searchParams.get("lang") ?? undefined, lang);
         const docs = articles(language);
@@ -339,7 +353,7 @@ export class PulseApp {
         const language = this.language(b.language, lang, true);
         const request = helpRequest(b, language);
         if (!request) return json({ error: translate(language, "invalidHelp") }, 400);
-        const link = this.connection(u);
+        const link = this.connection(u, session?.core_sid);
         return json(helpAnswer(request, link ? await this.client.askHelp(link.origin, link.token, request) : null));
       }
       case "settings.read":
@@ -357,19 +371,14 @@ export class PulseApp {
           }, object({ owner: bool, core: bool, vibe: bool, email: bool, license: bool })),
         });
       }
-      case "runs.list": {
-        const runs = this.list<ResearchRun>("run:");
-        const mine = this.visible(runs.map((r) => ({ owner: r.workspace_id })), ws);
-        const prefill = researchPrefill(contextEntries(db, u));
-        return json({ runs: this.ordered(runs.filter((_, i) => mine[i]), run => run.created_at), prefill });
-      }
+      case "runs.list":
+        return json({ runs: this.runs(ws), prefill: researchPrefill(contextEntries(db, u)) });
       case "runs.create": {
         const data = input(b), settings = this.preferences(ws);
         const feeds = await collectFeeds(settings, data, lang);
         const entries = contextEntries(db, u);
         const context = settings.core_url && contextPrompt(entries,
-          [data.industry, data.persona, data.workflow, ...Object.values(data.notes)].join(" "), lang,
-          { origin: settings.core_url, home: env.CORE_URL, chosen: this.destinations(u)?.core_url });
+          [data.industry, data.persona, data.workflow, ...Object.values(data.notes)].join(" "), lang);
         const { source, items, incident } = await this.client.research(data, ws, settings, lang, feeds.items, context);
         const suspended = await env.beforeResearchCommit?.(req);
         if (suspended) return suspended;
@@ -436,11 +445,10 @@ export class PulseApp {
       case "opp.send": {
         const o = project(key, "own"), run = this.runOf(o), settings = this.preferences(ws);
         const context = contextPrompt(contextEntries(db, u),
-          [o.title, o.problem, o.target_customer, ...o.tags, run?.industry, run?.workflow].join(" "), lang,
-          { origin: settings.vibe_url, home: env.VIBE_URL, chosen: this.destinations(u)?.vibe_url, project: o.id });
+          [o.title, o.problem, o.target_customer, ...o.tags, run?.industry, run?.workflow].join(" "), lang, { project: o.id });
         try {
           const result = await this.client.send(
-            bundle(o, sheets(), run && input({ ...run }), lang, context), settings,
+            bundle(o, sheets(), run && recorded({ ...run }), lang, context), settings,
             { id: u.id, email: u.email, name: u.name },
           );
           await remember(db, env, u, "send", o.id, o, { run: o.run_id });
@@ -537,51 +545,47 @@ export class PulseApp {
   private language(asked: unknown, lang: Language, strict = false) {
     return ask("workspace.language", { asked, lang, strict }, oneOf("en", "es"));
   }
-  /** Saved workspace settings, or the ones from the deployment. */
+  /** Installation URLs from the environment, plus the saved email preference. */
   private preferences(ws: string) {
     const { CORE_URL: core, VIBE_URL: vibe } = this.client.env;
-    const saved = this.db.get<Settings>("settings:" + ws) ?? ask("workspace.defaults", {
+    const defaults = ask("workspace.defaults", {
       core, core_parsed: urlFacts(core), vibe, vibe_parsed: urlFacts(vibe),
     }, settingsShape);
-    return ask("feeds.prefs", { settings: pack(saved) }, settingsShape);
-  }
-  private destinations(u: User) {
-    return this.db.get<Partial<Pick<Settings, "core_url" | "vibe_url">>>("context_origins:" + u.id);
+    const saved = this.db.get<{ email_notifications?: boolean }>("settings:" + ws);
+    return ask("feeds.prefs", {
+      settings: pack({ ...defaults, email_notifications: saved?.email_notifications === true }),
+    }, settingsShape);
   }
   private settings(u: User, lang: Language, b?: Body) {
     const { db } = this;
     let settings = this.preferences(u.workspace_id);
-    let link: CoreLink | null = this.connection(u) ?? null;
     if (b) {
       const saved = ask("workspace.settings", {
-        b: pack(b), link: pack(link), settings: pack(settings), core_url: urlFacts(b.core_url), vibe_url: urlFacts(b.vibe_url),
+        b: pack(b), settings: pack(settings),
       }, object({
         settings: settingsShape, preferred: maybe(oneOf("en", "es")),
-        link: nullable(object({ origin: str, token: str, bot_id: str })),
       }));
-      ({ settings, link } = saved);
-      const destinations = ask("research.destinations", {
-        previous: this.destinations(u), settings, core_url: b.core_url, vibe_url: b.vibe_url,
-      }, object({ core_url: maybe(str), vibe_url: maybe(str) }));
-      db.put("context_origins:" + u.id, destinations);
+      ({ settings } = saved);
       if (saved.preferred) {
         lang = u.preferred_language = saved.preferred;
         db.put("user:" + u.email, u);
       }
-      // Keep credentials outside workspace settings and recovery snapshots.
-      if (link) db.put<CoreLink>("help-core:" + u.id, link);
-      else db.delete("help-core:" + u.id);
-      db.put("settings:" + u.workspace_id, settings);
+      db.put("settings:" + u.workspace_id, { email_notifications: settings.email_notifications });
     }
     return json({
       settings: ask("workspace.settings_view", {
-        settings: pack(settings), link: link && pack({ bot_id: link.bot_id }), lang, preferred: u.preferred_language,
+        settings: pack(settings), lang, preferred: u.preferred_language,
       }, object({
-        core_url: str, vibe_url: str, email_notifications: bool, help_connected: bool, trust_bot_id: str,
+        core_url: str, vibe_url: str, email_notifications: bool,
         locale: oneOf("en", "es"), preferred_language: maybe(oneOf("en", "es")),
-        external_sources_enabled: bool, external_sources: sourceShape,
       })),
     });
+  }
+  /** The research runs of a workspace, newest first. */
+  private runs(ws: string) {
+    const all = this.list<ResearchRun>("run:");
+    const mine = this.visible(all.map((r) => ({ owner: r.workspace_id })), ws);
+    return this.ordered(all.filter((_, i) => mine[i]), run => run.created_at);
   }
   private runOf(o: Opportunity) {
     return o.run_id ? this.db.get<ResearchRun>("run:" + o.run_id) : undefined;

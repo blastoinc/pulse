@@ -21,8 +21,16 @@ async function sha256(text: string) {
   ).join("");
 }
 
-// Immutable, declarative expand-only steps. Hash the actual operations, independent of bundler output.
-export const migrations = [
+// Immutable, declarative steps. Hash the actual operations, independent of bundler output.
+type Step = {
+  version: number;
+  name: string;
+  prefix: string;
+  defaults: Record<string, unknown>;
+  drop?: string[];
+  erase?: string[];
+};
+export const migrations: Step[] = [
   {
     version: 1,
     name: "Default workspace email preferences",
@@ -43,6 +51,14 @@ export const migrations = [
       external_sources_enabled: false,
       external_sources: { hacker_news: false, reddit: false, github: false, app_store: false },
     },
+  },
+  {
+    version: 4,
+    name: "Remove leftover connection and source settings",
+    prefix: "settings:",
+    defaults: {},
+    drop: ["external_sources_enabled", "external_sources", "core_url", "vibe_url"],
+    erase: ["help-core:"],
   },
 ];
 type Row = {
@@ -368,7 +384,12 @@ export class MigrationEngine {
         const current = batch.get(key) ?? value;
         if (!current || typeof current !== "object" || Array.isArray(current))
           throw new Failure(409, "Invalid migration input");
-        batch.set(key, { ...step.defaults, ...current });
+        const next = { ...step.defaults, ...current } as Record<string, unknown>;
+        for (const field of step.drop ?? []) delete next[field];
+        batch.set(key, next);
+      }
+      for (const prefix of step.erase ?? []) {
+        for (const [key] of this.db.list({ prefix })) batch.set(key, undefined);
       }
       const { version, name } = step;
       batch.set(history + version, {
