@@ -186,15 +186,28 @@ const batching = () => constant("import.batches", object({
   bytes: num, rows: num, context: list(str), collections: list(str),
 }));
 
+// The rules also bound how many entries one call may hold, at any depth, so
+// each entry counts for at least its share of the batch. Never less than the
+// size in bytes, so a piece that fits by weight also fits by bytes.
+function weightOf(value: unknown, share: number, depth = 0): number {
+  if (!value || typeof value !== "object" || depth > 40) return bytesOf(value);
+  if (Array.isArray(value))
+    return value.reduce((sum: number, item) => sum + Math.max(weightOf(item, share, depth + 1) + 1, share), 2);
+  const fields = Object.entries(value), least = fields.length > 32 ? share : 0;
+  return fields.reduce((sum, [key, item]) =>
+    sum + Math.max(bytesOf(key) + 2 + weightOf(item, share, depth + 1), least), 2);
+}
+
 // Partition large JSON collections without interpreting their text. Every
 // piece fits the limit of one rule call, the fields around it included. Fields
 // that give a message its meaning, like its author, go with each piece. All
 // other content is sent exactly once, so no memory shows up twice.
 function* jsonBatches(data: unknown, limit = batching().bytes, collection = false, depth = 0): Generator<unknown> {
-  const { rows, context, collections } = batching();
+  const { bytes, rows, context, collections } = batching();
+  const weigh = (value: unknown) => weightOf(value, bytes / rows);
   if (depth > 32 || limit < 2048) refuse("large");
   const fields = data && typeof data === "object" && !Array.isArray(data) ? Object.entries(data) : [];
-  if (bytesOf(data) <= limit && (Array.isArray(data) ? data.length : fields.length) <= rows) {
+  if (weigh(data) <= limit && (Array.isArray(data) ? data.length : fields.length) <= rows) {
     yield data;
     return;
   }
@@ -207,7 +220,7 @@ function* jsonBatches(data: unknown, limit = batching().bytes, collection = fals
   if (Array.isArray(data)) {
     let batch: unknown[] = [], size = 2;
     for (const item of data) {
-      const n = bytesOf(item) + 1;
+      const n = Math.max(weigh(item) + 1, bytes / rows);
       if (batch.length && (batch.length >= rows || size + n > limit)) {
         yield batch;
         batch = [];
@@ -225,7 +238,7 @@ function* jsonBatches(data: unknown, limit = batching().bytes, collection = fals
   }
   const all = fields.map(([key, value]) => {
     const name = bytesOf(key) + 2;
-    return { key, value, name, size: name + bytesOf(value) };
+    return { key, value, name, size: name + weigh(value) };
   });
   type Field = typeof all[number];
   const total = (some: Field[]) => some.reduce((sum, field) => sum + field.size, 0);

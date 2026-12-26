@@ -433,6 +433,28 @@ test("a long message beside others is split within the limit, and nothing is rea
   assert.ok(blasto.items.every(i => i.category === "goal" && i.pinned === (i.index === 299)));
 });
 
+test("many short entries inside a small export are split like a bare list", async () => {
+  const { owner: { api } } = await fixture();
+  const entries = Array.from({ length: 1100 }, (_, i) => ({ content: "Rule " + i }));
+  const contents = result => result.items.map(item => item.content);
+  const bare = await api(preview, { text: JSON.stringify(entries) });
+  assert.deepEqual(contents(bare), entries.map(entry => entry.content));
+  for (const key of ["entries", "global_entries"])
+    assert.deepEqual(contents(await api(preview, { text: JSON.stringify({ [key]: entries }) })), contents(bare));
+
+  // No single list is long here, but together they hold more than one call may.
+  const chats = Array.from({ length: 3 }, (_, chat) => ({ chat_messages: Array.from({ length: 450 }, (_, i) =>
+    i ? { sender: "human", text: "" } : { sender: "human", text: "My goal is to read book " + chat }) }));
+  const goals = chats.map((_, chat) => ["goal", "My goal is to read book " + chat]);
+  for (const data of [chats, { conversations: chats }]) {
+    const result = await api(preview, upload("conversations.json", JSON.stringify(data)));
+    assert.deepEqual(rows(result), goals);
+    assert.equal(result.counts.skipped, 3 * 449);
+  }
+  const projects = Array.from({ length: 1100 }, (_, i) => ({ instructions: "Rule " + i }));
+  assert.equal((await api(preview, upload("projects.json", JSON.stringify({ projects })))).items.length, 1100);
+});
+
 test("a review close to its size limit is returned, and a larger one is refused", async () => {
   const { owner: { api } } = await fixture();
   const lines = count => ({ text: Array.from({ length: count }, (_, i) => "\"Note\" " + i + " " + "\\\"".repeat(70)).join("\n") });
