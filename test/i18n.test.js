@@ -38,6 +38,15 @@ test("complete bilingual catalogs with matching placeholders", () => {
     assert.deepEqual(placeholders(en[key]), placeholders(es[key]), key);
   }
   assert.equal(translate("es", "ideas", { count: 5 }), "5 ideas");
+  for (const lang of SUPPORTED_LANGUAGES) {
+    for (const key of ["billing.lock", "billing.upsell", "billing.ended", "billing.evaluate", "billing.upgrade", "billing.choose"]) {
+      assert.ok(catalogs[lang][key]);
+      assert.doesNotMatch(catalogs[lang][key], /\$\s*\d/);
+    }
+    assert.match(catalogs[lang]["billing.upsell"], /Vibe/);
+    assert.match(catalogs[lang]["billing.ended"], /Vibe/);
+    assert.match(catalogs[lang]["billing.lock"], /Vibe/);
+  }
 });
 test("Spanish copy uses formal usted and excludes long dashes", () => {
   const word = (list, prefix = String.raw`(?<![\p{L}\p{N}_])`) =>

@@ -2,6 +2,8 @@
 
 [Blasto Pulse](https://pulse.blasto.dev) helps teams find recurring problems and decide which ones deserve a pilot. It connects Blasto Core research with project planning in Blasto Vibe.
 
+Pulse is a paid app. A Free workspace keeps its Vibe project at no charge. Opening Pulse without a Pulse entitlement shows a calm card that invites an optional 14-day evaluation with no card required, or an upgrade when you are ready. Prices are not listed here. When an evaluation ends, Pulse projects and data stay intact and the Free Vibe workspace continues uninterrupted.
+
 ## Install
 
 You do not need technical knowledge to install Blasto Pulse. At most, you need to know the domain you want to use, such as `pulse.example.com`. You should not need to copy or paste keys.

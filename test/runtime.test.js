@@ -281,6 +281,94 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
   assert.deepEqual(calls, [["https://admin.blasto.dev/api/v1/licenses/checkin", "POST", "manual"]]);
 });
 
+test("a Free workspace without Pulse sees a mild evaluation card and keeps the switcher free of upsells", async t => {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const env = {
+    LICENSE_ED25519_PUBLIC_KEY: publicKey.export({ format: "der", type: "spki" }).toString("base64url"),
+    BLASTO_LICENSE_KEY: "example", LICENSE_TENANT_ID: "tenant", BLASTO_LOCAL_MODE: "true", BLASTO_INVITE_CODES: "TEST",
+  };
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const iso = time => new Date(time).toISOString();
+  function issue(overrides = {}) {
+    const manifest = {
+      license_id: "id", tenant_id: "tenant", plan: "free", is_trial: false,
+      entitlements: { products: ["core", "vibe"] }, offlineGraceHours: 72,
+      issuedAt: iso(now), nextCheckInAt: iso(now + 3600000), expires_at: null,
+      renewUrl: "https://admin.blasto.dev/billing",
+      access: "active", state: "active", ...overrides,
+    };
+    const payload = Buffer.from(JSON.stringify(manifest)).toString("base64url");
+    const signature = sign(null, Buffer.from(payload), privateKey).toString("base64url");
+    return { ok: true, api_version: "1", ...manifest, signed: payload + "." + signature };
+  }
+  let result = issue({ plan: "pro", entitlements: { products: ["pulse", "core", "vibe"] } });
+  t.mock.method(globalThis, "fetch", async () => Response.json(result));
+  const serve = runtime(memory(), env);
+  const setup = await serve(new Request("http://localhost/api/auth/setup", {
+    method: "POST", headers: { Origin: "http://localhost:3000" },
+    body: JSON.stringify({ email: "owner@example.org", password: "correct horse", invite_code: "TEST" }),
+  }));
+  const cookie = setup.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(cookie);
+  result = issue();
+  now += 60000;
+  await assert.rejects(verify(result.signed, env));
+  const denied = await serve(new Request("http://localhost/api/health"));
+  assert.equal(denied.status, 402);
+  const body = await denied.json();
+  assert.equal(body.code, "LICENSE_SUSPENDED");
+  assert.match(body.error, /14-day free evaluation/);
+  assert.doesNotMatch(body.error, /\$\d/);
+  for (const lang of ["en", "es"]) {
+    const page = await serve(new Request("http://localhost/", { headers: { "Accept-Language": lang, Cookie: cookie } }));
+    const html = await page.text();
+    assert.equal(page.status, 402);
+    assert.ok(html.includes(lang === "es" ? "evaluación gratuita de 14 días" : "14-day free evaluation"));
+    assert.ok(html.includes(lang === "es" ? "Iniciar evaluación de 14 días" : "Start 14-day evaluation"));
+    assert.ok(html.includes(lang === "es" ? "Mejorar el plan" : "Upgrade"));
+    assert.ok(html.includes(lang === "es" ? "permanece gratuito para siempre" : "stays free forever"));
+    assert.doesNotMatch(html, /\$\d/);
+    assert.doesNotMatch(html, /countdown|limited time|only today/i);
+    const script = [...html.matchAll(/<script nonce="[^"]+">([\s\S]+?)<\/script>/g)].at(-1)[1];
+    const node = data => ({ dataset: data });
+    const link = node({ text: "billing.evaluate" }), menu = node({ label: "menu" }), logout = {}, root = { lang };
+    let shown;
+    runInNewContext(script, {
+      BlastoUI: { getDefaultApps, initNavSheet() {}, initAppSwitcher(opts) { shown = opts; } },
+      document: {
+        documentElement: root,
+        querySelector: () => logout,
+        querySelectorAll: key => key === "[data-text]" ? [link] : [menu],
+      },
+      localStorage: { locale: lang },
+      location: { hostname: "localhost", assign() {}, href: "" },
+    });
+    assert.deepEqual([...shown.apps.map(app => app.id)], ["core", "vibe", "admin"]);
+    assert.equal(shown.apps.some(app => /upgrade|upsell|evaluate/i.test(app.name + app.id)), false);
+  }
+  result = issue({ plan: "trial", is_trial: true, entitlements: { products: ["pulse"] } });
+  now += 60000;
+  assert.equal((await serve(new Request("http://localhost/api/health"))).status, 200);
+  result = issue({
+    plan: "trial", is_trial: true, entitlements: { products: ["pulse"] },
+    access: "suspended_unpaid", state: "expired",
+  });
+  now += 60000;
+  const ended = await serve(new Request("http://localhost/", { headers: { "Accept-Language": "en" } }));
+  const endedHtml = await ended.text();
+  assert.equal(ended.status, 402);
+  assert.ok(endedHtml.includes("evaluation of Pulse has ended"));
+  assert.ok(endedHtml.includes("Free Vibe workspace continues uninterrupted"));
+  const catalogs = (await import("../src/i18n/catalog.ts")).catalogs;
+  for (const lang of ["en", "es"]) {
+    for (const key of ["billing.lock", "billing.upsell", "billing.ended"]) {
+      assert.match(catalogs[lang][key], lang === "es" ? /Vibe/ : /Vibe/);
+      assert.doesNotMatch(catalogs[lang][key], /\$\d/);
+    }
+  }
+});
+
 test("PostgreSQL prefers TLS by default and honors explicit sslmode", () => {
   const url = new URL("postgres://localhost/pulse");
   assert.equal(postgresSslMode(url), "prefer");

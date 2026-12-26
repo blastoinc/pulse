@@ -1427,13 +1427,23 @@ ${ui.js}
 `;
 }
 
-export function billing(lang: Language, renewUrl: string, nonce: string, preferred?: Language, signedIn = false, switcherPayload: unknown = null) {
-  const labels = (language: Language) => Object.fromEntries(["title", "billing.lock", "billing.renew", "logout", "menu", "closeMenu",
+export function billing(lang: Language, renewUrl: string, nonce: string, preferred?: Language, signedIn = false, switcherPayload: unknown = null, view: "lock" | "upsell" | "ended" = "lock") {
+  const labels = (language: Language) => Object.fromEntries(["title", "billing.lock", "billing.renew", "billing.upsell",
+    "billing.evaluate", "billing.upgrade", "billing.ended", "billing.choose", "logout", "menu", "closeMenu",
     "switcher_aria_label", "switcher_desc_command_center", "switcher_desc_core", "switcher_desc_vibe", "switcher_desc_pulse",
     "switcher_desc_bots", "switcher_desc_admin"].map(key => [key, translate(language, key)]));
   const copy = JSON.stringify({ en: labels("en"), es: labels("es") }).replaceAll("<", "\\u003c");
   const payload = JSON.stringify(switcherPayload).replaceAll("<", "\\u003c");
   const t = (key: string) => translate(lang, key);
+  const href = renewUrl.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
+  const message = view === "upsell" ? "billing.upsell" : view === "ended" ? "billing.ended" : "billing.lock";
+  const body = view === "upsell" ? t("billing.upsell") : view === "ended" ? t("billing.ended") : t("billing.lock");
+  const actions = view === "upsell"
+    ? `<a class="btn btn-primary" data-text="billing.evaluate" href="${href}">${t("billing.evaluate")}</a>
+<a class="btn btn-secondary" data-text="billing.upgrade" href="${href}">${t("billing.upgrade")}</a>`
+    : view === "ended"
+      ? `<a class="btn btn-primary" data-text="billing.choose" href="${href}">${t("billing.choose")}</a>`
+      : `<a class="btn btn-primary" data-text="billing.renew" href="${href}">${t("billing.renew")}</a>`;
   return `<!doctype html>
 <html lang="${lang}" dir="ltr" data-module="pulse" data-blasto-module="pulse">
 <head>
@@ -1448,12 +1458,13 @@ ${headerStyle}
 main { max-width: 32rem; margin: 18vh auto; padding: 0 16px; }
 h1 { margin: 0 0 14px; }
 p { margin: 0 0 20px; }
+.card .btn { margin: 0 8px 8px 0; }
 </style>
 </head>
 <body>
     ${topbar(t, "", signedIn)}
-<main><div class="card"><h1 class="page-title">Blasto Pulse</h1><p data-text="billing.lock">${t("billing.lock")}</p>
-<a class="btn btn-primary" data-text="billing.renew" href="${renewUrl.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}">${t("billing.renew")}</a></div></main>
+<main><div class="card"><h1 class="page-title">Blasto Pulse</h1><p data-text="${message}">${body}</p>
+${actions}</div></main>
     ${navSheet(t)}
 <script nonce="${nonce}">
 ${ui.js}

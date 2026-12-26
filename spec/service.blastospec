@@ -58,7 +58,7 @@
       "blasto/client.blasto": "Shapes waitlist forms, Admin signup replies, Core Help and research replies, license status, notices and mail for src/core_client.ts. vibeReply turns the status and reason of a failed Vibe import into one safe message.",
       "blasto/help.blasto": "articleIds and the release stamp, folded-text BM25 ranking, conversation limits and the reply with citations for src/help.ts.",
       "blasto/json.blasto": "Reads the packed facts from the host and writes answers, refusals and catalog copy references. compactJson strips formatting whitespace outside strings.",
-      "blasto/licensing.blasto": "licenseConfig, checkIn, validManifest and grant decide the signed license, its offline grace, cache invalidation and the next check for src/licensing.ts. exempt keeps public icons and Sign out reachable during a suspension. suspended selects a safe signed renewal link and shapes the 402 lock screen or the retryable 503 response.",
+      "blasto/licensing.blasto": "licenseConfig, checkIn, validManifest and grant decide the signed license, its offline grace, cache invalidation and the next check for src/licensing.ts. The permanent free plan is recognized without granting Pulse. Pulse stays paid, with an opt-in 14-day evaluation. exempt keeps public icons and Sign out reachable during a suspension. suspended selects a safe signed renewal link and shapes the 402 lock screen, the Free-workspace evaluation card or the retryable 503 response.",
       "blasto/origins.blasto": "Loopback, public origin, local CORS, cookie attributes, allowed service origins and which origin may receive a deployment token and the identity of the sender, for src/local.ts and src/core_client.ts.",
       "blasto/feeds.blasto": "Opt-in gate, allowlisted public feed URLs, compact JSON parsers, citation shape, fair 24-item collection across enabled sources, Core citation fallback and partial-failure notes for src/feeds.ts and src/core_client.ts.",
       "blasto/research.blasto": "Prompts, input checks, projects, score cards, offline drafts, stress tests, worksheets and Markdown for src/research.ts.",
@@ -101,7 +101,25 @@
     ],
     "verification": "scripts/verify-compiled.mjs"
   },
-  "licensing": { "algorithm": "Ed25519", "offline_grace_hours": 72, "http_status": 402, "code": "LICENSE_SUSPENDED", "status": "suspended_unpaid", "renewal_field": "renewUrl", "issued_at_skew_ms": 300000, "cache_binding": ["admin_origin", "license_key"], "unavailable": { "http_status": 503, "code": "LICENSE_UNAVAILABLE", "retry_after_seconds": 30 } },
+  "licensing": {
+    "algorithm": "Ed25519",
+    "offline_grace_hours": 72,
+    "http_status": 402,
+    "code": "LICENSE_SUSPENDED",
+    "status": "suspended_unpaid",
+    "renewal_field": "renewUrl",
+    "issued_at_skew_ms": 300000,
+    "cache_binding": ["admin_origin", "license_key"],
+    "unavailable": { "http_status": 503, "code": "LICENSE_UNAVAILABLE", "retry_after_seconds": 30 },
+    "plans": ["free", "free_comp", "trial", "solo", "pro", "team", "enterprise"],
+    "paid_app": true,
+    "free_plan": "free",
+    "evaluation_days": 14,
+    "evaluation": "Opt-in. The clock starts only when the workspace activates it. No card is required.",
+    "free_workspace": "A signed free grant without Pulse or an active evaluation does not open Pulse. GET / shows a calm evaluation card. APIs still return 402 LICENSE_SUSPENDED. Copy never lists unannounced prices. The Free Vibe workspace stays free.",
+    "trial_end": "When a 14-day evaluation ends, Pulse projects and data stay intact and the Free Vibe workspace continues uninterrupted.",
+    "upsell": "Mild and dismissible in spirit: no countdown, no interrupting modal, no fake urgency and no switcher upgrade rows. GET / offers Start 14-day evaluation and Upgrade, both linking to the signed Admin renewal URL."
+  },
   "storage": {
     "binding": "PULSE",
     "class": "PulseDO",
@@ -133,7 +151,7 @@
     "order": ["command-center", "core", "vibe", "pulse", "bots", "admin"],
     "origins": ["COMMAND_CENTER_URL", "CORE_URL", "CORE_SSO_URL", "VIBE_URL", "PULSE_URL", "BOTS_URL", "ADMIN_PUBLIC_URL"],
     "resolution": "Signed instance_urls take precedence, then configured environment origins. Require HTTPS origins except HTTP localhost or 127.0.0.1 in BLASTO_LOCAL_MODE=true. Omit placeholders and invalid destinations. When the request host is *.dev.blasto.dev or *.blasto.dev and an explicit URL is unset, fall back to the sibling origin on that same environment domain. Localhost and other hosts default to the production *.blasto.dev siblings. Lookalike hosts that only resemble blasto.dev get no sibling fallback. The browser keeps every server-resolved web_url, including an explicit sibling on another Blasto environment.",
-    "authorization": "The unified top bar lists resolved apps in canonical order. A verified manifest restricts them to entitlements.products unless it includes *. Admin is not a licensed product, so it is always listed when its address resolves. Destination apps enforce their own Access, and a listed link grants none. The runtime returns 402 LICENSE_SUSPENDED before serving suspended requests, except GET /repo-icons/{id}.svg and POST /api/auth/logout so the lock screen can show the header and sign out.",
+    "authorization": "The unified top bar lists resolved apps in canonical order. A verified manifest restricts them to entitlements.products unless it includes *. Admin is not a licensed product, so it is always listed when its address resolves. Destination apps enforce their own Access, and a listed link grants none. The switcher never adds locked, disabled, upgrade or upsell rows. The runtime returns 402 LICENSE_SUSPENDED before serving suspended requests, except GET /repo-icons/{id}.svg and POST /api/auth/logout so the lock or evaluation screen can show the header and sign out.",
     "signed_out": "The page gets an empty entitled_apps list. An empty list, a signed-out visitor, a 401 and a failed refresh without this account's list all show the full six apps from BlastoUI.getDefaultApps. *.dev.blasto.dev pages link only to development and every other host links to production. A failed refresh keeps this account's last list only when it holds two or more apps.",
     "revision": "Unsigned 32-bit FNV-1a over ordered public current_app and entitled_apps. Compare for inequality.",
     "web": "Sticky 56px unified top bar on every Pulse page, styled with the Blasto UI tokens. Desktop order from the left is the nine-dot switcher, the Pulse logo and name, the page title, a spacer, language and appearance, then Sign out. BlastoUI.initAppSwitcher draws the 280px menu with a localized description on each row and a check mark on Pulse, and handles the keyboard, Escape and outside clicks. Below 768px the menu button on the far left replaces the switcher and opens the sheet, which starts with the same app list. BlastoUI.initNavSheet opens a tapped app link explicitly, because iPhone Safari drops the navigation of a link that is hidden during the tap. For two or more apps, Cmd/Ctrl+K opens a local search dialog. Refresh at sign-in, foreground after 60 seconds and entitlements-changed. Signed-in sessions show a localized Sign out control at the far right of the header on every page. The billing lock screen uses the same payload.",
@@ -742,7 +760,7 @@
         "keywords"
       ],
       "snapshot": "blasto/help.blasto holds the release stamp and article IDs. src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json.",
-      "app_version": "2026-12-25.4"
+      "app_version": "2026-12-26.1"
     },
     {
       "method": "POST",
