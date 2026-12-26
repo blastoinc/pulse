@@ -108,13 +108,33 @@ export function importFrame(a: Map<string, string>): string {
     // credential screening and the 500-character preview.
     let tail = "";
     let ready = out;
-    if (yes(a, "more")) {
-        const data = Bytes.fromString(out);
-        let pos: u32 = 0;
-        let end: u32 = 0;
-        for (const b of data) {
-            pos++;
-            if ((b === 46 || b === 33 || b === 63) && pos < data.length && space(data[pos])) end = pos;
+    const more = yes(a, "more");
+    // A credential may stand on a line after its label. While text follows,
+    // read the last lines again with it, and not here. Scrub first, so the
+    // cut never falls between a label and its value.
+    const rest = yes(a, "rest") && !more && !covered;
+    if (more || rest) {
+        const data = Bytes.fromString(rest ? redactContext(out, false) : out);
+        let end = data.length;
+        if (rest) {
+            let filled = false;
+            let lines: u32 = 0;
+            for (let i = data.length; i > 0 && data.length - i < 2048 && lines < 4; i--) {
+                if (!space(data[i - 1])) filled = true;
+                if (i > 1 && data[i - 2] !== 10) continue;
+                end = i - 1;
+                if (filled) lines += 1;
+                filled = false;
+            }
+        }
+        // Without a line that starts nearby, carry the last sentence.
+        if (end === data.length) {
+            let pos: u32 = 0;
+            end = 0;
+            for (const b of data) {
+                pos++;
+                if ((b === 46 || b === 33 || b === 63) && pos < data.length && space(data[pos])) end = pos;
+            }
         }
         ready = cut(data, 0, end);
         tail = cut(data, end, data.length);
@@ -210,6 +230,10 @@ export function prepareParts(a: Map<string, string>): string {
     const global = text(a, "scope") === "global";
     const rows: string[] = [];
     let skipped: i64 = 0;
+    // Long parts take several calls. Each call reads the complete text again,
+    // so redaction, headings and long lines never depend on where a call ends.
+    const from = whole(a, "from");
+    let at_statement: i64 = 0;
     for (const part of input) {
         const value = redactContext(part.content, false).replaceAll("\r\n", "\n").replaceAll("\r", "\n");
         const data = Bytes.fromString(value);
@@ -221,22 +245,27 @@ export function prepareParts(a: Map<string, string>): string {
             const line = memoryLine(cut(data, start, i));
             start = i;
             if (line === "" || line.startsWith("#")) continue;
-            const split = part.conversation || part.divided || longer(line, 500);
+            const split = part.conversation || longer(line, 500);
             const bytes = Bytes.fromString(line);
             let at: u32 = 0;
             let pos: u32 = 0;
             for (const c of bytes) {
                 pos += 1;
                 if (pos < bytes.length && !(split && (c === 46 || c === 33 || c === 63) && space(bytes[pos]))) continue;
+                at_statement += 1;
+                if (at_statement <= from || at_statement > from + 1000) {
+                    at = pos;
+                    continue;
+                }
                 const row = prepareStatement(cut(bytes, at, pos), part, global);
                 at = pos;
-                if (rows.length >= 1000) return fault(413, "IMPORT_TOO_LARGE");
                 if (row !== "") rows.push(row);
                 else skipped++;
             }
         }
     }
-    return object([pair("rows", array(rows)), pair("skipped", skipped.toString())]);
+    return object([pair("rows", array(rows)), pair("skipped", skipped.toString()),
+        pair("next", (at_statement > from + 1000 ? from + 1000 : 0).toString())]);
 }
 
 // The host supplies same-tier matches after Unicode whitespace and case folding.

@@ -174,7 +174,7 @@ function* textBatches(text: string, limit = Infinity) {
         stop = start + ((stop - start) >> 1);
       if (stop < end && /[\ud800-\udbff]/.test(lines[stop - 1])) stop--;
       frame = ask("import.frame", {
-        value: lines.slice(start, stop), more: stop < end, inside: frame.inside, tail: frame.tail,
+        value: lines.slice(start, stop), more: stop < end, rest: end < lines.length, inside: frame.inside, tail: frame.tail,
       }, shape);
       if (frame.value) yield frame.value;
       start = stop;
@@ -296,45 +296,9 @@ function* jsonBatches(data: unknown, limit = batching().bytes, collection = fals
   for (const done of groups) yield { ...build(around), ...build(done) };
 }
 
-// One call prepares a limited number of statements. Divide a longer text where
-// a line ends, or a sentence in a very long line, and carry private key blocks
-// that are still open into the next piece.
-const maxUnits = 900;
-const unitsOf = (text: string) => (text.match(/[\n.!?]/g)?.length ?? 0) + 1;
-function* statements(content: string) {
-  if (unitsOf(content) <= maxUnits) {
-    yield { content, divided: false };
-    return;
-  }
-  const text = content.replace(/\r\n?/g, "\n"), mark = /[\n.!?]/g;
-  const shape = object({ value: str, inside: bool, tail: str });
-  let inside = false, open = false;
-  for (let start = 0, end; start < text.length; start = end) {
-    mark.lastIndex = end = start;
-    for (let i = 1; i < maxUnits && end < text.length; i++) end = mark.exec(text) ? mark.lastIndex : text.length;
-    const first = text.indexOf("\n", start) + 1 || text.length;
-    const last = text.lastIndexOf("\n", end - 1) + 1;
-    const middle = open;
-    open = false;
-    // Finish a divided line on its own, so the lines after it stay whole.
-    if (middle && first <= end) end = first;
-    else if (end < text.length && last > start) end = last;
-    else if (end < text.length) {
-      const sentences = [...text.slice(start, end).matchAll(/[.!?](?=\s)/g)];
-      const next = text.slice(end - 1).search(/\n|[.!?](?=\s)/);
-      end = sentences.length ? start + sentences.at(-1)!.index + 1 : next < 0 ? text.length : end + next;
-      open = end < first;
-    }
-    const frame: Answer<typeof shape> =
-      ask("import.frame", { value: text.slice(start, end), more: false, inside, tail: "" }, shape);
-    inside = frame.inside;
-    if (frame.value) yield { content: frame.value, divided: middle || open };
-  }
-}
-
 const category = oneOf("background", "interest", "preference", "convention", "project_learning", "goal");
 const formatName = oneOf("chatgpt_export", "chatgpt_memory", "claude", "cursor", "blasto", "text", "markdown", "json");
-const part = object({ content: str, category: str, conversation: bool, pinned: bool, company: bool, divided: bool });
+const part = object({ content: str, category: str, conversation: bool, pinned: bool, company: bool });
 const parsed = object({ format_detected: formatName, skipped: num, parts: list(part) });
 const prepared = object({
   content: str, category, confidence: num, pinned: bool, company: bool, redacted: bool, dropped: bool, contact: bool,
@@ -394,21 +358,26 @@ export async function makePreview(body: Body, user: string, scope: string, admin
   let waiting: Answer<typeof part>[] = [], lines = 0, weight = 0;
   const review = () => {
     if (!waiting.length) return;
-    const batch = ask("import.prepare", { scope, parts: waiting }, object({ rows: list(prepared), skipped: num }));
+    const parts = waiting;
     waiting = [];
     lines = weight = 0;
-    skipped += batch.skipped;
-    for (let j = 0; j < batch.rows.length; j += 250) {
-      const rows = batch.rows.slice(j, j + 250);
-      const matches = rows.map(row => {
-        const old = match(row);
-        return old && { id: old.id, active: old.active };
-      });
-      const reviewed = ask("import.review", { rows, matches, admin, start: items.length, size }, list(candidate));
-      if (reviewed.length !== rows.length) throw new RulesFailure();
-      size += encoder.encode(JSON.stringify(reviewed)).length;
-      items.push(...reviewed);
-    }
+    let from = 0;
+    do {
+      const batch = ask("import.prepare", { scope, parts, from }, object({ rows: list(prepared), skipped: num, next: num }));
+      from = batch.next;
+      skipped += batch.skipped;
+      for (let j = 0; j < batch.rows.length; j += 250) {
+        const rows = batch.rows.slice(j, j + 250);
+        const matches = rows.map(row => {
+          const old = match(row);
+          return old && { id: old.id, active: old.active };
+        });
+        const reviewed = ask("import.review", { rows, matches, admin, start: items.length, size }, list(candidate));
+        if (reviewed.length !== rows.length) throw new RulesFailure();
+        size += encoder.encode(JSON.stringify(reviewed)).length;
+        items.push(...reviewed);
+      }
+    } while (from);
   };
   for await (const doc of documents(body)) {
     let data: unknown = doc.text;
@@ -425,9 +394,9 @@ export async function makePreview(body: Body, user: string, scope: string, admin
       if (!known) format = result.format_detected;
       known ||= result.parts.length > 0;
       skipped += result.skipped;
-      for (const whole of result.parts) for (const piece of statements(whole.content)) {
-        const row = { ...whole, ...piece }, units = unitsOf(piece.content), n = bytesOf(row);
-        if (waiting.length >= 100 || lines + units > maxUnits || weight + n > 200000) review();
+      for (const row of result.parts) {
+        const units = (row.content.match(/[\n.!?]/g)?.length ?? 0) + 1, n = bytesOf(row);
+        if (waiting.length >= 100 || lines + units > 900 || weight + n > 200000) review();
         waiting.push(row);
         lines += units;
         weight += n;

@@ -8,8 +8,6 @@ export interface ImportPart {
     conversation: boolean;
     pinned: boolean;
     company: boolean;
-    // One piece of a line that was too long for one call.
-    divided: boolean;
 }
 
 export interface ImportBatch {
@@ -24,7 +22,7 @@ export function importBatch(format: string, rows: ImportPart[], skipped: u32): s
 }
 
 export function prosePart(body: string, category: string, conversation: boolean): ImportPart {
-    return { content: body, category: category, conversation: conversation, pinned: false, company: false, divided: false };
+    return { content: body, category: category, conversation: conversation, pinned: false, company: false };
 }
 
 export function proseFormat(hint: string, file: string, value: string): string {
@@ -163,7 +161,7 @@ export function exportParts(hint: string, file: string, doc: string, continued: 
             // Never accept an authored message as generic text to bypass
             // sender validation or the conversation learning phrase filter.
             if (body === "" || row.has("role") || row.has("author") || row.has("sender")) skipped += 1;
-            else found.push({ content: body, category: text(row, "category"), conversation: false, divided: false,
+            else found.push({ content: body, category: text(row, "category"), conversation: false,
                 pinned: format === "blasto" && yes(row, "pinned"),
                 company: format === "blasto" && (text(row, "scope") === "global" || !row.has("scope")
                     && (text(root, "scope") === "global" || !root.has("entries") && root.has("global_entries"))) });
