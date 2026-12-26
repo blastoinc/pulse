@@ -14,9 +14,12 @@ CHECKS = ["coverage_check", "require_spec", "cross_repo", "scheduled_review", "p
 LEVELS = ["off", "warn", "required"]
 SETTINGS_FILE = "blastospec.enforcement.json"
 SKIP_DIRS = {".git", "node_modules", "vendor", "target", "build", "dist", "out", "coverage", ".dart_tool", ".build", "Pods", "spec", "docs", "test", "tests", "__pycache__", ".wrangler", "examples", "verification", ".github", "benchmarks"}
-SOURCE_EXT = {".blasto", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".dart", ".rs", ".swift", ".kt"}
+SOURCE_EXT = {".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".dart", ".rs", ".swift", ".kt", ".blasto"}
 METHODS = "GET|POST|PUT|PATCH|DELETE|WS|HEAD|OPTIONS"
 QUOTE = "[\"'\x60]"
+TEXT = r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|\x60(?:\\.|[^\x60\\])*\x60'
+STRIP = r"\s*\.stripPrefix\(\s*" + QUOTE + "(?:(" + METHODS + r") )?([^\"'\x60\s]*)" + QUOTE + r"\s*\)"
+UNKNOWN = frozenset({("", "")})
 INTERP = r"\$(?:\w+|\{(?:[^{}]|\{[^}]*\})*\})"
 
 
@@ -92,12 +95,233 @@ def spec_paths(text):
     paths = {norm(m) for m in re.findall(r"/(?:api|v1)/[A-Za-z0-9_/:{}絵子$.-]*".replace("絵子", ""), text)}
     for m in re.finditer(r"\b(?:" + METHODS + r") (/\S+)", text):
         paths.add(norm(m.group(1).strip("\"',")))
+    for m in re.finditer(r'"path"\s*:\s*"(/[^"\s]*)"', text):
+        paths.add(norm(m.group(1)))
     return paths
+
+
+def blasto_code(text):
+    """Drop comments and top-level test(...) assertions, which also name routes that must not exist."""
+    text = re.sub(TEXT + r"|//[^\n]*|/\*.*?\*/", lambda m: "" if m.group(0).startswith("/") else m.group(0), text, flags=re.S)
+    return re.sub(r"^test\((?:" + TEXT + r"|[^\"'\x60;])*;", "", text, flags=re.M)
+
+
+def closing(mask, start, end, stops=""):
+    """The index of the bracket that closes the one around start, or of a stop character beside it."""
+    depth = 0
+    for i in range(start, end):
+        if mask[i] in stops and depth == 0:
+            return i
+        depth += (mask[i] in "([{") - (mask[i] in ")]}")
+        if depth < 0:
+            return i
+    return end
+
+
+class BlastoSource:
+    """A .blasto file without comments, with a same-length mask that blanks the text of its strings."""
+
+    def __init__(self, text, name=""):
+        self.name = name
+        self.code = blasto_code(text)
+        self.mask = re.sub(TEXT, lambda m: '"' + re.sub(r"[^\n]", " ", m.group(0)[1:-1]) + '"', self.code, flags=re.S)
+        self.functions = []
+        for m in re.finditer(r"\bfunction (\w+)(?:<[^()]*>)?\(", self.mask):
+            end = closing(self.mask, m.end(), len(self.mask))
+            params = re.findall(r"(?:^|,)\s*(\w+)\??\s*:", self.mask[m.end():end])
+            self.functions.append((m.group(1), params, end))
+        self.imports = {(name.split(" as ")[0].strip(), Path(m.group(2)).name)
+                        for m in re.finditer(r"\bimport\s*\{([^}]*)\}\s*from\s*" + QUOTE + "([^\"'\x60]+)" + QUOTE, self.code)
+                        for name in m.group(1).split(",")}
+
+    def calls(self, target, function):
+        """Whether a call to this name in this file reaches the function in the target file."""
+        if self is target:
+            return True
+        return (function, Path(target.name).name) in self.imports and all(f[0] != function for f in self.functions)
+
+
+class Mounts:
+    """Finds the prefix that was removed from a path before the code compares what is left.
+
+    A mount is a (method, prefix) pair. UNKNOWN means the source does not show which prefix it was.
+    """
+
+    def __init__(self, sources):
+        self.sources = sources
+
+    def of_name(self, source, name, pos, seen=frozenset()):
+        """The mounts of a variable at a position, from its last assignment or from every call."""
+        function = next((f for f in reversed(source.functions) if f[2] <= pos), None)
+        start = function[2] if function else 0
+        assigned = re.compile(r"(?<![\w.])" + name + r"(?:\s*:\s*[^=;(){}]+)?\s*=(?![=>])")
+        for m in reversed(list(assigned.finditer(source.mask, start, pos))):
+            end = closing(source.mask, m.end(), len(source.mask), ";")
+            # Skip a statement that is still open here and a variable whose block has ended.
+            if end <= pos and not self.left_block(source.mask, m.end(), pos):
+                return self.of_expression(source, m.end(), end, seen)
+        if not function or name not in function[1]:
+            return UNKNOWN
+        key = (source.name, function[0], name)
+        if key in seen:
+            return frozenset()
+        found = set()
+        for caller in self.sources:
+            if not caller.calls(source, function[0]):
+                continue
+            for m in re.finditer(r"(?<![\w.])(?<!function )" + function[0] + r"\(", caller.mask):
+                at = m.end()
+                for _ in range(function[1].index(name)):
+                    at = min(closing(caller.mask, at, len(caller.mask), ",") + 1, len(caller.mask))
+                found |= self.of_expression(caller, at, closing(caller.mask, at, len(caller.mask), ","), seen | {key})
+        return frozenset(found) or UNKNOWN
+
+    def of_expression(self, source, start, end, seen=frozenset()):
+        """The mounts of path.stripPrefix("/api/x/"), of a variable, or of method + " " + variable."""
+        found = set()
+        for m in re.finditer(r"([\w.]+(?:\([^()]*\))?)((?:" + STRIP + ")+)", source.code[start:end]):
+            mounts = None
+            for method, prefix in re.findall(STRIP, m.group(2)):
+                if prefix.startswith("/"):
+                    mounts = {(method, prefix)}
+                    continue
+                if mounts is None:
+                    mounts = self.of_name(source, m.group(1), start + m.start(), seen) if m.group(1).isidentifier() else UNKNOWN
+                mounts = {(method or base[0], base[1] + prefix) for base in mounts}
+            found |= mounts
+        if found:
+            return frozenset(found)
+        last = re.search(r"(?:^|\+)\s*([A-Za-z_]\w*)\s*$", source.mask[start:end])
+        return self.of_name(source, last.group(1), start, seen) if last else UNKNOWN
+
+    def of_literal(self, source, start, end):
+        """The mounts of the variable that a string is compared with."""
+        before, after = source.mask[:start], source.mask[end:]
+        m = re.search(r"(?<![\w.])(\w+)\s*===?\s*$", before) or re.match(r"\s*===?\s*(\w+)(?![\w.(])", after) \
+            or re.match(r"[^\[\]]*\]\s*\.includes\(\s*(\w+)\s*\)", after)
+        if not m and re.match(r"\s*(?:\|[^=;{}]*)?=>", after):
+            heads = re.finditer(r"\bmatch\s*\(\s*(\w+)\s*\)\s*\{", before)
+            m = next((h for h in reversed(list(heads)) if not self.left_block(source.mask, h.end(), start)), None)
+        return self.of_name(source, m.group(1), start) if m else UNKNOWN
+
+    @staticmethod
+    def left_block(mask, start, end):
+        depth = 0
+        for c in mask[start:end]:
+            depth += (c == "{") - (c == "}")
+            if depth < 0:
+                return True
+        return False
+
+
+def blasto_routes(source, sources=()):
+    """Yield (method, path) for every route in a .blasto source.
+
+    A path that ends with * is a prefix. A path that the code compares after it removed a prefix,
+    such as "GET approvals" under /api/admin/trust/, is joined to that prefix again. It keeps no
+    leading slash when the sources do not show the prefix.
+    """
+    if isinstance(source, str):
+        source = BlastoSource(source)
+    mounts = Mounts(sources or [source])
+    code = source.code
+    found = []
+
+    def relative(method, p, bases):
+        found.extend((method or base, prefix + p) for base, prefix in sorted(bases))
+
+    path = r"(/[^\"'\x60\s]*)"
+    name = r"(?:\w+\.)*(?:pathname|path)\b"
+
+    # const name = path.stripPrefix("/api/auth/") followed by ["login", "logout"].includes(name).
+    for m in re.finditer(r"\bconst (\w+) = [^;]*\bstripPrefix\(\s*" + QUOTE + "(/[^\"'\x60\\s]*/)" + QUOTE + r"\s*\);", code):
+        body = code[m.end():].split("\n}", 1)[0]
+        for names in re.finditer(r"\[([^\[\]]*)\]\s*\.includes\(\s*" + m.group(1) + r"\s*\)", body):
+            found += [("", m.group(2) + item) for item in re.findall(QUOTE + "([^\"'\x60\\s]+)" + QUOTE, names.group(1))]
+
+    # The replacements below keep the length of the code, so positions still match the source.
+    # "/api/" + name is only the start of a path. Each name it loops over is a resource root, which
+    # the spec covers with the root or a route under it. Any other name makes the literal a prefix.
+    def joined(m):
+        compared, p, variable = m.groups()
+        if not compared and not re.match(r"/(api|v1)/", p):
+            return m.group(0)
+        loops = re.findall(r"\bfor \(const " + variable + r" of \[([^\[\]]*)\]\)", code[:m.start()]) if variable else []
+        items = re.findall(QUOTE + "([^\"'\x60]+)" + QUOTE, loops[-1]) if loops else []
+        found.extend(("", p + item + "*") for item in items or [""])
+        return " " * len(m.group(0))
+
+    code = re.sub("(" + name + r"\s*===?\s*)?" + QUOTE + "(/[^\"'\x60\\s]+/)" + QUOTE + r"\s*\+\s*(\w+)?", joined, code)
+
+    # Prefix guards are not routes themselves. Take them out before reading whole literals.
+    def prefix(m):
+        name, method, p = m.group(1), m.group(2) or "", m.group(3)
+        if p.startswith("/"):
+            if p != "/":
+                found.append((method, p + "*"))
+        elif method:
+            relative(method, p + "*", mounts.of_name(source, name, m.start()) if name else UNKNOWN)
+        return " " * len(m.group(0))
+
+    code = re.sub(r"(?:(?<![\w.])(\w+)\.)?\b(?:startsWith|stripPrefix)\(\s*" + QUOTE + "(?:(" + METHODS + r") )?([^\"'\x60\s]+)" + QUOTE, prefix, code)
+    for m in re.finditer(QUOTE + "(" + METHODS + r") (/?[^\"'\x60\s]+|/)" + QUOTE, code):
+        if m.group(2).startswith("/"):
+            found.append((m.group(1), m.group(2)))
+        else:
+            relative(m.group(1), m.group(2), mounts.of_literal(source, m.start(), m.end()))
+    for m in re.finditer(r"@(" + METHODS + r")\(\s*" + QUOTE + path + QUOTE, code, re.I):
+        found.append((m.group(1).upper(), m.group(2)))
+    # An API path counts wherever it appears, so a new way to compare or match paths is not skipped.
+    for m in re.finditer(QUOTE + r"(/(?:api|v1)/[^\"'\x60\s]*)" + QUOTE, code):
+        found.append(("", m.group(1)))
+    # Other paths need a path comparison or a match arm. A lone "/" there checks for an empty path.
+    for pattern in [name + r"\s*===?\s*" + QUOTE + path + QUOTE, QUOTE + path + QUOTE + r"\s*===?\s*" + name,
+                    QUOTE + path + QUOTE + r"(?=\s*(?:\|[^=;{}]*)?=>)"]:
+        found += [("", m.group(1)) for m in re.finditer(pattern, code) if m.group(1) != "/"]
+    # rest, or a path without a leading slash, is what remains after a prefix.
+    # record(rest, groups, actions) splits group/id/action.
+    for m in re.finditer(r"(?:(?<![\w.])(rest|path)|\.rest)\s*===?\s*" + QUOTE + r"([a-z][\w:/{}.-]*)" + QUOTE, code):
+        relative("", m.group(2), mounts.of_name(source, m.group(1), m.start()) if m.group(1) else UNKNOWN)
+    for m in re.finditer(r"\brecord\(([^,;]*),\s*\"([a-z -]+)\"\s*,\s*\"([a-z -]+)\"\s*\)", code):
+        bases = mounts.of_expression(source, m.start(1), m.end(1))
+        for item in m.group(2).split() + ["{}/" + action for action in m.group(3).split() if action != "none"]:
+            relative("", item, bases)
+    return found
+
+
+def listed(route, paths):
+    """Whether the spec covers a full path, or a prefix that ends with *."""
+    p = route.rpartition(" ")[2]
+    return any(q.startswith(p[:-1]) for q in paths) if p.endswith("*") else p in paths
+
+
+def blasto_table(root, files):
+    """Yield (method, path, file) for the routes in every .blasto file.
+
+    When the code does not show the mount of a relative path, the only mount in its file is used,
+    or else the only mount in the repository. With several to choose from the path stays relative.
+    No spec entry matches it then, because an entry under the wrong mount must not cover it.
+    """
+    sources = [BlastoSource(read(f) or "", str(f.relative_to(root))) for f in files]
+    tables = [(source.name, blasto_routes(source, sources)) for source in sources]
+    guards = {name: {p[:-1] for _, p in table if p.startswith("/") and p.endswith("/*")} for name, table in tables}
+    everywhere = set().union(*guards.values())
+    for name, table in tables:
+        candidates = guards[name] or everywhere
+        for method, p in table:
+            if not p.startswith("/") and len(candidates) == 1:
+                p = next(iter(candidates)) + p
+            yield method, p, name
 
 
 def code_routes(root):
     routes = {}
-    for file in walk(root):
+    files = list(walk(root))
+    for method, p, rel in blasto_table(root, [f for f in files if f.suffix == ".blasto"]):
+        routes.setdefault((method + " " if method else "") + (p if p.endswith("*") else norm(p)), rel)
+    for file in files:
+        if file.suffix == ".blasto":
+            continue
         text = read(file) or ""
         rel = str(file.relative_to(root))
         dart = file.suffix == ".dart"
@@ -125,7 +349,7 @@ def code_routes(root):
 def cli_commands(root):
     commands = set()
     for file in walk(root):
-        if file.suffix != ".rs":
+        if file.suffix not in {".rs", ".blasto"}:
             continue
         for m in re.finditer(r"^ {2}blasto ([a-z][a-z-]*(?: [a-z][a-z-]*)?)", read(file) or "", re.M):
             if all(len(w) >= 2 for w in m.group(1).split(" ")):
@@ -200,10 +424,11 @@ def run(root, repos_dir):
     if (level["coverage_check"] != "off" or level["scheduled_review"] != "off") and specs:
         gaps = []
         paths = spec_paths(text)
-        for route, file in code_routes(root).items():
-            p = route.split(" ")[-1]
-            if p not in paths:
-                gaps.append(f"{route} ({file}) is not listed in the BlastoSpec.")
+        routes = code_routes(root)
+        for route, file in routes.items():
+            if not listed(route, paths):
+                known = route.rpartition(" ")[2].startswith("/")
+                gaps.append(f"{route} ({file}) is not listed in the BlastoSpec." + ("" if known else " The prefix it is mounted under is unclear."))
         lower = text.lower()
         for cmd in sorted(cli_commands(root)):
             if cmd not in lower:
