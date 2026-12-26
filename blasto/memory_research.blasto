@@ -1,0 +1,195 @@
+import { array, fault, flag, list, members, object, packed, pair, quote, raw, text, whole, yes } from "./json.blasto";
+import { clean, longer, oneLine, pad } from "./text.blasto";
+import { stopWord } from "./help.blasto";
+
+import { contextTopic } from "./memory.blasto";
+
+export interface MemoryNote {
+    category: string;
+    content: string;
+    words: string;
+    phrase: string;
+    scope: string;
+    required: boolean;
+    active: boolean;
+    status: string;
+    pinned: boolean;
+    updated_at: string;
+    source_ref: string;
+}
+
+export function approved(note: MemoryNote): boolean {
+    return note.active && note.status === "approved" && note.words !== "" && note.words !== "redacted";
+}
+
+export function relevant(words: string, query: string): i64 {
+    let matches: i64 = 0;
+    const terms: string[] = words.slice(0, 1000).split(" ");
+    for (const word of terms.unique()) {
+        if (word.length > 1 && !stopWord(word) && !" use always never prefer redacted ".includes(" " + word + " ")
+            && query.includes(" " + word + " ")) matches++;
+    }
+    return matches;
+}
+
+// Bots' estimate: four ASCII characters per token, one non-ASCII UTF-16
+// unit per token, plus ten percent. Count the newline after every line.
+export function tokenCost(line: string): i64 {
+    let units: i64 = 1;
+    for (const b of Bytes.fromString(line)) {
+        if (b < 128) units++;
+        if (b >= 192) units += b >= 240 ? 8 : 4;
+    }
+    return (units * 11 + 39) / 40;
+}
+
+// Compute priority and exclusions before making budget decisions, even
+// when the two matching notes arrived in different host batches.
+export function promptNotes(a: Map<string, string>, notes: MemoryNote[]): string {
+    const query = " " + text(a, "query") + " ";
+    const handoff = text(a, "project");
+    const rows: string[] = [];
+    for (const note of notes) {
+        if (!approved(note)) continue;
+        // A Vibe bundle already includes this project's latest worksheet
+        // decisions and brief. Never append older versions from memory.
+        if (handoff !== "" && note.category === "project_learning" && note.source_ref === "pulse:" + handoff) continue;
+        const company = note.scope === "global";
+        const required = company && note.required;
+        const topic = contextTopic(note.category, note.phrase);
+        let key = "";
+        let exclude = "";
+        if (topic !== "") {
+            if (required) exclude = "user:" + topic;
+            else if (!company) {
+                key = "user:" + topic;
+                exclude = "global:" + topic;
+            } else if (note.category === "convention") key = "global:" + topic;
+        }
+        const matches = relevant(note.words, query);
+        const line = "- [" + note.category + (required ? ", required" : "") + "] " + oneLine(note.content, 1200);
+        const rank = (note.pinned ? "1" : "0") + pad(matches, 4) + note.updated_at;
+        rows.push(object([pair("scope", quote(note.scope)), pair("rank", quote(rank)), pair("line", quote(line)),
+            pair("key", quote(key)), pair("exclude", quote(exclude)), pair("cost", tokenCost(line).toString()),
+            pair("include", flag(handoff === "" || matches > 0))]));
+    }
+    return array(rows);
+}
+
+export interface Allocation { used: i64; indexes: string; }
+
+export function fitNotes(costs: i64[][], heading: string, limit: i64): Allocation {
+    let used: i64 = 0;
+    let index: i64 = 0;
+    let positions = "";
+    const overhead = tokenCost(heading);
+    for (const batch of costs) {
+        for (const cost of batch) {
+            const extra = cost + (used === 0 ? overhead : 0);
+            if (used + extra <= limit) {
+                positions += (used === 0 ? "" : ",") + index.toString();
+                used += extra;
+            }
+            index++;
+        }
+    }
+    return { used: used, indexes: "[" + positions + "]" };
+}
+
+export function promptBudget(a: Map<string, string>): string {
+    const budget = a.has("budget") ? whole(a, "budget") : text(a, "project") !== "" ? 1000 : 6000;
+    const global: i64[][] = JSON.parse(raw(a, "global"));
+    const user: i64[][] = JSON.parse(raw(a, "user"));
+    const reserved = fitNotes(global, text(a, "company"), budget * 2 / 5);
+    const personal = fitNotes(user, text(a, "personal"), budget - reserved.used);
+    const company = fitNotes(global, text(a, "company"), budget - personal.used);
+    return object([pair("global", company.indexes), pair("user", personal.indexes)]);
+}
+
+// Fresh forms take editable suggestions from labeled background facts only.
+// No unlabeled free text is silently sent to the public evidence feeds.
+export function prefillNotes(notes: MemoryNote[]): string {
+    const fields = new Map<string, string>();
+    const candidates = notes.filter(note => approved(note) && note.category === "background");
+    for (const note of candidates) {
+        const rank = (note.scope === "user" ? "1" : "0") + (note.pinned ? "1" : "0") + note.updated_at;
+        const line = note.content.slice(0, 1000).replaceAll(",", "\n").replaceAll(";", "\n").replaceAll("|", "\n");
+        for (const piece of line.split("\n")) {
+            const fact = clean(piece).replace("=", ":").replace(" is ", ":");
+            const at = fact.indexOf(":") ?? fact.length;
+            const label = fact.slice(0, i64(at)).trim().toLowerCase();
+            const name = match (label) {
+                "industry" | "sector" | "industria" => "industry",
+                "persona" | "role" | "job title" | "perfil" | "rol" | "cargo" => "persona",
+                "workflow" | "process" | "flujo de trabajo" | "proceso" => "workflow",
+                _ => ""
+            };
+            const value = fact.slice(i64(at) + 1, i64(fact.length)).trim();
+            if (name !== "" && value !== "" && !value.includes("[REDACTED]")) {
+                fields.set(name + rank, object([pair("name", quote(name)), pair("value", quote(value)), pair("rank", quote(rank))]));
+            }
+        }
+    }
+    return array(fields.values());
+}
+
+// Promote a matching problem while preserving its weighted evidence score.
+export function boosted(notes: MemoryNote[], problems: string[]): string {
+    const pins = notes.filter(note => approved(note) && note.pinned
+        && (note.category === "interest" || note.category === "goal"));
+    const flags: string[] = [];
+    for (const problem of problems) {
+        const query = " " + problem + " ";
+        flags.push(flag(pins.some(note => relevant(note.words, query) > 0)));
+    }
+    return array(flags);
+}
+
+export function learning(a: Map<string, string>): string {
+    if (yes(a, "blocked")) return "[]";
+    const data = packed(raw(a, "data"));
+    const source = quote("pulse:" + text(a, "id"));
+    const action = text(a, "action");
+    let interest = "";
+    let decision = "";
+    if (action === "run") interest = text(data, "industry") + " / " + text(data, "workflow");
+    if (action === "save") interest = text(data, "title");
+    if (action === "send" || (action === "save" && yes(a, "promoted")))
+        decision = text(data, "title") + " / " + text(data, "problem");
+    if (action === "worksheet") {
+        const selections = members(raw(data, "selections"));
+        const notes = members(raw(data, "notes"));
+        const decisions: string[] = [];
+        for (const name of "buyer signals scope decision".split(" ")) {
+            const chosen = list(raw(selections, name));
+            const parts = [chosen.all.join(", "), text(notes, name)].filter(value => value !== "");
+            if (parts.length > 0) decisions.push(parts.join(" / "));
+        }
+        if (decisions.length > 0) decision = text(a, "title") + " / " + decisions.join(" / ");
+    }
+    const events: string[] = [];
+    if (interest !== "" && !longer(interest, 4000)) events.push(object([pair("category", quote("interest")), pair("content", quote(interest)),
+        pair("source_ref", source)]));
+    if (decision !== "" && !longer(decision, 4000)) events.push(object([pair("category", quote("project_learning")), pair("content", quote(decision)),
+        pair("source_ref", source)]));
+    return array(events);
+}
+
+export function memoryResearch(op: string, a: Map<string, string>): string {
+    // A local-only run has no Core response. When Core is configured,
+    // offline fallback is never evidence that the prompt passed screening.
+    if (op === "research.learnable") return flag(text(a, "core") === "" || text(a, "source") === "core");
+    if (op === "research.budget") return promptBudget(a);
+    if (op === "research.learn") return learning(a);
+    if (const notes: MemoryNote[] = JSON.parse(raw(a, "entries"))) {
+        if (op === "research.notes") return promptNotes(a, notes);
+        if (op === "research.prefill") return prefillNotes(notes);
+        if (op === "research.boost") {
+            const problems = list(raw(a, "problems"));
+            return boosted(notes, problems.all);
+        }
+    } else {
+        return fault(503, "rulesUnavailable");
+    }
+    return "";
+}

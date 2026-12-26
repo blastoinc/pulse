@@ -210,6 +210,14 @@ test("one lost or altered answer refuses the request instead of weakening it", a
   const lease = { action: "mail.send", bot_id: "b", task_id: "t", lease_token: "lease" };
   const plan = JSON.stringify({ call: { path: "dry-run", fields: ["action"], query: {}, body: {}, rule: "", csv: false } });
   const cases = [
+    // Missing context permissions, malformed entries and unrecognized
+    // credential fields must fail before either tier commits its changes.
+    [{ "memory.peer": "true" }, "POST", "context/system/sync", {}],
+    [{ "memory.rows": '"user"' }, "POST", "context/system/sync", { entries: [{ id: "a" }] }],
+    [{ "memory.plan": '{"admin":true}' }, "POST", "context/system/clear", { confirm: "CLEAR" }],
+    [{ "memory.peers": '{"tokens":{},"auth":{}}' }, "PUT", "context/system/settings", { auto_learn: false }],
+    [{ "memory.write": '{"active":true}' }, "POST", "context/system/learn", { content: "Short reports" }],
+    [{ "memory.response": '{"ok":true,"peer_tokens":{}}' }, "POST", "context/system/learn", { content: "Short reports" }],
     // A preview must not become a migration, and a chosen snapshot must not become the latest one.
     [{ "route.recovery": "{}" }, "POST", "migrations/run", { dry_run: true }],
     [{ "route.recovery": "{}" }, "POST", "recovery/rollback", { snapshot_id: "chosen" }],

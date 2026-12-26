@@ -1,3 +1,5 @@
+import { memoryOps, systemContextRoute, contextSource, contextNewer, globalContextAdmin, contextTopic } from "./memory.blasto";
+import { redactionOps } from "./redaction.blasto";
 import { route, recovery, migration, health, features, routeOps } from "./routes.blasto";
 import { locale, slug, Access, entitled, languageOps, preferredLocale, switcherApps, siblingEnv } from "./validation.blasto";
 import { authOps } from "./auth.blasto";
@@ -10,7 +12,7 @@ import { feedsOps } from "./feeds.blasto";
 import { researchOps } from "./research.blasto";
 import { ssoOps } from "./sso.blasto";
 import { appIds, blastoApps, fingerprint, listed, offersProduct, switcherOps } from "./switcher.blasto";
-import { crowded } from "./json.blasto";
+import { crowded, members } from "./json.blasto";
 import { iso } from "./text.blasto";
 import { themeOps } from "./theme.blasto";
 import { credentialName, trustOps } from "./trust.blasto";
@@ -18,6 +20,39 @@ import { turnstileOps } from "./turnstile.blasto";
 import { workspaceOps } from "./workspace.blasto";
 import { profiles, score, verdict, completion, rank, artifact } from "./scoring.blasto";
 
+test(systemContextRoute("POST", "/api/context/system/global/approve") === "approve");
+test(systemContextRoute("POST", "/api/context/system/global/pin") === "missing");
+test(systemContextRoute("POST", "/api/context/system/example/pin") === "pin");
+test(systemContextRoute("PATCH", "/api/context/system/notes%2Fone") === "edit");
+test(systemContextRoute("PATCH", "/api/context/system/notes/one") === "missing");
+test(systemContextRoute("DELETE", "/api/context/system/a%2Fpin") === "forget");
+test(systemContextRoute("POST", "/api/context/system/a%2Fpin/pin") === "pin");
+test(systemContextRoute("DELETE", "/api/context/system/settings") === "missing");
+test(answer("memory.rows", "{\"rows\":\"[{\\\"scope\\\":\\\"global\\\"},{}]\"}") === "[\"global\",\"user\"]");
+test(answer("memory.rows", "{\"rows\":\"[1]\"}") === "!400 invalid_request");
+test(answer("memory.rows", "{}") === "!400 invalid_request");
+test(answer("memory.page", "{\"cursor\":\"\\\"\\\"\",\"limit\":\"2\",\"total\":\"3\",\"sizes\":\"[9,9,9]\"}") === "{\"start\":0,\"end\":2,\"next\":\"2\"}");
+test(answer("memory.page", "{\"cursor\":\"\\\"2\\\"\",\"limit\":\"2\",\"total\":\"3\",\"sizes\":\"[9]\"}") === "{\"start\":2,\"end\":3,\"next\":null}");
+test(answer("memory.page", "{\"cursor\":\"\\\"9\\\"\",\"limit\":\"2\",\"total\":\"3\",\"sizes\":\"[]\"}") === "{\"start\":3,\"end\":3,\"next\":null}");
+test(answer("memory.page", "{\"limit\":\"1000\",\"total\":\"2\",\"sizes\":\"[900000,9]\"}") === "{\"start\":0,\"end\":1,\"next\":\"1\"}");
+test(answer("memory.page", "{\"cursor\":\"\\\"-1\\\"\",\"limit\":\"2\",\"total\":\"3\",\"sizes\":\"[]\"}") === "!400 invalid_request");
+test(answer("memory.reply", "{\"body\":\"{\\\"ok\\\":true,\\\"next_cursor\\\":\\\"5\\\"}\",\"scope\":\"\\\"user\\\"\",\"cursor\":\"\\\"5\\\"\"}") === "!400 invalid_request");
+test(answer("memory.reply", "{\"body\":\"{\\\"ok\\\":true,\\\"next_cursor\\\":\\\"6\\\"}\",\"scope\":\"\\\"user\\\"\",\"cursor\":\"\\\"5\\\"\",\"round\":\"3\"}").includes("\"again\":true,\"cursor\":\"6\"") === true);
+test(answer("memory.reply", "{\"body\":\"{\\\"ok\\\":true,\\\"next_cursor\\\":\\\"6\\\"}\",\"scope\":\"\\\"user\\\"\",\"round\":\"100\"}").includes("\"ok\":false") === true);
+test(answer("route.body", "{\"kind\":\"\\\"memory\\\"\",\"action\":\"\\\"memory.sync\\\"\",\"length\":\"3000000\",\"valid\":\"true\"}") === "true");
+test(answer("route.body", "{\"kind\":\"\\\"memory\\\"\",\"action\":\"\\\"memory.learn\\\"\",\"length\":\"3000000\",\"valid\":\"true\"}") === "!413 Request too large");
+test(contextSource("command-center-desktop") === true);
+test(contextSource("unknown") === false);
+test(globalContextAdmin(members("{\"role\":\"owner\"}")) === true);
+test(globalContextAdmin(members("{\"role\":\"viewer\"}")) === false);
+test(contextTopic("preference", "i prefer metric units for distance") === "metric units");
+test(contextTopic("goal", "always use metric units") === "");
+test(contextNewer(members("{\"id\":\"a\",\"version\":2,\"active\":false}"),
+    members("{\"version\":2,\"active\":true}"), members("{\"time\":99,\"old_time\":1}")) === false);
+test(contextNewer(members("{\"id\":\"a\",\"version\":2,\"active\":false}"),
+    members("{\"version\":3,\"active\":true}"), members("{}")) === true);
+test(contextNewer(members("{\"id\":\"a\",\"scope\":\"global\",\"version\":1}"),
+    members("{\"version\":3,\"active\":true}"), members("{}")) === false);
 test(score([0.0, 0.0, 0.0, 0.0, 0.0]) === 0.0);
 test(score([100.0, 100.0, 100.0, 100.0, 100.0]) === 100.0);
 test(score([100.0, 0.0, 0.0, 0.0, 0.0]) === 30.0);
@@ -250,7 +285,7 @@ test(answer("route.dispatch", "{\"method\": \"\\\"POST\\\"\", \"path\": \"\\\"/a
 test(answer("route.dispatch", "{\"method\": \"\\\"GET\\\"\", \"path\": \"\\\"/api/bootstrap\\\"\"}").includes("\"action\":\"bootstrap\"") === true);
 test(answer("route.dispatch", "{\"method\": \"\\\"POST\\\"\", \"path\": \"\\\"/api/bootstrap\\\"\"}").includes("\"action\":\"missing\"") === true);
 test(answer("license.exempt", "{\"method\": \"\\\"GET\\\"\", \"path\": \"\\\"/assets/app.js\\\"\"}") === "\"licensed\"");
-test(answer("route.bootstrap", "{}") === "[\"user\",\"locale\",\"switcher\",\"runs\"]");
+test(answer("route.bootstrap", "{}") === "[\"user\",\"locale\",\"switcher\",\"runs\",\"prefill\"]");
 test(answer("license.exempt", "{\"method\": \"\\\"GET\\\"\", \"path\": \"\\\"/api/bootstrap\\\"\"}") === "\"licensed\"");
 test(answer("route.gate", "{\"action\": \"\\\"bootstrap\\\"\", \"kind\": \"\\\"standard\\\"\", \"sso\": \"false\"}") === "{\"signed\":false,\"setup_required\":true}");
 
@@ -265,6 +300,8 @@ function answer(op: string, input: string): string {
             "help" => helpOps(op, a),
             "language" => languageOps(op, a),
             "license" => licenseOps(op, a),
+            "memory" => memoryOps(op, a),
+            "redaction" => redactionOps(op, a),
             "origin" => originOps(op, a),
             "feeds" => feedsOps(op, a),
             "research" => researchOps(op, a),

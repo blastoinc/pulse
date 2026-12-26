@@ -1,0 +1,651 @@
+// System Context is per account and per installation. Neither the workspace
+// nor the caller's request body determines the identity of a browser user.
+import {
+    array, crowded, either, failed, fault, flag, isText, list, members, nullish, object, packed, pair, parts,
+    quote, raw, text, textOf, texts, whole, yes
+} from "./json.blasto";
+import { clean, digits, headerText, longer, spaced, uriDecoded } from "./text.blasto";
+import { serviceOrigin } from "./origins.blasto";
+import { redactContext } from "./redaction.blasto";
+
+// The host folds case, punctuation and accents. Only the first object phrase
+// of an explicit preference or convention identifies a conflicting topic.
+export function contextTopic(category: string, words: string): string {
+    if (category !== "preference" && category !== "convention") return "";
+    let phrase = words;
+    for (const mark of ". , ; : ! ?".split(" ")) phrase = phrase.slice(0, i64(phrase.indexOf(mark) ?? phrase.length));
+    for (const lead of ("always use |never use |we use |i prefer to use |i prefer using |i prefer |"
+        + "use |my preference is |our convention is |siempre use |nunca use |usamos |prefiero ").split("|")) {
+        if (!phrase.startsWith(lead)) continue;
+        const topic: string[] = [];
+        for (const word of phrase.stripPrefix(lead).slice(0, 1000).split(" ")) {
+            if ("for when in on with instead over to as and or but para cuando en con y o".split(" ").includes(word)) break;
+            if (word !== "") topic.push(word);
+        }
+        return topic.join(" ");
+    }
+    return "";
+}
+
+export function memoryRoot(): string {
+    return "/api/context/system";
+}
+
+export function contextId(key: string): boolean {
+    return clean(key) !== "" && !longer(key, 256)
+        && !".|..|learn|settings|sync|clear|export|import|global".split("|").includes(key);
+}
+
+// Peers may use any text as an ID. It stays one encoded path segment, so
+// match the route before decoding: a%2Fpin is an entry and a/pin pins one.
+export function contextSegment(segment: string): boolean {
+    return !segment.includes("/") && contextId(uriDecoded(segment));
+}
+
+export function systemContextRoute(method: string, path: string): string {
+    const tail = path.stripPrefix(memoryRoot()).stripPrefix("/");
+    if (method === "GET" && tail === "") return "list";
+    if (method === "GET" && tail === "export") return "export";
+    if (method === "PUT" && tail === "settings") return "settings";
+    if (method === "POST") {
+        if ("learn|clear|sync".split("|").includes(tail)) return tail;
+        if (tail === "global/approve") return "approve";
+        if ("import/preview|import/commit".split("|").includes(tail)) return "reserved";
+        if (tail.endsWith("/pin") && contextSegment(tail.stripSuffix("/pin"))) return "pin";
+    }
+    if (!contextSegment(tail)) return "missing";
+    return method === "PATCH" ? "edit" : method === "DELETE" ? "forget" : "missing";
+}
+
+export function globalContextAdmin(facts: Map<string, string>): boolean {
+    return text(facts, "role") === "owner";
+}
+
+export function contextSource(service: string): boolean {
+    return ("core vibe bots vibe-mobile bots-mobile vibe-app bots-app pulse command-center "
+        + "pulse-mobile pulse-app command-center-mobile command-center-app core-desktop "
+        + "vibe-desktop bots-desktop pulse-desktop command-center-desktop").split(" ").includes(service);
+}
+
+export function contextCategory(category: string): boolean {
+    return "background|interest|preference|convention|project_learning|goal".split("|").includes(category);
+}
+
+export function countOk(value: string): boolean {
+    if (const n = i64(value)) { return n >= 0 && n <= 9007199254740991; } else { return false; }
+}
+
+export function contextUtc(when: string, time: string): boolean {
+    return when.includes("T") && (when.endsWith("Z") || when.endsWith("+00:00")) && !nullish(time);
+}
+
+export function contextEntry(e: Map<string, string>, time: string): boolean {
+    const scope = textOf(e.get("scope") ?? quote("user"));
+    const status = textOf(e.get("status") ?? quote("approved"));
+    const confidence = float(raw(e, "confidence")) ?? -1.0;
+    return contextId(text(e, "id")) && clean(text(e, "content")) !== "" && !longer(text(e, "content"), 4000)
+        && isText(raw(e, "source_ref")) && !longer(text(e, "source_ref"), 512)
+        && contextCategory(text(e, "category")) && contextSource(text(e, "source_service"))
+        && confidence >= 0.0 && confidence <= 1.0 && countOk(raw(e, "version")) && whole(e, "version") > 0
+        && "true|false".split("|").includes(raw(e, "pinned")) && "true|false".split("|").includes(raw(e, "active"))
+        && contextUtc(text(e, "updated_at"), time) && "global|user".split("|").includes(scope)
+        && "|true|false".split("|").includes(raw(e, "required")) && "approved|suggested".split("|").includes(status)
+        && (scope === "global" || (status === "approved" && !yes(e, "required")))
+        && countOk(e.get("clear_epoch") ?? "0");
+}
+
+export function liveAt(e: Map<string, string>, epoch: i64, cleared: i64, time: i64): boolean {
+    return yes(e, "active") && !(whole(e, "clear_epoch") < epoch && time <= cleared);
+}
+
+// Apply the scope watermark before comparing states. A tie between live and
+// forgotten is decided by the tombstone, never by a later wall clock.
+export function contextNewer(old: Map<string, string>, next: Map<string, string>, a: Map<string, string>): boolean {
+    if (!old.has("id")) return true;
+    if (textOf(old.get("scope") ?? quote("user")) !== textOf(next.get("scope") ?? quote("user"))) return false;
+    const version = whole(next, "version") - whole(old, "version");
+    if (version !== 0) return version > 0;
+    const epoch = whole(a, "epoch");
+    const cleared = whole(a, "cleared");
+    const live = liveAt(next, epoch, cleared, whole(a, "time"));
+    if (live !== liveAt(old, epoch, cleared, whole(a, "old_time"))) return !live;
+    if (whole(a, "time") !== whole(a, "old_time")) return whole(a, "time") > whole(a, "old_time");
+    return live && yes(next, "pinned") && !yes(old, "pinned");
+}
+
+export function invalidContext(): string {
+    return fault(400, "invalid_request");
+}
+
+// The host checks a large snapshot in batches and then replaces its rows with
+// the scopes found here, so no rule ever reads more than one batch at a time.
+export function contextRows(a: Map<string, string>): string {
+    const batch = raw(a, "rows");
+    if (!batch.startsWith("[") || crowded(batch, 1000)) return invalidContext();
+    const rows = parts(batch);
+    let company = false;
+    let personal = false;
+    for (const row of rows.all) {
+        if (!row.startsWith("{") || crowded(row, 100)) return invalidContext();
+        if (text(members(row), "scope") === "global") company = true;
+        else personal = true;
+    }
+    return array([company ? quote("global") : "", personal ? quote("user") : ""].filter(scope => scope !== ""));
+}
+
+// A peer that knows nothing of pages sends its whole store at once. Accept
+// that up to a fixed size. A single learn request stays small.
+export function contextCount(a: Map<string, string>, key: string, limit: i64): boolean {
+    return raw(members(raw(a, "body")), key).startsWith("[") && whole(members(raw(a, "counts")), key) <= limit;
+}
+
+// Pages follow the stored order, which only ever grows at its end. A cursor is
+// the number of rows already read, personal rows first and company rows after.
+export function pageCursor(value: string): boolean {
+    return value !== "" && value.length < 10 && digits(value);
+}
+
+export function cursorRows(value: string): i64 {
+    if (const n = i64(value)) { return n; } else { return 0; }
+}
+
+export function contextPage(a: Map<string, string>): string {
+    const cursor = text(a, "cursor");
+    if (cursor !== "" && !pageCursor(cursor)) return invalidContext();
+    const total = whole(a, "total");
+    const start = cursorRows(cursor) < total ? cursorRows(cursor) : total;
+    const limit: i64 = whole(a, "limit") < 1000 ? whole(a, "limit") : 1000;
+    const sizes: i64[] = JSON.parse(raw(a, "sizes"));
+    let end = start;
+    let size: i64 = 0;
+    for (const n of sizes) {
+        // Peers accept about a megabyte. One entry always fits.
+        if (end - start >= limit || (end > start && size + n > 800000)) break;
+        size += n;
+        end += 1;
+    }
+    return object([pair("start", start.toString()), pair("end", end.toString()),
+        pair("next", end > start && end < total ? quote(end.toString()) : "null")]);
+}
+
+export function contextPlan(a: Map<string, string>): string {
+    const b = members(raw(a, "body"));
+    const q = members(raw(a, "query"));
+    const action = text(a, "action");
+    const sync = action === "sync";
+    const learn = action === "learn";
+    const read = action === "list" || action === "export";
+    const peer = yes(a, "peer");
+    const admin = globalContextAdmin(a);
+    if (action === "missing") return fault(404, "not_found");
+    if (peer && !sync) return fault(403, "forbidden");
+    if (b.has("scope") && q.has("scope") && raw(b, "scope") !== raw(q, "scope")) return invalidContext();
+    const scope = textOf(q.get("scope") ?? b.get("scope") ?? quote("user"));
+    if (!"global|user".split("|").includes(scope) && !(scope === "all" && (sync || read))) return invalidContext();
+    let company = scope !== "user" || action === "approve";
+    let personal = scope !== "global" && action !== "approve";
+    const shared = b.has("global_auto_learn") || b.has("peers") || b.has("peer_tokens");
+    const globalFields = b.has("global_entries") || b.has("global_clear_epoch") || b.has("global_cleared_at");
+    let implicitUser = false;
+    let userFields = b.has("clear_epoch") || b.has("cleared_at");
+    const snapshot = b.has("entries") || userFields || globalFields;
+    const push = sync && !peer && !snapshot;
+    const write = "learn|edit|forget|pin|approve".split("|").includes(action);
+    if (sync && globalFields) company = true;
+    if (sync || learn) {
+        for (const key of "entries|global_entries".split("|")) {
+            if (!b.has(key)) continue;
+            if (!contextCount(a, key, sync ? 20000 : 1000) || (learn && key === "global_entries")) return invalidContext();
+            const scopes = list(raw(b, key));
+            for (const found of scopes.all) {
+                if (found === "global") company = true;
+                else if (key === "entries" && sync) userFields = true;
+                else if (learn && scope === "user") implicitUser = true;
+            }
+        }
+        if (learn && b.has("entry")) {
+            if (text(members(raw(b, "entry")), "scope") === "global") company = true;
+            else if (scope === "user") implicitUser = true;
+        }
+        if (company) personal = sync && (scope === "all" || userFields);
+        if (learn && b.has("entry") && !raw(b, "entry").startsWith("{")) return invalidContext();
+        if (learn && !b.has("entry") && !b.has("content") && either(raw(b, "entries"), "[]") === "[]") return invalidContext();
+    }
+    if (!admin && !peer && !read && ((company && !push) || shared)) return fault(403, "forbidden");
+    // Never infer a company target for the personal rows of a mixed batch.
+    if (learn && company && (implicitUser || (scope === "user" && (q.has("scope") || b.has("scope")))))
+        return invalidContext();
+    if (action === "reserved") return fault(404, "not_found");
+    if (action === "clear" && text(b, "confirm") !== "CLEAR") return fault(400, "confirmation_required");
+    if (action === "approve" && list(raw(b, "ids")).all.length === 0) return invalidContext();
+    if (sync && ((peer && company) || b.has("org_id")) && text(b, "org_id") !== "default") return fault(403, "forbidden");
+    if (peer && personal && clean(text(b, "user_ref")) === "") return fault(400, "user_required");
+    for (const key of "explicit|required|auto_learn|global_auto_learn|disable_auto_learn".split("|")) {
+        if (!"|true|false".split("|").includes(raw(b, key))) return invalidContext();
+    }
+    for (const key of "revision|global_revision".split("|")) {
+        if (b.has(key) && !countOk(raw(b, key))) return invalidContext();
+    }
+    // An answer has pages only when the caller asks for them.
+    const paged = sync && b.has("page_size");
+    if (paged && (!countOk(raw(b, "page_size")) || whole(b, "page_size") < 1)) return invalidContext();
+    if (sync && b.has("cursor") && !(paged && pageCursor(text(b, "cursor")))) return invalidContext();
+    if (b.has("source_service") && !contextSource(text(b, "source_service"))) return invalidContext();
+    if (q.has("source_service") && !contextSource(text(q, "source_service"))) return invalidContext();
+    if (q.has("category") && !contextCategory(text(q, "category"))) return invalidContext();
+    if (q.has("pinned") && !"true|false".split("|").includes(text(q, "pinned"))) return invalidContext();
+    if (action === "export" && q.has("format") && !"json|markdown".split("|").includes(text(q, "format"))) return invalidContext();
+    // An empty /sync initiates a hub exchange. Members can pull approved
+    // company data but can never supply a company snapshot.
+    if (push && !b.has("scope") && !q.has("scope")) company = true;
+    return object([pair("scope", quote(company ? personal ? "all" : "global" : "user")),
+        pair("admin", flag(admin)), pair("personal", flag(personal)), pair("company", flag(company)),
+        pair("delegate", flag(peer && personal)), pair("push", flag(push || action === "clear")),
+        pair("replicate", flag(write)), pair("save_peers", flag(action === "settings" && (b.has("peers") || b.has("peer_tokens")))),
+        pair("show_entries", flag(read || sync || learn)), pair("page_size", paged ? raw(b, "page_size") : "0"),
+        pair("markdown", flag(action === "export" && text(q, "format") === "markdown"))]);
+}
+
+export function memoryClock(a: Map<string, string>): string {
+    const company = text(a, "scope") === "global";
+    const prefix = company ? "global_" : "";
+    const action = text(a, "action");
+    const b = members(raw(a, "body"));
+    const old = members(raw(a, "state"));
+    let epoch = whole(old, "clear_epoch");
+    let when = old.get("cleared_at") ?? "null";
+    let auto = old.get("auto_learn") ?? flag(!company);
+    let sweep = "";
+    if (action === "clear") {
+        epoch += 1;
+        if (!countOk(`${epoch}`)) return invalidContext();
+        when = raw(a, "now");
+        if (yes(b, "disable_auto_learn")) auto = "false";
+        sweep = "clear";
+    } else if (action === "sync") {
+        const field = prefix + "clear_epoch";
+        const incoming = whole(b, field);
+        const at = prefix + "cleared_at";
+        if (!countOk(b.get(field) ?? "0") || (incoming > 0 ? !contextUtc(text(b, at), raw(a, "time"))
+            : !nullish(raw(b, at)))) return invalidContext();
+        if (incoming > epoch || (incoming > 0 && incoming === epoch && whole(a, "time") > whole(a, "old_time"))) {
+            epoch = incoming;
+            when = raw(b, at);
+            sweep = "sweep";
+        }
+    } else if (action === "settings" && b.has(prefix + "auto_learn")) {
+        auto = raw(b, prefix + "auto_learn");
+    }
+    return object([pair("clear_epoch", `${epoch}`), pair("cleared_at", when), pair("auto_learn", auto),
+        pair("sweep", quote(sweep))]);
+}
+
+// One entry transition, shared by browser writes, research events and both
+// directions of sync. Construct from a whitelist, never spread client metadata.
+export function memoryWrite(a: Map<string, string>): string {
+    const action = text(a, "action");
+    const sync = action === "sync";
+    const learn = action === "learn" || action === "auto";
+    const clearing = action === "clear" || action === "sweep";
+    const scope = text(a, "scope");
+    const company = scope === "global";
+    const old = members(raw(a, "old"));
+    const found = old.has("id");
+    const item = members(raw(a, "item"));
+    const automatic = action === "auto" || (learn && (raw(a, "explicit") === "false" || text(item, "status") === "suggested"));
+    const epoch = whole(a, "epoch");
+    const current = whole(a, "old_time");
+    if (item.has("scope") && text(item, "scope") !== scope) return invalidContext();
+    if (item.has("status") && !(text(item, "status") === "approved" || (company && text(item, "status") === "suggested"))) return invalidContext();
+    if (item.has("clear_epoch") && !countOk(raw(item, "clear_epoch"))) return invalidContext();
+    if (item.has("source_service") && !contextSource(text(item, "source_service"))) return invalidContext();
+    for (const key of "active|pinned|required".split("|")) {
+        if (!"|true|false".split("|").includes(raw(item, key))) return invalidContext();
+    }
+    if (!company && (yes(item, "required") || yes(a, "required"))) return invalidContext();
+    if (learn && clean(text(item, "content")) === "") return invalidContext();
+    if (!learn && !sync && !found) return fault(404, "not_found");
+    if (action === "approve" && (!yes(old, "active") || text(old, "status") !== "suggested")) return "null";
+    if (clearing && (!yes(old, "active") || (action === "sweep" && liveAt(old, epoch, whole(a, "cleared"), current)))) return "null";
+
+    const edit = action === "edit";
+    const fields = new Map<string, string>();
+    if (!sync) {
+        fields.set("id", raw(a, "id"));
+        fields.set("source_service", a.get("service") ?? quote("pulse"));
+        fields.set("source_ref", quote(""));
+        fields.set("confidence", "1");
+        fields.set("category", quote("preference"));
+        for (const [name, value] of old) fields.set(name, value);
+        if (company && learn && a.has("required")) fields.set("required", raw(a, "required"));
+    }
+    for (const name of "id|category|content|source_service|source_ref|confidence|pinned|active|version|updated_at|required|status|clear_epoch".split("|")) {
+        const editable = "category|content|pinned|active|confidence|required".split("|").includes(name);
+        if (item.has(name) && (sync || (edit && editable) || (learn && (editable || "id|source_service|source_ref".split("|").includes(name)))
+            || (action === "pin" && name === "pinned"))) fields.set(name, raw(item, name));
+    }
+    if (found && !sync) fields.set("id", raw(old, "id"));
+    if (action === "auto") fields.set("source_service", quote("pulse"));
+    fields.set("scope", quote(scope));
+    if (company) {
+        fields.set("org_id", quote("default"));
+        if (!automatic) fields.set("updated_by", raw(a, "actor"));
+    }
+    if (sync) {
+        if (!contextEntry(fields, raw(a, "time"))) return invalidContext();
+        const active = liveAt(fields, epoch, whole(a, "cleared"), whole(a, "time"));
+        if (yes(fields, "active") && !active) fields.set("clear_epoch", raw(a, "epoch"));
+        fields.set("active", flag(active));
+    } else {
+        const active = !clearing && action !== "forget" && (learn || yes(fields, "active"));
+        fields.set("active", flag(active));
+        if (action === "pin" && !item.has("pinned")) fields.set("pinned", "true");
+        fields.set("version", `${whole(old, "version") + 1}`);
+        fields.set("updated_at", raw(a, "now"));
+        fields.set("clear_epoch", raw(a, "epoch"));
+        if (learn || action === "approve") fields.set("status", quote(company && automatic ? "suggested" : "approved"));
+        if (company && automatic) fields.set("required", "false");
+    }
+    fields.set("pinned", flag(yes(fields, "active") && yes(fields, "pinned")));
+    if (!fields.has("status")) fields.set("status", quote("approved"));
+    if (!fields.has("clear_epoch")) fields.set("clear_epoch", "0");
+    if (company && !fields.has("required")) fields.set("required", "false");
+    if (!sync && !contextEntry(fields, "0")) return invalidContext();
+    fields.set("content", quote(clean(text(fields, "content"))));
+    for (const key of "content|source_ref|id".split("|")) {
+        const value = text(fields, key);
+        const safe = redactContext(value, company);
+        if (safe !== value) {
+            if (action === "auto") return "null";
+            if (company || key === "id") return fault(400, "secret_detected");
+            fields.set(key, quote(safe));
+        }
+    }
+    if (automatic && (!yes(a, "enabled") || yes(a, "forgotten") || (found && (company || !yes(old, "active"))))) return "null";
+    if (sync && !contextNewer(old, fields, a)) return "null";
+    if (found) fields.set("id", raw(old, "id"));
+    const result: string[] = [];
+    for (const [name, value] of fields) {
+        if (company || name !== "required") result.push(pair(name, value));
+    }
+    return object(result);
+}
+
+// Rows of one batch never touch the same entry, so they need no fixed order.
+export function memoryWrites(a: Map<string, string>): string {
+    const rows = parts(raw(a, "rows"));
+    const output: string[] = [];
+    for (const row of rows.all) {
+        const facts = members(row);
+        for (const [name, value] of a) {
+            if (name !== "rows") facts.set(name, value);
+        }
+        const next = memoryWrite(facts);
+        if (failed(next)) return next;
+        output.push(next);
+    }
+    return array(output);
+}
+
+// Only a digest of a first observation survives. Repetition is tracked per
+// account, so one person's search never completes another's learning event.
+export function memoryEvent(a: Map<string, string>): string {
+    const repeated = text(a, "category") === "interest";
+    const enabled = yes(a, "personal") || yes(a, "company");
+    const safe = text(a, "content") === redactContext(text(a, "content"), false);
+    const record = enabled && safe && (!repeated || yes(a, "seen"));
+    return object([pair("observe", flag(enabled && safe && repeated && !yes(a, "seen"))),
+        pair("personal", flag(record && yes(a, "personal"))), pair("company", flag(record && yes(a, "company")))]);
+}
+
+export function memoryVisible(a: Map<string, string>): string {
+    const q = members(raw(a, "query"));
+    const action = text(a, "action");
+    const admin = yes(a, "admin");
+    const sync = action === "sync";
+    const suggest = yes(a, "peer") || (admin && (sync || (action === "list" && "1|true".split("|").includes(text(q, "include_suggested")))));
+    const inactive = sync || "1|true".split("|").includes(text(q, "include_inactive"));
+    const output: string[] = [];
+    const rows = parts(raw(a, "entries"));
+    const matches = list(raw(a, "matches"));
+    let i: u32 = 0;
+    for (const row of rows.all) {
+        const e = members(row);
+        const matched = matches.all[i] === "yes";
+        i += 1;
+        if ((!inactive && !yes(e, "active")) || (!suggest && text(e, "status") === "suggested")) continue;
+        if (!sync && (!matched || (q.has("category") && text(q, "category") !== text(e, "category"))
+            || (q.has("source_service") && text(q, "source_service") !== text(e, "source_service"))
+            || (q.has("pinned") && text(q, "pinned") !== raw(e, "pinned")))) continue;
+        const shown: string[] = [];
+        if (textOf(e.get("scope") ?? quote("user")) !== text(a, "scope")) return fault(503, "rulesUnavailable");
+        if (!e.has("scope")) shown.push(pair("scope", quote("user")));
+        if (!e.has("status")) shown.push(pair("status", quote("approved")));
+        if (!e.has("clear_epoch")) shown.push(pair("clear_epoch", "0"));
+        if (action === "prompt" && !e.has("required")) shown.push(pair("required", "false"));
+        for (const [key, value] of e) {
+            if (key === "updated_by" && !admin) continue;
+            const scrub = (action === "export" || action === "prompt") && "id|source_ref|content|updated_by".split("|").includes(key);
+            shown.push(pair(key, scrub ? quote(redactContext(textOf(value), text(e, "scope") === "global")) : value));
+        }
+        output.push(object(shown));
+    }
+    return array(output);
+}
+
+// Credentials live separately from both snapshots. The only public view of
+// them is a presence bit. A credential never follows a changed origin.
+export function memoryPeers(a: Map<string, string>): string {
+    const b = members(raw(a, "body"));
+    const urls = members(raw(b, "peers"));
+    const updates = members(raw(b, "peer_tokens"));
+    const saved = members(raw(a, "peers"));
+    const secrets = members(raw(a, "tokens"));
+    const parsed = members(raw(a, "urls"));
+    const names: string[] = "core|vibe|bots|pulse|command_center".split("|");
+    for (const field of "peers|peer_tokens".split("|")) {
+        if (b.has(field) && !raw(b, field).startsWith("{")) return invalidContext();
+    }
+    for (const [key, value] of urls) {
+        if (!names.includes(key.stripSuffix("_url")) || !key.endsWith("_url") || !isText(value)) return invalidContext();
+    }
+    for (const [key, value] of updates) {
+        if (!names.includes(key.stripSuffix("_token")) || !key.endsWith("_token") || !isText(value)) return invalidContext();
+    }
+    const issuer = clean(text(a, "issuer")).stripSuffix("/");
+    const peers: string[] = [];
+    const tokens: string[] = [];
+    const auth: string[] = [];
+    const calls: string[] = [];
+    for (const name of names) {
+        const key = name + "_url";
+        const token = name + "_token";
+        const previous = text(saved, key);
+        const address = urls.has(key) ? serviceOrigin(raw(urls, key), packed(raw(parsed, key))) : quote(previous);
+        if (failed(address)) return invalidContext();
+        const origin = textOf(address);
+        const changed = previous !== "" && origin !== previous;
+        const secret = updates.has(token) ? text(updates, token) : changed ? "" : text(secrets, token);
+        if (spaced(secret) || headerText(secret) !== secret || longer(secret, 4096)) return invalidContext();
+        // An SSO service credential is outbound only and bound to its issuer.
+        const issued = name === "core" && issuer !== "" && issuer === origin ? text(a, "issued") : "";
+        const bearer = issued !== "" ? issued : secret;
+        peers.push(pair(key, address));
+        auth.push(pair(name, flag(bearer !== "")));
+        if (secret !== "") tokens.push(pair(token, quote(secret)));
+        if (name !== "pulse" && origin !== "") {
+            const send = bearer !== "" && !spaced(bearer) && headerText(bearer) === bearer;
+            const headers = `{"Content-Type":"application/json","Authorization":${quote("Bearer " + bearer)}}`;
+            const url = quote(origin + memoryRoot() + "/sync");
+            const request = send ? `{"url":${url},"method":"POST","redirect":"manual","timeout":5000,"headers":${headers}}` : "null";
+            calls.push(`{"name":"${name}","request":${request}}`);
+        }
+    }
+    return `{"peers":${object(peers)},"tokens":${object(tokens)},"auth":${object(auth)},"calls":${array(calls)}}`;
+}
+
+export function memoryPeer(a: Map<string, string>): string {
+    const matches = list(raw(a, "matches"));
+    if (matches.all.length === 0) return quote("session");
+    if (text(a, "action") !== "memory.sync") return fault(401, "Sign in required");
+    const service = text(a, "source");
+    if (!contextSource(service) && service !== "") return invalidContext();
+    if (service !== "" && !matches.all.includes(service === "command-center" ? "command_center" : service))
+        return fault(403, "forbidden");
+    return quote("peer");
+}
+
+export function memoryIdentity(a: Map<string, string>): string {
+    if (yes(a, "delegate") && whole(a, "count") !== 1) return fault(400, "user_required");
+    const id = text(a, "id");
+    const ref = text(a, "sub");
+    return `{"id":${quote(id)},"ref":${quote(ref !== "" ? ref : id)},"actor":${quote(yes(a, "peer") ? "peer:" + text(a, "source") : id)}}`;
+}
+
+export function memorySnapshot(a: Map<string, string>): string {
+    const company = text(a, "scope") !== "user";
+    const personal = text(a, "scope") !== "global";
+    const user = members(raw(a, "user"));
+    const global = members(raw(a, "global"));
+    const out: string[] = [];
+    out.push(pair("source_service", quote("pulse")));
+    out.push(pair("scope", raw(a, "scope")));
+    out.push(pair("revision", personal ? raw(user, "revision") : raw(global, "revision")));
+    // Ask for pages in return. A peer that ignores this answers with everything.
+    out.push(pair("page_size", "1000"));
+    if (personal) {
+        out.push(pair("user_ref", raw(a, "ref")));
+        out.push(pair("entries", quote("entries")));
+        out.push(pair("clear_epoch", raw(user, "clear_epoch")));
+        out.push(pair("cleared_at", raw(user, "cleared_at")));
+    }
+    if (company) {
+        out.push(pair("org_id", quote("default")));
+        out.push(pair("global_entries", quote("global_entries")));
+        out.push(pair("global_clear_epoch", raw(global, "clear_epoch")));
+        out.push(pair("global_cleared_at", raw(global, "cleared_at")));
+    }
+    return object(out);
+}
+
+// Never merge another user's reply or extend a one-tier request to the
+// other tier. An old peer may acknowledge without returning a snapshot.
+export function memoryReply(a: Map<string, string>): string {
+    const b = members(raw(a, "body"));
+    const scope = text(a, "scope");
+    if (b.has("source_service") && !contextSource(text(b, "source_service"))) return invalidContext();
+    const personal = scope !== "global" && (b.has("entries") || b.has("clear_epoch"));
+    const company = scope !== "user" && (b.has("global_entries") || b.has("global_clear_epoch"));
+    const unsupported = scope !== "user" && ((!company && !list(raw(b, "capabilities")).all.includes("context_global"))
+        || list(raw(b, "unsupported_scopes")).all.includes("global"));
+    const same = text(b, "user_ref") === text(a, "ref");
+    const legacy = !b.has("user_ref") && !b.has("global_entries") && !b.has("org_id") && yes(a, "owner");
+    for (const field of "entries|global_entries".split("|")) {
+        if (b.has(field) && !contextCount(a, field, 20000)) return invalidContext();
+    }
+    // Every page after the first must move the cursor, so a peer cannot loop.
+    const next = text(b, "next_cursor");
+    const last = cursorRows(text(a, "cursor"));
+    if (!nullish(raw(b, "next_cursor")) && !(pageCursor(next) && cursorRows(next) > last)) return invalidContext();
+    const ok = yes(b, "ok") && (!personal || same || legacy)
+        && (!company || text(b, "org_id") === "default");
+    const more = whole(a, "left") > 0 || next !== "";
+    const within = whole(a, "round") < 100;
+    return object([pair("ok", flag(ok && (within || !more))), pair("unsupported", flag(ok && unsupported)),
+        pair("personal", flag(ok && personal)), pair("company", flag(ok && company && !unsupported)),
+        pair("again", flag(ok && more && within)), pair("cursor", quote(next))]);
+}
+
+// Lists stay with the host, which already checked them row by row. The answer
+// names the list for each field, so the size of a store never matters here.
+export function memoryResponse(a: Map<string, string>): string {
+    const action = text(a, "action");
+    const user = members(raw(a, "user"));
+    const global = members(raw(a, "global"));
+    const scope = text(a, "scope");
+    const sharing = scope === "global";
+    const meta: string[] = [];
+    meta.push(pair("ok", "true"));
+    meta.push(pair("api_version", quote("2026-12-22")));
+    meta.push(pair("service", quote("pulse")));
+    meta.push(pair("capabilities", texts("system_context|context_global|memory_clear|memory_export|memory_import|clear_epoch".split("|"))));
+    meta.push(pair("scope", quote(scope)));
+    meta.push(pair("can_edit_global", flag(yes(a, "admin"))));
+    meta.push(pair("revision", sharing ? raw(global, "revision") : raw(user, "revision")));
+    meta.push(pair("global_revision", raw(global, "revision")));
+    for (const name of "clear_epoch|cleared_at|auto_learn".split("|")) {
+        meta.push(pair(name, raw(user, name)));
+        meta.push(pair("global_" + name, raw(global, name)));
+    }
+    if (action === "list" || action === "settings") {
+        meta.push(pair("peers", raw(a, "peers")));
+        meta.push(pair("peer_auth", raw(a, "auth")));
+    }
+    if (action === "export" || action === "list" || action === "learn") meta.push(pair("entries", quote("entries")));
+    if (action === "learn" || action === "edit" || action === "forget" || action === "pin") {
+        meta.push(pair("entry", raw(a, "entry")));
+        if (action === "forget") meta.push(pair("forgotten", "true"));
+        if (action === "learn") meta.push(pair("learned", quote("changes")));
+    }
+    if (action === "approve") meta.push(pair("approved", quote("changes")));
+    if (action === "clear") meta.push(pair("cleared_count", raw(a, "changed")));
+    if (action === "sync") {
+        meta.push(pair("entries", quote("entries")));
+        meta.push(pair("next_cursor", raw(a, "next")));
+        meta.push(pair("merged_count", raw(a, "changed")));
+        if (!sharing) meta.push(pair("user_ref", raw(a, "ref")));
+        if (scope !== "user") {
+            meta.push(pair("org_id", quote("default")));
+            meta.push(pair("global_entries", quote("global_entries")));
+        }
+    }
+    if (action === "sync" || action === "clear") {
+        const reports = parts(raw(a, "results"));
+        const statuses: string[] = [];
+        let unsupported = false;
+        for (const row of reports.all) {
+            const result = members(row);
+            statuses.push(pair(text(result, "peer"), row));
+            if (yes(result, "unsupported")) unsupported = true;
+        }
+        meta.push(pair("results", raw(a, "results")));
+        meta.push(pair("peer_status", object(statuses)));
+        meta.push(pair("unsupported_scopes", unsupported ? "[\"global\"]" : "[]"));
+    }
+    return object(meta);
+}
+
+// The export renderer receives only visible, redacted entries. Its titles
+// come from the signed-in user's locale, while categories retain API values.
+export function memoryMarkdown(a: Map<string, string>): string {
+    const lines: string[] = [];
+    const rows = parts(raw(a, "entries"));
+    if (rows.all.length > 0 && yes(a, "first")) lines.push("## " + text(a, "title") + "\n");
+    for (const row of rows.all) {
+        const e = members(row);
+        lines.push("- [" + text(e, "category") + "] " + text(e, "content"));
+    }
+    return quote(lines.join("\n"));
+}
+
+export function memoryOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "memory.category" => quote(textOf(a.get("category") ?? quote("preference"))),
+        "memory.peers" => memoryPeers(a),
+        "memory.peer" => memoryPeer(a),
+        "memory.identity" => memoryIdentity(a),
+        "memory.snapshot" => memorySnapshot(a),
+        "memory.reply" => memoryReply(a),
+        "memory.response" => memoryResponse(a),
+        "memory.markdown" => memoryMarkdown(a),
+        "memory.plan" => contextPlan(a),
+        "memory.clock" => memoryClock(a),
+        "memory.write" => memoryWrites(a),
+        "memory.rows" => contextRows(a),
+        "memory.page" => contextPage(a),
+        "memory.event" => memoryEvent(a),
+        "memory.visible" => memoryVisible(a),
+        "memory.topic" => quote(contextTopic(text(a, "category"), text(a, "words"))),
+        _ => ""
+    };
+}

@@ -65,6 +65,16 @@ Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Adm
 3. Run `npm run deploy` to apply migration v1 and deploy. Assign your domain as the Worker custom domain. Protect all entry points during owner setup, including any workers.dev URL.
 4. Check `GET /api/health`, finish setup, and review Settings. Run a sample research request and import to verify connectivity.
 
+## System Context
+
+Pulse keeps personal memory under the signed-in account and company memory under the installation. Personal learning starts enabled. Company learning starts disabled. An owner can enable company suggestions and approve them through the [System Context API](../spec/service.blastospec). Use `GET /api/context/system?scope=all` to see both tiers. The context API uses version `2026-12-22`.
+
+For research and Vibe handoffs, Pulse sends memory only to the service origins that the deployment sets in `CORE_URL` and `VIBE_URL`. Nobody can redirect a teammate's memory from Settings.
+
+To connect the Core hub, an owner sets `peers.core_url` and `peer_tokens.core_token` through `PUT /api/context/system/settings`. Configure Core's Pulse peer credential to match. Use trusted HTTPS origins. Pulse sends changes and scoped clears to configured peers. A signed-in user can exchange snapshots with `POST /api/context/system/sync` and an empty JSON object. Check `peer_status` for failed delivery and `unsupported_scopes` for older peers. An empty token string removes the saved credential. Changing an existing peer origin invalidates its credential.
+
+With shared sign-in, personal sync uses the Core subject. For local accounts it uses the Pulse user ID. If Core issued a service token for sync, store it as the optional deployment secret `CORE_CONTEXT_SERVICE_TOKEN`. It takes precedence for outgoing requests only when the configured Core peer origin matches `CORE_SSO_URL`. Keep peer credentials separate from browser sessions, research credentials and the SSO client secret.
+
 ## Optional Cloudflare Turnstile
 
 Leave `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` unset to keep browser forms working without a bot check. Set both to protect `#auth` login, register, setup and password reset, plus `#waitlist`. Store the secret with `npx wrangler secret put TURNSTILE_SECRET_KEY` on Workers, or in `.env` on a self-hosted server. Never commit the secret.

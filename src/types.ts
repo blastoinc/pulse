@@ -20,6 +20,8 @@ export interface Config {
   CORE_SSO_URL?: string;
   CORE_SSO_CLIENT_ID?: string;
   CORE_SSO_CLIENT_SECRET?: string;
+  /** Optional Core-issued sync credential, only for the configured SSO origin. */
+  CORE_CONTEXT_SERVICE_TOKEN?: string;
   /** Optional service binding for server requests to CORE_SSO_URL. */
   CORE?: Fetcher;
   VIBE_URL?: string;

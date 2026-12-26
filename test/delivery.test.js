@@ -119,9 +119,9 @@ test("bootstrap answers like the separate requests and needs the same sign-in", 
   const { call, token } = await fixture();
   await call("research/runs", { token, data: research }, 201);
   const start = await call("bootstrap", { token });
-  const [me, { switcher }, { runs }] = await Promise.all(
+  const [me, { switcher }, { runs, prefill }] = await Promise.all(
     ["auth/me", "app-switcher", "research/runs"].map(path => call(path, { token })));
-  assert.deepEqual(start, { ...me, switcher, runs });
+  assert.deepEqual(start, { ...me, switcher, runs, prefill });
   assert.equal(start.runs.length, 1);
   const { token: second } = await call("auth/register", { data: { ...owner, email: "other@example.org", invite_code: "TEST" } });
   assert.deepEqual((await call("bootstrap", { token: second })).runs, []);
@@ -203,7 +203,10 @@ test("views opened before appear at once, refresh and never outlive the session"
   assert.doesNotMatch(page.main(), new RegExp(run.id));
   assert.ok(page.main().includes(translate("en", "loading")));
   held.release();
-  await second;
+  // The session still belongs to the first account, so its research never reaches the second one.
+  await assert.rejects(second, { message: translate("en", "Sign in required") });
+  assert.match(page.main(), /id="auth"/);
+  assert.doesNotMatch(page.main(), new RegExp(run.id));
 });
 
 test("a stress test that ends during a refresh is not replaced by the older list", async () => {

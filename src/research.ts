@@ -21,10 +21,11 @@ export const section = object({
   id: str, label: str, type: oneOf("dropdown", "checkboxes"), options: list(str), defaults: list(str), custom_notes: str,
 });
 const decisions = { selections: mapOf(list(str)), notes: mapOf(str) };
+export const researchFields = { industry: str, persona: str, workflow: str, lenses: list(str), model: str, ...decisions };
 const points = object({
   pain_severity: num, frequency: num, willingness_to_pay: num, market_gap: num, build_feasibility: num, pulse_score: num,
 });
-const citation = object({
+export const citation = object({
   source: oneOf("hacker_news", "reddit", "github", "app_store"),
   title: str, snippet: str, author: str, timestamp: str, url: str, score: nullable(num),
 });
@@ -34,9 +35,7 @@ const project = object({
 });
 const vars = mapOf(copy);
 
-const researchShape = object({
-  industry: str, persona: str, workflow: str, lenses: list(str), model: str, ...decisions,
-});
+const researchShape = object(researchFields);
 export function input(b: Body): ResearchInput {
   return ask("research.input", b, researchShape);
 }
@@ -129,6 +128,7 @@ export function bundle(
   worksheets: PlanningWorksheet[],
   research?: ResearchInput,
   lang: Language = "en",
+  context = "",
 ): VibeHandoffBundle {
   return {
     api_version: "1",
@@ -136,6 +136,7 @@ export function bundle(
     markdown: [
       render(lang, ask("research.brief", o, copy)),
       ...worksheets.map((w) => markdown(w, lang)),
+      ...(context ? [context] : []),
     ].join("\n\n"),
   };
 }
@@ -148,7 +149,7 @@ export function researchRun(
     citations, feed_notes,
   }, object({
     id: str, workspace_id: str, created_at: num, source: oneOf("offline", "core"), opportunity_ids: list(str),
-    prompts: list(section), industry: str, persona: str, workflow: str, lenses: list(str), model: str, ...decisions,
+    prompts: list(section), ...researchFields,
     citations: maybe(list(citation)), feed_notes: maybe(list(object({
       source: oneOf("hacker_news", "reddit", "github", "app_store"),
       kind: oneOf("timeout", "limited", "tooLarge", "failed", "empty"), text: str,

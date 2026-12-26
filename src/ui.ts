@@ -208,6 +208,7 @@ const appScript = String.raw`
         $("#logout").hidden = false;
         switcher.reset(account, start?.switcher);
         runs = start?.runs ?? null;
+        prefill = start?.prefill ?? {};
         if (pendingLanguage) {
           await saveLanguage();
           pendingLanguage = null;
@@ -359,6 +360,7 @@ const appScript = String.raw`
       let user,
         opps = [],
         runs = null,
+        prefill = {},
         sheets = [],
         views = 0,
         changes = 0,
@@ -396,7 +398,8 @@ const appScript = String.raw`
           headers: {
             "Accept-Language": lang,
             "Content-Type": "application/json",
-            ...(user && (path === "help/ask" || path === "settings" || path === "profile/theme" || path.startsWith("trust/"))
+            ...(user && (path === "help/ask" || path === "settings" || path === "profile/theme" || path.startsWith("trust/")
+              || /^(research|opportunities|worksheets|context)\b/.test(path))
               ? { "X-Pulse-User": user.id } : {}),
           },
           body: data ? JSON.stringify(data) : undefined,
@@ -454,6 +457,7 @@ const appScript = String.raw`
         BlastoUI.closeNavSheet();
         switcher.reset();
         user = runs = null;
+        prefill = {};
         opps = [];
         sheets = [];
         views++;
@@ -762,10 +766,10 @@ const appScript = String.raw`
             (canEdit() ? '<form id="run"><h2>' +
             t("newRun") +
             '</h2><div class="fields">' +
-            field(t("industry"), "industry", t("health")) +
-            field(t("persona"), "persona", t("manager")) +
+            field(t("industry"), "industry", t("health"), "text", prefill.industry) +
+            field(t("persona"), "persona", t("manager"), "text", prefill.persona) +
             "</div>" +
-            longField(t("workflow"), "workflow", t("referrals")) +
+            longField(t("workflow"), "workflow", t("referrals"), prefill.workflow) +
             "<hr><h2>" +
             t("questions") +
             "</h2>" +
@@ -779,11 +783,17 @@ const appScript = String.raw`
             '</h2><div id="recentRuns">' + recentRuns() +
             "</div></aside></div>";
           if (fresh) return;
-          const latest = (await api("research/runs")).runs;
+          const latest = await api("research/runs");
           if (left()) return;
-          const same = JSON.stringify(latest) === JSON.stringify(runs);
-          runs = latest;
+          const same = JSON.stringify(latest.runs) === JSON.stringify(runs);
+          runs = latest.runs;
           if (!same) $("#recentRuns").innerHTML = recentRuns();
+          // New suggestions never replace what is already typed.
+          for (const name of ["industry", "persona", "workflow"]) {
+            const input = $("#run [name=" + name + "]"), next = latest.prefill?.[name] ?? "";
+            if (input && input.value === (prefill[name] ?? "")) input.value = next;
+          }
+          prefill = latest.prefill ?? {};
           return;
         }
         if (tab === 1) {

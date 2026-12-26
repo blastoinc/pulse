@@ -21,7 +21,7 @@ export function articles(language: Language) {
 }
 
 // Blasto has no Unicode tables, so the host lowercases words and removes accents.
-const fold = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "")
+export const fold = (text: string) => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "")
   .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 export function tokens(text: string) {

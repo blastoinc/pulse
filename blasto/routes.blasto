@@ -1,13 +1,15 @@
+import { memoryRoot, systemContextRoute } from "./memory.blasto";
 import {
     Items, copy, failed, fault, flag, joined, list, members, merge, nullish, object, packed, pair, quote, raw, text, textOf, whole, yes,
     texts,
 } from "./json.blasto";
 import { vibeFailed } from "./client.blasto";
-import { clean, longer, required } from "./text.blasto";
+import { clean, longer, required, uriDecoded } from "./text.blasto";
 import { lensNames, promptList } from "./research.blasto";
 import { pageCsp } from "./turnstile.blasto";
 
 export function route(path: string): string {
+    if (path === memoryRoot() || path.startsWith(memoryRoot() + "/")) return "memory";
     if (path === "/api/waitlist" || path === "/api/v1/waitlist") return "waitlist";
     if (path.startsWith("/api/migrations/") || path.startsWith("/api/recovery/")) return "system";
     if (path.startsWith("/api/trust/")) return "trust";
@@ -144,6 +146,7 @@ export function themePath(): string {
 export function actionFor(method: string, path: string, kind: string, at: Place): string {
     const get = method === "GET";
     const post = method === "POST";
+    if (kind === "memory") return "memory." + systemContextRoute(method, path);
     if (kind === "waitlist" && method === "OPTIONS") return "preflight";
     if (get && path.startsWith("/repo-icons/")) return "icon";
     if (get && path.startsWith("/assets/")) return "asset";
@@ -190,7 +193,8 @@ export function dispatch(a: Map<string, string>): string {
     const action = actionFor(method, path, kind, at);
     const reads = method === "GET";
     const target: Target = {
-        kind: kind, action: action, key: at.key, sub: at.sub,
+        kind: kind, action: action,
+        key: kind === "memory" ? uriDecoded(path.stripPrefix(memoryRoot() + "/").stripSuffix("/pin")) : at.key, sub: at.sub,
         body: ["POST", "PATCH", "PUT"].includes(method) && !action.startsWith("sso."),
         // Remote Core controls must remain reachable during local recovery.
         write: !reads && !["system", "trust", "session"].includes(kind) && path !== themePath(),
@@ -211,7 +215,7 @@ export function admit(a: Map<string, string>): string {
 
 export function bodyCheck(a: Map<string, string>): string {
     // Allow JSON escaping of 24 full messages and the page context.
-    const limit: i64 = text(a, "kind") === "help" ? 610000 : 64000;
+    const limit: i64 = text(a, "action") === "memory.sync" ? 4000000 : text(a, "kind") === "memory" ? 1000000 : text(a, "kind") === "help" ? 610000 : 64000;
     if (whole(a, "length") > limit) return fault(413, "Request too large");
     if (!yes(a, "valid")) return fault(400, "Invalid JSON");
     return whole(a, "fields") > 1000 ? fault(413, "Request too large") : "true";
@@ -226,13 +230,14 @@ export function gate(a: Map<string, string>): string {
     const sso = yes(a, "sso");
     const system = kind === "system";
     if (id === "") {
-        if (system) return fault(401, "Sign in required");
+        if (system || kind === "memory") return fault(401, "Sign in required");
         return `{"signed":false,"setup_required":${!sso && nullish(raw(a, "owner"))}}`;
     }
     const theme = action.startsWith("theme.");
     // A different tab may have replaced the session cookie since sign-in.
     const expected = text(a, "expected");
-    if (expected !== "" && expected !== id && (theme || ["trust", "switcher", "help", "settings"].includes(kind)))
+    const personalized = action.startsWith("run") || action.startsWith("opp") || action.startsWith("sheet");
+    if (expected !== "" && expected !== id && (theme || personalized || "trust switcher help settings memory".split(" ").includes(kind)))
         return fault(401, "Sign in required");
     if (action === "switcher" || action === "bootstrap") {
         const session = packed(raw(a, "session"));
@@ -242,7 +247,8 @@ export function gate(a: Map<string, string>): string {
     }
     // Viewers may read, ask Help and choose their own language and theme. So may unknown roles.
     if (!["owner", "member"].includes(text(user, "role")) && !yes(a, "reads")) {
-        let personal = theme || kind === "help";
+        // The memory plan limits a viewer to personal writes.
+        let personal = theme || kind === "help" || (kind === "memory" && text(user, "role") === "viewer");
         if (kind === "settings") {
             if (const fields: string[] = JSON.parse(raw(a, "fields"))) {
                 personal = fields.every(k => k === "preferred_language" || k === "locale");
@@ -316,6 +322,10 @@ export function problem(a: Map<string, string>): string {
                 source === "signup" ? code : pair("error", copy(message))]))]);
     }
     const said = pair("error", problemCopy(message));
+    if (kind === "memory") {
+        return object([pair("status", `${status}`), pair("body", object([pair("ok", "false"),
+            pair("api_version", quote("2026-12-22")), pair("code", quote(message)), said]))]);
+    }
     if (source === "trust" || (kind === "trust" && known && status === 400)) {
         const named = source === "trust" ? raw(a, "code") : quote("invalid_request");
         return object([pair("status", `${status}`), pair("body", object([pair("ok", "false"), pair("code", named), said]))]);
@@ -346,13 +356,16 @@ export function capabilitiesView(extra: Items): string {
     const flags = members(features());
     for (const [name, item] of flags) all.push(pair(name, item));
     all.push(pair("external_feeds", "true"));
+    for (const name of "system_context context_global memory_clear memory_export clear_epoch".split(" "))
+        all.push(pair(name, "true"));
+    all.push(pair("memory_import", "false"));
     for (const name of extra.all) all.push(pair(name, "true"));
     return object([pair("service", quote("blasto-pulse")), pair("capabilities", object(all))]);
 }
 
 /// The parts of the first answer for a signed-in page, in order. src/app.ts reads each part from storage.
 export function bootstrapView(): string {
-    return texts(["user", "locale", "switcher", "runs"]);
+    return texts(["user", "locale", "switcher", "runs", "prefill"]);
 }
 
 export function pageView(a: Map<string, string>): string {
