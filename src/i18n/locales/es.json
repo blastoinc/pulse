@@ -156,6 +156,7 @@
   "closeMenu": "Cerrar menú",
   "pages": "Páginas",
   "leaveUnsaved": "Tiene cambios sin guardar. ¿Desea salir sin guardarlos?",
+  "leaveWithoutSaving": "Salir sin guardar",
   "saving": "Guardando…",
   "submitting": "Un momento…",
   "sending": "Enviando…",

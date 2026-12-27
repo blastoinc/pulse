@@ -610,8 +610,11 @@ const appScript = String.raw`
       }
       if (typeof window !== "undefined") {
         window.addEventListener("hashchange", () => {
-          const target = helpTarget();
-          if (user && target && mayLeave()) return page(3, target).catch(report);
+          if (user && helpTarget()) return ifMayLeave(() => {
+            // The address may have changed again while the question was open.
+            const target = helpTarget();
+            if (user && target) return page(3, target).catch(report);
+          });
         });
       }
       function navigateHelp(view, article) {
@@ -1080,7 +1083,18 @@ const appScript = String.raw`
         if (!user && authMode) return showLoginError(e);
         notice(errorText(e), "error");
       }
-      const mayLeave = () => !BlastoUI.hasUnsavedChanges() || confirm(t("leaveUnsaved"));
+      let asking = false;
+      /** Runs leave at once, or only after the person agrees to lose unsaved changes. Asks one question at a time. */
+      async function ifMayLeave(leave) {
+        if (asking) return;
+        if (BlastoUI.hasUnsavedChanges()) {
+          asking = true;
+          try {
+            if (!await BlastoUI.confirmDialog(t("leaveUnsaved"), { danger: true, confirmLabel: t("leaveWithoutSaving") })) return;
+          } finally { asking = false; }
+        }
+        return leave();
+      }
       // These only change what is on screen. The new view is the feedback.
       const navigation = ["tab", "auth", "help", "citation", "review", "clearChat"];
       const leaving = ["tab", "help", "citation", "review", "logout"];
@@ -1250,12 +1264,14 @@ const appScript = String.raw`
         const button = e.target.closest("[data-action]");
         if (!button) return;
         const data = { ...button.dataset }, { action } = data;
-        if (leaving.includes(action) && !mayLeave()) return;
-        if (!navigation.includes(action)) return act(button, action, () => click(data));
-        button.disabled = true;
-        click(data)
-          .catch(report)
-          .finally(() => (button.disabled = false));
+        const run = () => {
+          if (!navigation.includes(action)) return act(button, action, () => click(data));
+          button.disabled = true;
+          return click(data)
+            .catch(report)
+            .finally(() => (button.disabled = false));
+        };
+        return leaving.includes(action) ? ifMayLeave(run) : run();
       };
       const keepsEdits = (form) => canEdit() && ["settings", "plan"].includes(form?.id);
       document.oninput = (e) => {
