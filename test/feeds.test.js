@@ -11,6 +11,7 @@ globalThis.fetch = async (url, init) => {
   } catch {}
   return nativeFetch(url, init);
 };
+const { translate } = await import("../src/i18n/catalog.ts");
 const { collectFeeds } = await import("../src/feeds.ts");
 const { ask, bool, dict, list, nullable, num, object, oneOf, pack, str } = await import("../src/blasto-runtime.ts");
 
@@ -673,7 +674,9 @@ test("language change restores dirty settings and worksheet forms", async () => 
     marked.push({ id: form?.id, state });
     unsaved = state === true || state === "dirty" || state === "saving" || state === "error";
   };
-  context.confirm = () => false;
+  const asked = [];
+  let leave = false;
+  context.BlastoUI.confirmDialog = async (message, options) => { asked.push([message, options.danger, options.confirmLabel]); return leave; };
   await elements["#language"].onchange({ target: { value: "es" } });
   assert.equal(marked.some((item) => item.id === "settings" && item.state === true), true);
   assert.equal(unsaved, true);
@@ -681,6 +684,13 @@ test("language change restores dirty settings and worksheet forms", async () => 
     target: { closest: () => ({ dataset: { action: "tab", key: "1" }, disabled: false }) },
   });
   assert.match(elements.main.innerHTML, /id="settings"/);
+  assert.deepEqual(asked, [[translate("es", "leaveUnsaved"), true, translate("es", "leaveWithoutSaving")]]);
+  leave = true;
+  await context.document.onclick({
+    target: { closest: () => ({ dataset: { action: "tab", key: "1" }, disabled: false }) },
+  });
+  assert.equal(asked.length, 2);
+  assert.doesNotMatch(elements.main.innerHTML, /id="settings"/);
   await context.page(1, o.id);
   assert.match(elements.main.innerHTML, /id="plan"/);
 });
