@@ -183,14 +183,14 @@ test("views opened before appear at once, refresh and never outlive the session"
   assert.ok(elements["#cards"].innerHTML.includes(translate("en", "noMatches")));
   elements["[name=search]"].value = "";
 
-  // A project shows its card while the worksheet loads.
+  // The worksheet list appears from memory while the current answer loads.
+  await context.click({ action: "worksheet", key: o.id });
+  assert.match(page.main(), /id="plan"/);
   held = gate();
-  pending = context.page(1, o.id);
-  assert.match(page.main(), /id="opportunity"/);
-  assert.doesNotMatch(page.main(), /id="plan"/);
+  pending = context.page(4);
+  assert.match(page.main(), /data-action="openWorksheet"/);
   held.release();
   await pending;
-  assert.match(page.main(), /id="plan"/);
 
   // A late answer must not draw over the sign-in card or refill the memory.
   held = gate();
@@ -240,4 +240,42 @@ test("a start that fails says why, and signing out stays quiet", async () => {
   const guest = await start(() => Response.json({ error: "Sign in required" }, { status: 401 }));
   assert.match(guest.main(), /id="auth" data-mode="login"/);
   assert.ok(!guest.elements["#loginAlert"].innerHTML);
+});
+
+test("worksheets have their own page in the menu", async () => {
+  const { app, call, token } = await fixture();
+  const { opportunities: [o, second] } = await call("research/runs", { token, data: research }, 201);
+  const page = await open(app, token), { context, elements } = page;
+  assert.match(elements.nav.innerHTML, /data-key="1".*data-key="4".*data-key="2"/);
+  await context.page(4);
+  assert.ok(page.main().includes(translate("en", "open")));
+
+  // Adding a worksheet opens it there, without the full opportunity above it.
+  await context.page(1);
+  assert.ok(!page.requests.includes("POST /api/worksheets"));
+  await context.click({ action: "worksheet", key: o.id });
+  const { worksheets: [w] } = await call("worksheets", { token });
+  assert.equal(w.opportunity_id, o.id);
+  assert.match(elements.nav.innerHTML, /data-key="4" aria-current="page"/);
+  assert.equal(elements["#pageTitle"].textContent, translate("en", "worksheets"));
+  assert.match(page.main(), new RegExp('<form id="plan" data-key="' + w.id));
+  assert.doesNotMatch(page.main(), /<details class="card" open|data-action="worksheet"/);
+
+  // The same project keeps one worksheet, and the list opens each of them.
+  await context.page(1);
+  await context.click({ action: "worksheet", key: o.id });
+  await context.page(1);
+  await context.click({ action: "worksheet", key: second.id });
+  assert.equal((await call("worksheets", { token })).worksheets.length, 2);
+  await context.page(4);
+  assert.equal(page.main().match(/data-action="openWorksheet"/g).length, 2);
+  await context.click({ action: "openWorksheet", key: w.id });
+  assert.match(page.main(), new RegExp('<form id="plan" data-key="' + w.id));
+
+  // Leaving while a worksheet opens keeps the newer view.
+  await context.page(1);
+  const pending = context.click({ action: "worksheet", key: o.id });
+  await context.page(0);
+  await pending;
+  assert.match(page.main(), /id="run"/);
 });

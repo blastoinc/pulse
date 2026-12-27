@@ -202,7 +202,7 @@
       "cache": {"current_hash": "public, max-age=31536000, immutable", "other_or_missing_hash": "public, max-age=300", "unknown_name": "no-store", "validator": "ETag"},
       "api": "no-store",
       "start": "One GET /api/bootstrap fills the first view and the app menu. The theme comes from Core separately, so a slow Core never delays the view.",
-      "views": "page loads independent parts side by side. Discover draws its form at once. Opportunities and project cards seen before appear from memory while the current answer loads. auth clears that memory, and views discards late answers."
+      "views": "page loads independent parts side by side. Discover draws its form at once. Opportunities and the worksheet list seen before appear from memory while the current answer loads. Worksheets is its own page in the menu, after Opportunities. Worksheet on an opportunity card finds or creates that project's worksheet and opens it there. auth clears that memory, and views discards late answers."
     },
     "tests": ["test/delivery.test.js", "test/adapter.js", "test/theme.test.js", "test/pulse.test.js", "test/sso.test.js", "test/migrations.test.js", "test/database.test.js", "test/runtime.test.js", "test/switcher-browser.test.js", "test/markdown.test.js"],
     "long_text": "Workflow, clarifying notes and Help questions use multi-line textarea inputs with vertical resize. Industry, persona, names, emails, dates and search stay single-line inputs.",
@@ -1017,7 +1017,7 @@
         "keywords"
       ],
       "snapshot": "blasto/help.blasto holds the release stamp and article IDs. src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json. The Help reader renders article bodies as escaped Markdown.",
-      "app_version": "2026-12-26.1"
+      "app_version": "2026-12-27.1"
     },
     {
       "method": "POST",

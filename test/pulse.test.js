@@ -645,7 +645,7 @@ test("embedded UI renders Discover and Opportunities and creates a worksheet", a
         elements["#cards"].innerHTML,
         lang === "es" ? /Enviar a Vibe/ : /Send to Vibe/,
       );
-      await context.page(1, o.id);
+      await context.click({ action: "worksheet", key: o.id });
       assert.match(
         elements.main.innerHTML,
         lang === "es" ? /Exportar Markdown/ : /Export Markdown/,
