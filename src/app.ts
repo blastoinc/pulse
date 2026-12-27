@@ -454,7 +454,7 @@ export class PulseApp {
         try {
           const result = await this.client.send(
             bundle(o, sheets(), run && recorded({ ...run }), lang, context), settings,
-            { id: u.id, email: u.email, name: u.name },
+            { id: u.id, email: u.email, name: u.name, core_sub: u.core_sub },
           );
           await remember(db, env, u, "send", o.id, o, { run: o.run_id });
           return json(result);

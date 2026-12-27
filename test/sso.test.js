@@ -387,6 +387,30 @@ test("existing accounts keep their work and links never move between Core users"
   assert.equal((await post("login", { ...account, email: "ana.new@example.org" })).status, 200);
 });
 
+test("Send to Vibe names a linked account by its Core user ID", async (t) => {
+  const { call, signIn, serve, state } = fixture(t, {
+    role: "admin", env: { VIBE_URL: "https://vibe.blasto.dev", VIBE_API_TOKEN: "vibe-secret" },
+  });
+  const imports = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (!String(url).startsWith("https://vibe.blasto.dev/")) return serve(url, init);
+    imports.push(new Headers(init.headers));
+    return Response.json({ ok: true }, { status: 201 });
+  });
+  // Without an email in Core, Pulse makes up an address that Vibe does not know.
+  for (const email of ["ana@example.org", undefined]) {
+    state.user.email = email;
+    const cookie = await signIn();
+    const { user } = await call("auth/me", { cookie });
+    const { opportunity } = await call("opportunities",
+      { cookie, data: { title: "Delay logs", problem: "Too many calls" } }, 201);
+    assert.equal((await call("opportunities/" + opportunity.id + "/send-to-vibe", { cookie, data: {} })).sent, true);
+    assert.equal(imports.at(-1).get("x-blasto-user-id"), state.user.sub);
+    assert.notEqual(user.id, state.user.sub);
+    assert.equal(imports.at(-1).get("x-blasto-user-email"), user.email);
+  }
+});
+
 test("server requests prefer the Core service binding", async (t) => {
   let bound = 0, serve;
   const CORE = { async fetch(request) {

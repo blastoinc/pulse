@@ -36,7 +36,7 @@ const request = object({
   url: str, method: oneOf("GET", "POST"), timeout: num, redirect: oneOf("error", "manual"), headers: mapOf(str),
 });
 /** The person that a Vibe import belongs to. */
-export type Sender = Pick<User, "id" | "email" | "name">;
+export type Sender = Pick<User, "id" | "email" | "name" | "core_sub">;
 
 /** Send one request to a Blasto service. With home set, the token only goes to that origin. A sender marks a Vibe import. */
 export async function serviceRequest(
