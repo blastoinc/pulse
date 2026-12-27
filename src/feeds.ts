@@ -2,6 +2,7 @@ import {
   ask, bool, list, mapOf, nullable, num, object, oneOf, pack, str, urlFacts,
 } from "./blasto-runtime.ts";
 import { RulesFailure } from "./failure.ts";
+import { fold } from "./help.ts";
 import { render } from "./i18n/catalog.ts";
 import type { Language } from "./i18n/languages.ts";
 import type { FeedNote, PublicCitation, ResearchInput, Settings } from "./types.ts";
@@ -83,10 +84,14 @@ function parseReply(reply: { source: string; status: number; body: string; error
   return ask("feeds.parse", reply, parsed);
 }
 
-/** Fetch opted-in public feeds. Returns immediately with no network when the workspace has not opted in. */
+/** What the research is about, for the rules that match sources to topics. */
+export const topicOf = (r: ResearchInput) => fold([r.industry, r.persona, r.workflow].join(" "));
+
+/** Fetch the public feeds that suit the research topic. */
 export async function collectFeeds(settings: Settings, input: ResearchInput, lang: Language) {
   const planned = ask("feeds.plan", {
     settings: pack(settings), industry: input.industry, persona: input.persona, workflow: input.workflow,
+    topic: topicOf(input),
   }, plan);
   if (!planned.fetch || planned.requests.length === 0)
     return { items: [] as PublicCitation[], notes: [] as FeedNote[] };

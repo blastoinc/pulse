@@ -16,13 +16,15 @@ const { collectFeeds } = await import("../src/feeds.ts");
 const { ask, bool, dict, list, nullable, num, object, oneOf, pack, str } = await import("../src/blasto-runtime.ts");
 
 const owner = { email: "owner@example.org", password: "correct horse" };
+// Software research in healthcare suits Hacker News, Reddit and App Store reviews.
 const research = {
-  industry: "Healthcare",
+  industry: "Healthcare software",
   persona: "Clinic manager",
   workflow: "Referrals",
   selections: { buyer: "Founder" },
   notes: { buyer: "Small practices" },
 };
+const developerResearch = { ...research, industry: "Software", persona: "DevOps engineer", workflow: "CI pipelines" };
 const hnHit = {
   hits: [{
     title: "Clinic referrals stall",
@@ -107,7 +109,7 @@ test("default settings keep public feeds on", async () => {
   assert.equal(caps.capabilities.external_feeds, true);
 });
 
-test("research reads every public source by default", async (t) => {
+test("research reads the public sources that suit the topic", async (t) => {
   const { call, setup } = fixture({ CORE_URL: "https://core.blasto.dev", CORE_API_TOKEN: "secret" });
   const token = await setup();
   const calls = [];
@@ -119,9 +121,39 @@ test("research reads every public source by default", async (t) => {
   const live = await call("research/runs", research, token, 201);
   assert.equal(live.run.source, "core");
   assert.deepEqual([...new Set(feedHosts(calls))].sort(), [
-    "api.github.com", "hn.algolia.com", "itunes.apple.com", "www.reddit.com",
+    "hn.algolia.com", "itunes.apple.com", "www.reddit.com",
   ]);
   assert.equal(calls.some(([url]) => url === "https://core.blasto.dev/api/v1/ai/route"), true);
+});
+
+test("each source is used only when it suits the research topic", async (t) => {
+  const { call, setup } = fixture();
+  const token = await setup();
+  let calls = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    calls.push([String(url)]);
+    const host = hostOf(url);
+    if (host === "api.github.com") return Response.json(githubHit);
+    if (host === "itunes.apple.com")
+      return Response.json(String(url).includes("/search") ? storeSearch : storeReviews);
+    return Response.json(host === "hn.algolia.com" ? hnHit : redditHit);
+  });
+  const general = ["app_store", "reddit"], developer = ["github", "hacker_news", "reddit"];
+  for (const [industry, persona, workflow, sources] of [
+    ["Healthcare", "Clinic manager", "Referrals", general],
+    ["Logistics", "Dispatcher", "Matching deliveries", general],
+    ["Real estate", "Property developer", "Permit approvals", general],
+    ["Software", "DevOps engineer", "CI pipelines", developer],
+    ["Banca", "Desarrolladora", "Revisión de código", developer],
+    ["Fintech", "Accountant", "Month-end close", ["app_store", "hacker_news", "reddit"]],
+  ]) {
+    calls = [];
+    const { run, opportunities } = await call("research/runs", { ...research, industry, persona, workflow }, token, 201);
+    assert.deepEqual([...new Set(run.citations.map((item) => item.source))].sort(), sources, persona);
+    assert.deepEqual([...new Set(opportunities[0].citations.map((item) => item.source))].sort(), sources, persona);
+    assert.equal(feedHosts(calls).includes("api.github.com"), sources.includes("github"), persona);
+    assert.deepEqual(run.feed_notes, [], "a skipped source is not reported as a failure");
+  }
 });
 
 test("public feeds stay on", async (t) => {
@@ -136,7 +168,7 @@ test("public feeds stay on", async (t) => {
   assert.equal(fetch.mock.callCount() > 0, true);
 });
 
-test("research fetches every allowlisted public host", async (t) => {
+test("research fetches and cites each suitable public host", async (t) => {
   const { call, setup } = fixture();
   const token = await setup();
   const replies = {
@@ -159,10 +191,10 @@ test("research fetches every allowlisted public host", async (t) => {
   });
   const { run, opportunities } = await call("research/runs", research, token, 201);
   const hosts = [...new Set(calls.map(hostOf))].sort();
-  assert.deepEqual(hosts, ["api.github.com", "hn.algolia.com", "itunes.apple.com", "www.reddit.com"]);
-  assert.equal(run.citations.length, 4);
+  assert.deepEqual(hosts, ["hn.algolia.com", "itunes.apple.com", "www.reddit.com"]);
+  assert.equal(run.citations.length, 3);
   assert.deepEqual(opportunities[0].citations.map((item) => item.source).sort(), [
-    "app_store", "github", "hacker_news", "reddit",
+    "app_store", "hacker_news", "reddit",
   ]);
   assert.match(opportunities[0].citations[0].url, /^https:\/\//);
 });
@@ -175,27 +207,25 @@ test("opted-in parsers normalize public evidence and keep going after a partial 
     const host = hostOf(href);
     if (host === "hn.algolia.com") return Response.json(hnHit);
     if (host === "www.reddit.com") return Response.json({ error: "slow down" }, { status: 429 });
-    if (host === "api.github.com") {
+    if (host === "itunes.apple.com") {
       const error = new Error("aborted");
       error.name = "TimeoutError";
       throw error;
     }
-    if (host === "itunes.apple.com" && href.includes("/search")) return Response.json(storeSearch);
-    if (host === "itunes.apple.com") return Response.json(storeReviews);
     throw new Error("unexpected fetch " + href);
   });
   const { run, opportunities: [o] } = await call("research/runs", research, token, 201);
-  assert.deepEqual(run.citations.map((item) => item.source).sort(), ["app_store", "hacker_news"]);
+  assert.deepEqual(run.citations.map((item) => item.source), ["hacker_news"]);
   assert.equal(o.citations[0].title.length > 0, true);
   assert.ok(run.feed_notes.some((note) => note.source === "reddit" && note.kind === "limited"));
-  assert.ok(run.feed_notes.some((note) => note.source === "github" && note.kind === "timeout"));
+  assert.ok(run.feed_notes.some((note) => note.source === "app_store" && note.kind === "timeout"));
   assert.match(run.feed_notes.find((note) => note.kind === "limited").text, /slow down/);
   const stressed = await call("opportunities/" + o.id + "/stress-test", {}, token);
   assert.ok(stressed.opportunity.stress_test.failure_modes.some((line) => /public posts/i.test(line)));
-  assert.equal(stressed.opportunity.stress_test.citations.length, 2);
+  assert.equal(stressed.opportunity.stress_test.citations.length, 1);
   const { worksheet } = await call("worksheets", { opportunity_id: o.id }, token, 201);
   const sheet = await call("worksheets/" + worksheet.id, null, token);
-  assert.equal(sheet.citations.length, 2);
+  assert.equal(sheet.citations.length, 1);
   assert.ok(sheet.evidence.length > 0);
 });
 
@@ -215,7 +245,7 @@ test("oversize and failed replies skip that source", async (t) => {
   assert.equal(run.feed_notes[0].kind, "tooLarge");
 });
 
-test("collectFeeds reads every public source", async (t) => {
+test("collectFeeds reads suitable public sources", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async (url) => {
     if (feedHosts([[String(url)]]).length) return new Response("{}", { status: 404 });
     throw new Error("unexpected fetch " + url);
@@ -351,12 +381,12 @@ test("Blasto keeps Core citations and otherwise attaches collected evidence", ()
   }, dict);
   assert.equal(omitted.citations.length, 1);
   assert.equal(omitted.citations[0].title, evidenceHit.title);
-  const kept = ask("feeds.core", {
+  const cited = (topic) => ask("feeds.core", {
     item: pack({ title: "Delay logs", problem: "Too many calls", citations: [coreCite] }),
-    evidence: [evidenceHit],
-  }, dict);
-  assert.equal(kept.citations.length, 1);
-  assert.equal(kept.citations[0].title, "Core cite");
+    evidence: [evidenceHit], topic,
+  }, dict).citations;
+  assert.deepEqual(cited("devops engineer").map((item) => item.title), ["Core cite"]);
+  assert.deepEqual(cited("clinic manager"), [], "Core cannot cite GitHub for a clinic");
   const empty = ask("feeds.core", {
     item: pack({ title: "Delay logs", problem: "Too many calls", citations: [] }),
     evidence: [evidenceHit],
@@ -390,7 +420,7 @@ test("Core research attaches collected citations only when Core omits them", asy
       return new Response("{}", { status: 404 });
     throw new Error("unexpected fetch " + href);
   });
-  const kept = await call("research/runs", research, token, 201);
+  const kept = await call("research/runs", developerResearch, token, 201);
   assert.equal(kept.opportunities[0].citations[0].title, "Core cite");
 });
 
@@ -426,7 +456,7 @@ test("pretty-printed and padded feed JSON still becomes citations", async (t) =>
   assert.equal(reviews.fetch, true);
   assert.match(reviews.requests[0].url, /id=12345/);
   const { run } = await call("research/runs", research, token, 201);
-  assert.deepEqual(run.citations.map((item) => item.source).sort(), ["app_store", "github", "hacker_news", "reddit"]);
+  assert.deepEqual(run.citations.map((item) => item.source).sort(), ["app_store", "hacker_news", "reddit"]);
 });
 
 test("oversize replies cancel the stream before reading the rest", async (t) => {
@@ -640,7 +670,7 @@ test("collect keeps a citation from every enabled source when the budget is full
   const { run } = await call("research/runs", research, token, 201);
   assert.equal(run.citations.length, 24);
   assert.deepEqual([...new Set(run.citations.map((item) => item.source))].sort(), [
-    "app_store", "github", "hacker_news", "reddit",
+    "app_store", "hacker_news", "reddit",
   ]);
 });
 
