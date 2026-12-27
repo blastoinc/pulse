@@ -282,7 +282,9 @@
       "service": "blasto-core",
       "method": "POST",
       "path": "/api/v1/ai/route",
-      "notes": "Runs research prompts, including those from scheduled runs.",
+      "authentication": "CORE_API_TOKEN bearer",
+      "timeout_ms": 100000,
+      "notes": "Runs research prompts, including those from scheduled runs. Core answers with its own OpenAI or Anthropic key.",
       "fallback": "offline research",
       "optional": true
     },
