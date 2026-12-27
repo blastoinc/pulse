@@ -5,7 +5,7 @@ const { PulseApp } = await import("../src/app.ts");
 const { pageFiles } = await import("../src/ui.ts");
 const feedHost = (url) => {
   try {
-    return ["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"]
+    return ["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com", "api.stackexchange.com", "www.federalregister.gov"]
       .includes(new URL(String(url)).hostname);
   } catch {
     return false;

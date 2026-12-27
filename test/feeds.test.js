@@ -2,24 +2,27 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { KV, runPage } from "./adapter.js";
 
+const feedHostNames = [
+  "hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com", "api.stackexchange.com", "www.federalregister.gov",
+];
 const { PulseApp } = await import("../src/app.ts");
 const nativeFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (url, init) => {
   try {
-    if (["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"].includes(new URL(String(url)).hostname))
+    if (feedHostNames.includes(new URL(String(url)).hostname))
       return new Response("{}", { status: 404 });
   } catch {}
   return nativeFetch(url, init);
 };
 const { translate } = await import("../src/i18n/catalog.ts");
-const { collectFeeds } = await import("../src/feeds.ts");
+const { collectFeeds, feedSource } = await import("../src/feeds.ts");
 const { ask, bool, dict, list, nullable, num, object, oneOf, pack, str } = await import("../src/blasto-runtime.ts");
 
 const owner = { email: "owner@example.org", password: "correct horse" };
-// Software research in healthcare suits Hacker News, Reddit and App Store reviews.
+// Software research outside regulated industries suits Hacker News, Reddit and App Store reviews.
 const research = {
-  industry: "Healthcare software",
-  persona: "Clinic manager",
+  industry: "Wellness software",
+  persona: "Studio manager",
   workflow: "Referrals",
   selections: { buyer: "Founder" },
   notes: { buyer: "Small practices" },
@@ -60,6 +63,19 @@ const githubHit = {
     user: { login: "sam" },
   }],
 };
+const stackHit = {
+  items: [{
+    title: "Why does &quot;rules&quot; skip my CI pipeline?", body: "<p>Jobs vanish &amp; nothing runs.</p>",
+    owner: { display_name: "zee" }, creation_date: 1767312000, score: 35, link: "https://stackoverflow.com/questions/1/rules",
+  }],
+  quota_remaining: 9,
+};
+const registerHit = {
+  results: [{
+    title: "Hospital referral rules", abstract: "New intake requirements.", publication_date: "2026-08-21",
+    agency_names: ["Health Department", "Medicare Office"], html_url: "https://www.federalregister.gov/documents/2026/1",
+  }, { title: "No abstract", abstract: null, publication_date: "2026-08-20", agency_names: [], html_url: "https://www.federalregister.gov/documents/2026/2" }],
+};
 const storeSearch = { results: [{ trackId: 12345, trackName: "Clinic Desk" }] };
 const storeReviews = {
   feed: {
@@ -96,7 +112,7 @@ function hostOf(url) {
 
 function feedHosts(calls) {
   return calls.map(([url]) => hostOf(url)).filter((host) =>
-    ["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"].includes(host));
+    feedHostNames.includes(host));
 }
 
 test("default settings keep public feeds on", async () => {
@@ -134,18 +150,21 @@ test("each source is used only when it suits the research topic", async (t) => {
     calls.push([String(url)]);
     const host = hostOf(url);
     if (host === "api.github.com") return Response.json(githubHit);
+    if (host === "api.stackexchange.com") return Response.json(stackHit);
+    if (host === "www.federalregister.gov") return Response.json(registerHit);
     if (host === "itunes.apple.com")
       return Response.json(String(url).includes("/search") ? storeSearch : storeReviews);
     return Response.json(host === "hn.algolia.com" ? hnHit : redditHit);
   });
-  const general = ["app_store", "reddit"], developer = ["github", "hacker_news", "reddit"];
+  const general = ["app_store", "reddit"], developer = ["github", "hacker_news", "reddit", "stack_overflow"];
+  const regulated = ["app_store", "federal_register", "reddit"];
   for (const [industry, persona, workflow, sources] of [
-    ["Healthcare", "Clinic manager", "Referrals", general],
-    ["Logistics", "Dispatcher", "Matching deliveries", general],
+    ["Healthcare", "Clinic manager", "Referrals", regulated],
+    ["Logistics", "Dispatcher", "Matching deliveries", regulated],
     ["Real estate", "Property developer", "Permit approvals", general],
     ["Software", "DevOps engineer", "CI pipelines", developer],
     ["Banca", "Desarrolladora", "Revisión de código", developer],
-    ["Fintech", "Accountant", "Month-end close", ["app_store", "hacker_news", "reddit"]],
+    ["Fintech", "Accountant", "Month-end close", ["app_store", "federal_register", "hacker_news", "reddit"]],
   ]) {
     calls = [];
     const { run, opportunities } = await call("research/runs", { ...research, industry, persona, workflow }, token, 201);
@@ -154,6 +173,34 @@ test("each source is used only when it suits the research topic", async (t) => {
     assert.equal(feedHosts(calls).includes("api.github.com"), sources.includes("github"), persona);
     assert.deepEqual(run.feed_notes, [], "a skipped source is not reported as a failure");
   }
+});
+
+test("Stack Overflow and Federal Register results become citations", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    calls.push(new URL(String(url)));
+    const host = hostOf(url);
+    if (host === "api.stackexchange.com") return Response.json(stackHit);
+    if (host === "www.federalregister.gov") return Response.json(registerHit);
+    return new Response("{}", { status: 404 });
+  });
+  const settings = { core_url: "", vibe_url: "", email_notifications: false };
+  const developer = await collectFeeds(settings, developerResearch, "en");
+  assert.deepEqual(developer.items, [{
+    source: "stack_overflow", title: 'Why does "rules" skip my CI pipeline?', snippet: "Jobs vanish & nothing runs.",
+    author: "zee", timestamp: "2026-01-02T00:00:00.000Z", url: "https://stackoverflow.com/questions/1/rules", score: 35,
+  }]);
+  assert.equal(calls.find((url) => url.host === "api.stackexchange.com").searchParams.get("q"), "CI pipelines");
+  const regulated = await collectFeeds(settings, { ...research, industry: "Healthcare", persona: "Clinic manager" }, "en");
+  assert.deepEqual(regulated.items, [{
+    source: "federal_register", title: "Hospital referral rules", snippet: "New intake requirements.",
+    author: "Health Department, Medicare Office", timestamp: "2026-08-21", url: "https://www.federalregister.gov/documents/2026/1", score: null,
+  }, {
+    source: "federal_register", title: "No abstract", snippet: "", author: "", timestamp: "2026-08-20",
+    url: "https://www.federalregister.gov/documents/2026/2", score: null,
+  }]);
+  assert.equal(calls.find((url) => url.host === "www.federalregister.gov").searchParams.get("conditions[term]"),
+    "Healthcare Clinic manager Referrals");
 });
 
 test("public feeds stay on", async (t) => {
@@ -320,7 +367,7 @@ test("Discover and Opportunities show public evidence without source choices", a
 });
 
 const citationShape = object({
-  source: oneOf("hacker_news", "reddit", "github", "app_store"),
+  source: feedSource,
   title: str, snippet: str, author: str, timestamp: str, url: str, score: nullable(num),
 });
 const evidenceHit = {
@@ -441,7 +488,7 @@ test("pretty-printed and padded feed JSON still becomes citations", async (t) =>
   const parsed = ask("feeds.parse", {
     source: "hacker_news", status: 200, error: "", body: pretty(hnHit),
   }, object({ items: list(citationShape), note: nullable(object({
-    source: oneOf("hacker_news", "reddit", "github", "app_store"),
+    source: feedSource,
     kind: oneOf("timeout", "limited", "tooLarge", "failed", "empty"),
     text: object({ $t: str }),
   })) }));
@@ -450,7 +497,7 @@ test("pretty-printed and padded feed JSON still becomes citations", async (t) =>
   const reviews = ask("feeds.reviews", {
     body: pretty(storeSearch),
   }, object({ fetch: bool, requests: list(object({
-    source: oneOf("hacker_news", "reddit", "github", "app_store"),
+    source: feedSource,
     url: str, timeout: num, max_bytes: num, headers: (value) => value,
   })) }));
   assert.equal(reviews.fetch, true);
@@ -629,7 +676,7 @@ test("collect keeps a citation from every enabled source when the budget is full
       citeBatch("app_store", 8),
     ],
   }, object({ items: list(citationShape), notes: list(object({
-    source: oneOf("hacker_news", "reddit", "github", "app_store"),
+    source: feedSource,
     kind: oneOf("timeout", "limited", "tooLarge", "failed", "empty"),
     text: object({ $t: str }),
   })) }));
@@ -648,7 +695,7 @@ test("collect keeps a citation from every enabled source when the budget is full
       citeBatch("app_store", 1),
     ],
   }, object({ items: list(citationShape), notes: list(object({
-    source: oneOf("hacker_news", "reddit", "github", "app_store"),
+    source: feedSource,
     kind: oneOf("timeout", "limited", "tooLarge", "failed", "empty"),
     text: object({ $t: str }),
   })) }));

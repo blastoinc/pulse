@@ -1,6 +1,7 @@
 import {
   ask, constant, copy, list, mapOf, maybe, nullable, num, object, oneOf, pack, str,
 } from "./blasto-runtime.ts";
+import { feedSource } from "./feeds.ts";
 import { render } from "./i18n/catalog.ts";
 import type { Language } from "./i18n/languages.ts";
 import {
@@ -26,7 +27,7 @@ const points = object({
   pain_severity: num, frequency: num, willingness_to_pay: num, market_gap: num, build_feasibility: num, pulse_score: num,
 });
 export const citation = object({
-  source: oneOf("hacker_news", "reddit", "github", "app_store"),
+  source: feedSource,
   title: str, snippet: str, author: str, timestamp: str, url: str, score: nullable(num),
 });
 const project = object({
@@ -151,7 +152,7 @@ export function researchRun(
     id: str, workspace_id: str, created_at: num, source: oneOf("offline", "core"), opportunity_ids: list(str),
     prompts: list(section), ...researchFields,
     citations: maybe(list(citation)), feed_notes: maybe(list(object({
-      source: oneOf("hacker_news", "reddit", "github", "app_store"),
+      source: feedSource,
       kind: oneOf("timeout", "limited", "tooLarge", "failed", "empty"), text: str,
     }))),
   }));

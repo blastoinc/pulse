@@ -7,7 +7,7 @@ const { PulseApp } = await import("../src/app.ts");
 const nativeFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (url, init) => {
   try {
-    if (["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"].includes(new URL(String(url)).hostname))
+    if (["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com", "api.stackexchange.com", "www.federalregister.gov"].includes(new URL(String(url)).hostname))
       return new Response("{}", { status: 404 });
   } catch {}
   return nativeFetch(url, init);

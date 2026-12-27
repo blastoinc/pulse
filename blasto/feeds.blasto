@@ -1,11 +1,11 @@
 import {
     Items, array, compactJson, copy, either, fault, flag, isText, members, nullish, object, packed, pair, parts,
-    quote, raw, text, whole
+    quote, raw, text, textOf, whole
 } from "./json.blasto";
 import { clean, digits, iso, longer, uriText } from "./text.blasto";
 
 export function sourceIds(): Items {
-    return { all: ["hacker_news", "reddit", "github", "app_store"] };
+    return { all: ["hacker_news", "reddit", "github", "app_store", "stack_overflow", "federal_register"] };
 }
 
 // The topic is the industry, persona and workflow in lowercase without accents, one space between words.
@@ -33,11 +33,23 @@ export function technologyTopic(topic: string): boolean {
         + "|ia|inteligencia artificial|nube|ciencia de datos|robotica|semiconductores");
 }
 
-// GitHub is only for development tools, Hacker News for technology and App Store reviews for everything
-// except development tools. Reddit has communities for every topic.
+// The Federal Register publishes in English, so these words are English only.
+export function regulatedTopic(topic: string): boolean {
+    return mentions(topic, "healthcare|health care|health|medical|medicare|medicaid|clinic|clinics|clinical|hospital|hospitals"
+        + "|nursing|dental|pharmacy|pharmacies|pharmaceutical|pharmaceuticals|veterinary|insurance|bank|banks|banking|finance"
+        + "|financial|fintech|lending|loan|loans|mortgage|mortgages|tax|taxes|securities|logistics|freight|trucking|shipping"
+        + "|transportation|aviation|airline|airlines|maritime|rail|customs|energy|utilities|oil|gas|mining|agriculture|farming"
+        + "|farm|farms|food|construction|housing|manufacturing|environmental|waste|chemical|chemicals|education|government"
+        + "|public sector|compliance|regulatory|immigration|labor|workplace safety|telecommunications");
+}
+
+// GitHub and Stack Overflow are only for development tools, Hacker News for technology and App Store reviews
+// for everything except development tools. The Federal Register covers regulated industries. Reddit has communities for every topic.
 export function suits(source: string, topic: string): boolean {
     return match (source) {
         "github" => developerTopic(topic),
+        "stack_overflow" => developerTopic(topic),
+        "federal_register" => regulatedTopic(topic) && !developerTopic(topic),
         "hacker_news" => technologyTopic(topic),
         "app_store" => !developerTopic(topic),
         "reddit" => true,
@@ -64,7 +76,8 @@ export function feedPrefs(a: Map<string, string>): string {
 }
 
 export function allowedHost(host: string): boolean {
-    return ["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"].includes(host);
+    return ["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com",
+        "api.stackexchange.com", "www.federalregister.gov"].includes(host);
 }
 
 export function allowedUrl(url: string, host: string, protocol: string): boolean {
@@ -123,10 +136,20 @@ export function feedPlan(a: Map<string, string>): string {
         "https://hn.algolia.com/api/v1/search?query=" + query + "&tags=story&hitsPerPage=8"));
     if (suits("reddit", topic)) requests.push(requestItem("reddit",
         "https://www.reddit.com/search.json?q=" + query + "&limit=8&sort=relevance&type=link"));
+    // GitHub can refuse a search that does not choose between issues and pull requests.
     if (suits("github", topic)) requests.push(requestItem("github",
-        "https://api.github.com/search/issues?q=" + query + "&per_page=8"));
+        "https://api.github.com/search/issues?q=" + query + "%20is%3Aissue&per_page=8"));
     if (suits("app_store", topic)) requests.push(requestItem("app_store",
         "https://itunes.apple.com/search?term=" + query + "&entity=software&limit=3&country=us"));
+    // Stack Overflow requires every word to match, so search for the workflow alone.
+    const workflow = uriText(clip(text(a, "workflow"), 180));
+    if (workflow !== "" && suits("stack_overflow", topic)) requests.push(requestItem("stack_overflow",
+        "https://api.stackexchange.com/2.3/search/advanced?q=" + workflow
+            + "&site=stackoverflow&pagesize=8&order=desc&sort=relevance&filter=withbody"));
+    if (suits("federal_register", topic)) requests.push(requestItem("federal_register",
+        "https://www.federalregister.gov/api/v1/documents.json?conditions%5Bterm%5D=" + query
+            + "&per_page=8&order=relevance&fields%5B%5D=title&fields%5B%5D=abstract&fields%5B%5D=html_url"
+            + "&fields%5B%5D=publication_date&fields%5B%5D=agency_names"));
     return object([pair("fetch", flag(requests.length > 0)), pair("requests", array(requests))]);
 }
 
@@ -165,6 +188,8 @@ export function statusKind(a: Map<string, string>): string {
     if (text(a, "error") === "too_large") return "tooLarge";
     const status = whole(a, "status");
     if (status === 429 || status === 403) return "limited";
+    // Stack Exchange reports a used-up quota as a bad request.
+    if (status === 400 && text(a, "body").includes("throttle_violation")) return "limited";
     if (status === 0 || text(a, "error") !== "") return "failed";
     if (status < 200 || status >= 300) return "failed";
     return "";
@@ -263,6 +288,36 @@ export function storeItems(body: string): Items {
     return { all: items };
 }
 
+export function stackItems(body: string): Items {
+    const rows = parts(either(raw(members(body), "items"), "[]"));
+    const items: string[] = [];
+    for (const row of rows.all) {
+        if (items.length >= 8) break;
+        const item = members(row);
+        const owner = members(either(raw(item, "owner"), "{}"));
+        const created = raw(item, "creation_date");
+        const found = citation("stack_overflow", plain(text(item, "title")), text(item, "body"),
+            plain(text(owner, "display_name")), digits(created) ? iso((i64(float(created) ?? 0.0)) * 1000) : "",
+            text(item, "link"), either(raw(item, "score"), "null"));
+        if (found !== "") items.push(found);
+    }
+    return { all: items };
+}
+
+export function registerItems(body: string): Items {
+    const rows = parts(either(raw(members(body), "results"), "[]"));
+    const items: string[] = [];
+    for (const row of rows.all) {
+        if (items.length >= 8) break;
+        const item = members(row);
+        const agencies = parts(either(raw(item, "agency_names"), "[]"));
+        const found = citation("federal_register", text(item, "title"), text(item, "abstract"),
+            agencies.all.filter(isText).map(textOf).join(", "), text(item, "publication_date"), text(item, "html_url"), "null");
+        if (found !== "") items.push(found);
+    }
+    return { all: items };
+}
+
 export function feedParse(a: Map<string, string>): string {
     const source = text(a, "source");
     if (!sourceIds().all.includes(source)) return fault(400, "Unknown source");
@@ -275,6 +330,8 @@ export function feedParse(a: Map<string, string>): string {
         "hacker_news" => hnItems(body).all,
         "reddit" => redditItems(body).all,
         "github" => githubItems(body).all,
+        "stack_overflow" => stackItems(body).all,
+        "federal_register" => registerItems(body).all,
         _ => storeItems(body).all
     };
     return object([pair("items", array(items)), pair("note", items.length === 0 ? noteFor(source, "empty") : "null")]);
