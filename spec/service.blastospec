@@ -170,7 +170,7 @@
   },
   "login_errors": {
     "screens": ["setup", "login", "register", "forgot-password", "reset-password", "sso"],
-    "display": "Failed sign-in, SSO, MFA, bot check, and network or server errors render a high-contrast red alert banner on the login card",
+    "display": "Failed sign-in, SSO, MFA, bot check, and network or server errors render a high-contrast red alert banner on the login card. Every signed-out view uses the shared .blasto-signin-card: heading, one sentence, error, form or Blasto Core button at full width, then links. The top bar names the app on every screen size and shows no page title before sign-in, so the card does not repeat the name",
     "banner": { "role": "alert", "aria_live": "assertive", "scroll_into_view": true },
     "messages": "Localized, helpful, and free of internal details"
   },

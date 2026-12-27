@@ -141,10 +141,11 @@ export const style = String.raw`
         border-top: 1px solid var(--blasto-line);
         margin: 22px 0;
       }
-      .login {
-        max-width: 490px;
-        margin: 5vh auto;
-      }
+      main:has(> .blasto-signin) { padding: 0; }
+      .blasto-signin-card > .login-alert { margin: 0; }
+      .blasto-signin-card form .btn { width: 100%; }
+      .blasto-signin-links > .btn { padding-inline: 0; }
+      .blasto-signin-card form > :last-child { margin-bottom: 0; }
       .login-alert {
         display: flex;
         align-items: flex-start;

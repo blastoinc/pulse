@@ -484,21 +484,24 @@ const appScript = String.raw`
           "forgot-password": t("requestReset"),
           "reset-password": t("reset"),
         };
-        $("#pageTitle").textContent = names[mode];
+        // Phones show either the title or the app name. The card has the heading, so the bar keeps the name.
+        $("#pageTitle").textContent = "";
         main.innerHTML =
-          '<article class="card login"><small>Blasto Pulse</small><h1>' +
+          '<div class="blasto-signin"><article class="blasto-signin-card"><h1>' +
           names[mode] +
           "</h1><p>" +
           t("intro") +
           "</p>" +
           loginAlertMarkup() +
           (ssoLogin
-            ? '<a class="btn btn-primary" href="' + ssoLogin + '">' + t("ssoLogin") + "</a></article>"
-            : localAuth(mode, names, creating));
+            ? '<a class="btn btn-primary" href="' + ssoLogin + '">' + t("ssoLogin") + "</a>"
+            : localAuth(mode, names, creating)) +
+          "</article></div>";
         mountTurnstile();
         revealLoginAlert();
       }
       function localAuth(mode, names, creating) {
+        const link = (label, next) => btn(label, "auth", next, "ghost");
         return '<form id="auth" data-mode="' +
           mode +
           '">' +
@@ -522,14 +525,13 @@ const appScript = String.raw`
               '</form><a href="https://blasto.dev/#waitlist" target="_blank" rel="noopener noreferrer">' +
               t("waitlistSite") + "</a></details>"
             : "") +
-          '<hr><div class="action-group">' +
-          (mode === "login"
-            ? btn(t("register"), "auth", "register") +
-              btn(t("forgot"), "auth", "forgot-password")
-            : mode === "setup"
-              ? ""
-              : btn(t("login"), "auth", "login")) +
-          "</div></article>";
+          (mode === "setup"
+            ? ""
+            : '<div class="blasto-signin-links">' +
+              (mode === "login"
+                ? link(t("register"), "register") + link(t("forgot"), "forgot-password")
+                : link(t("login"), "login")) +
+              "</div>");
       }
       function questions(list, w = {}) {
         return list

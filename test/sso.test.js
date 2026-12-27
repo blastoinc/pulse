@@ -601,7 +601,7 @@ test("a live Pulse session loads the app and a missing session starts one silent
   }
   const loaded = await open(html, cookie);
   assert.equal(loaded.elements["#logout"].hidden, false);
-  assert.doesNotMatch(loaded.elements.main.innerHTML, /ssoLogin|Sign in with Blasto Core|class="card login"/);
+  assert.doesNotMatch(loaded.elements.main.innerHTML, /ssoLogin|Sign in with Blasto Core|class="blasto-signin-card"/);
 });
 
 test("only a silent check that comes back signed out pauses the next one, for 90 seconds", async (t) => {

@@ -31,12 +31,12 @@ test("signed-out header and app lists on both environments, languages and themes
   const page = await browser(t, req => new URL(req.url).hostname.startsWith("pulse.") ? app.fetch(req) : other());
   for (const domain of ["blasto.dev", "dev.blasto.dev"]) {
     await page.size(1280, false);
-    await page.open("https://pulse." + domain + "/", "document.querySelector('.card.login')");
+    await page.open("https://pulse." + domain + "/", "document.querySelector('.blasto-signin-card')");
     for (const lang of ["en", "es"]) for (const theme of ["light", "dark"]) {
       const label = [domain, lang, theme].join(" ");
       await page.size(1280, false);
       await page.run(`BlastoUI.setPreference("${theme}", { notify: false }); $("#language").onchange({ target: { value: "${lang}" } })`);
-      assert.deepEqual(await page.run(header), ["switcher", "brand", "pageTitle", "language", "theme"], label);
+      assert.deepEqual(await page.run(header), ["switcher", "brand", "language", "theme"], label);
       const box = await page.run(`(() => { const h = document.querySelector("header").getBoundingClientRect(),
         b = document.querySelector("[data-blasto-app-switcher]").getBoundingClientRect();
         return { header: Math.round(h.height), left: b.left, size: Math.min(b.width, b.height) }; })()`);
@@ -51,7 +51,7 @@ test("signed-out header and app lists on both environments, languages and themes
         document.activeElement.matches("[data-blasto-app-switcher]")`), label);
 
       await page.size(375, true);
-      assert.deepEqual(await page.run(header), ["menu", "brand", "pageTitle"], label);
+      assert.deepEqual(await page.run(header), ["menu", "brand"], label);
       await page.run(`document.querySelector("#menu").click()`);
       assert.deepEqual(await page.run(rows("#navSheet")), expected(domain, lang), label);
       await page.run("BlastoUI.closeNavSheet()");
@@ -96,7 +96,7 @@ test("quick jump filters by name or description, opens an app and restores focus
   const app = new PulseApp(new KV(), { BLASTO_INVITE_CODES: "TEST" });
   const page = await browser(t, req => new URL(req.url).hostname.startsWith("pulse.") ? app.fetch(req) : other());
   await page.size(1280, false);
-  await page.open("https://pulse.blasto.dev/", "document.querySelector('.card.login')");
+  await page.open("https://pulse.blasto.dev/", "document.querySelector('.blasto-signin-card')");
   const found = `[...document.querySelectorAll("#quickJump .blasto-app-item-name")].map(node => node.textContent)`;
   await page.run(`document.querySelector("#theme").focus()`);
   await page.key("k", 2);

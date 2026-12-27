@@ -1421,7 +1421,14 @@ test("failed login shows a prominent red alert banner on every auth screen", asy
       await elements["#language"].onchange({ target: { value: lang } });
       for (const mode of ["login", "setup", "register", "forgot-password", "reset-password"]) {
         context.auth(mode);
-        slot(elements.main.innerHTML);
+        const page = elements.main.innerHTML;
+        slot(page);
+        // The top bar already names the app. Setup has no other view to offer.
+        const order = ['<div class="blasto-signin"><article class="blasto-signin-card"><h1>', "<p>", 'id="loginAlert"', '<form id="auth"'];
+        order.push(...(mode === "setup" ? [] : ['<div class="blasto-signin-links">']), "</article></div>");
+        const places = order.map((part) => page.indexOf(part));
+        assert.ok(places[0] === 0 && places.every((place, i) => !i || place > places[i - 1]), mode + " " + places);
+        assert.doesNotMatch(page, /<small>|class="card/);
       }
       context.auth("login");
       await submit(context, "login", { email: owner.email, password: "incorrect" });
