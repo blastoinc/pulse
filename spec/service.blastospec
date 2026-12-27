@@ -1018,7 +1018,7 @@
         "keywords"
       ],
       "snapshot": "blasto/help.blasto holds the release stamp and article IDs. src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json. The Help reader renders article bodies as escaped Markdown.",
-      "app_version": "2026-12-27.1"
+      "app_version": "2026-12-27.2"
     },
     {
       "method": "POST",
