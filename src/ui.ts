@@ -50,6 +50,7 @@ export function html(
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>${t("title")}</title>
+    <link rel="icon" type="image/svg+xml" href="/repo-icons/pulse.svg">
     <link rel="stylesheet" href="${links["app.css"]}">
   </head>
   <body>
@@ -1330,6 +1331,7 @@ ${ui.head.replace("<script>", `<script nonce="${nonce}">`)}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${t("title")}</title>
+<link rel="icon" type="image/svg+xml" href="/repo-icons/pulse.svg">
 <style>${ui.css}</style>
 <style>
 body { margin: 0; }
