@@ -1177,11 +1177,15 @@ const appScript = String.raw`
           return notice(t("projectDeleted"));
         }
         if (action === "send") {
-          const { sent, bundle } = await api(
+          const { sent, bundle, open } = await api(
             "opportunities/" + k + "/send-to-vibe",
             {},
           );
-          if (sent) return notice(t("sent"));
+          if (sent) {
+            notice(t("sent"));
+            // Vibe asks there which repository to use.
+            return open && ifMayLeave(() => location.assign(open));
+          }
           const a = document.createElement("a");
           a.href = URL.createObjectURL(
             new Blob([JSON.stringify(bundle, null, 2)], {

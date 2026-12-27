@@ -243,6 +243,7 @@ test(answer("origin.admin", "{\"use\":\"\\\"status\\\"\"}") === "\"\"");
 test(answer("origin.admin", "{\"use\":\"\\\"status\\\"\",\"admin\":\"\\\"b\\\"\",\"legacy\":\"\\\"c\\\"\"}") === "\"b\"");
 test(answer("trust.latest", "{\"ids\":\"[\\\"a\\\",\\\"b\\\",\\\"a\\\"]\"}") === "[2,1]");
 test(answer("trust.latest", "{\"ids\":\"[]\"}") === "[]");
+test(answer("origin.page", "{}") === "null");
 test(answer("origin.call", "{\"base\":\"\\\" https://core.blasto.dev/ \\\"\",\"home\":\"\\\" https://core.blasto.dev/ \\\"\",\"token\":\"\\\"t\\\"\",\"path\":\"\\\"/x\\\"\",\"parsed\":\"{\\\"origin\\\": \\\"\\\\\\\"https://core.blasto.dev\\\\\\\"\\\", \\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\"}\"}").includes("Bearer t") === true);
 test(answer("origin.call", "{\"base\":\"\\\" https://core.blasto.dev/ \\\"\",\"home\":\"\\\"https://core.blasto.dev\\\"\",\"token\":\"\\\"t\\\"\",\"path\":\"\\\"/x\\\"\",\"parsed\":\"{\\\"origin\\\": \\\"\\\\\\\"https://core.blasto.dev\\\\\\\"\\\", \\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\"}\"}").includes("Bearer t") === true);
 test(answer("origin.call", "{\"base\":\"\\\" https://core.blasto.dev/ \\\"\",\"home\":\"\\\" \\\"\",\"token\":\"\\\"t\\\"\",\"path\":\"\\\"/x\\\"\",\"parsed\":\"{\\\"origin\\\": \\\"\\\\\\\"https://core.blasto.dev\\\\\\\"\\\", \\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\"}\"}").includes("Bearer t") === false);

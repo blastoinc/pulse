@@ -215,7 +215,11 @@ export class Client {
       ok: response?.ok, status: response?.status ?? 0, token,
       error: excerpt(result?.error?.message ?? result?.error), message: excerpt(result?.message),
     }, yes);
-    return { sent: true, bundle, result };
+    const page = excerpt(result?.url);
+    const open = ask("origin.page", {
+      base: s.vibe_url, parsed: urlFacts(s.vibe_url), page, page_parsed: urlFacts(page),
+    }, nullable(str));
+    return { sent: true, bundle, result, ...(open && { open }) };
   }
   async license(created: number): Promise<LicenseStatus> {
     if (this.env.licenseStatus) return this.env.licenseStatus();

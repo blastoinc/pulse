@@ -447,6 +447,20 @@ test("a configured Vibe origin receives the deployment token and the user identi
   await send();
   assert.deepEqual(sender(requests[0]), [null, null, null, null]);
 });
+test("Send to Vibe opens the returned page only on the Vibe that received the plan", async t => {
+  const state = await vibe(t, { VIBE_URL: "https://vibe.blasto.dev/" });
+  const page = "https://vibe.blasto.dev/vibe/?handoff=a-1";
+  for (const [url, open] of [
+    [page, page], [undefined, undefined], [7, undefined], ["/vibe/?handoff=a-1", undefined], ["javascript:alert(1)", undefined],
+    ["https://vibe.dev.blasto.dev/vibe/", undefined], ["https://vibe.blasto.dev.evil.example/", undefined],
+    ["https://vibe.blasto.dev@evil.example/", undefined], ["http://vibe.blasto.dev/vibe/", undefined],
+  ]) {
+    state.reply = () => Response.json({ ok: true, url }, { status: 201 });
+    const answer = await state.send();
+    assert.equal(answer.sent, true);
+    assert.equal(answer.open, open, String(url));
+  }
+});
 test("a failed Vibe import names the upstream status and a safe reason", async t => {
   const state = await vibe(t, { VIBE_URL: "https://vibe.blasto.dev" });
   const { warnings, send, call, token } = state;
