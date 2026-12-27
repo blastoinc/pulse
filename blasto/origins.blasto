@@ -92,8 +92,10 @@ export function serviceCall(a: Map<string, string>): string {
     const user = packed(vibe && token !== "" ? raw(a, "user") : "");
     // Vibe knows a person by the Core user ID. The local ID only serves accounts without Core sign-in.
     const person = text(user, "core_sub") === "" ? text(user, "id") : text(user, "core_sub");
+    // Core gives research up to 90 seconds with AI providers before it reports a failure.
+    const timeout = pulse ? "5000" : text(a, "path") === "/api/v1/ai/route" ? "100000" : "10000";
     return object([pair("url", quote(textOf(origin) + text(a, "path"))),
-        pair("method", quote(yes(a, "payload") ? "POST" : "GET")), pair("timeout", pulse ? "5000" : "10000"),
+        pair("method", quote(yes(a, "payload") ? "POST" : "GET")), pair("timeout", timeout),
         // Redirects are never followed. A manual one still reports the status that Vibe sent.
         pair("redirect", quote(vibe ? "manual" : "error")), pair("headers", object([
             pair("Content-Type", quote("application/json")), pair("X-Blasto-Surface", pulse ? quote("pulse") : ""),
