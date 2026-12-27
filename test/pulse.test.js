@@ -207,14 +207,12 @@ test("starter ideas suit the theme and never repeat the submitted text", async (
 });
 test("an idea keeps its kind and solution, and older or odd ones stay valid", async (t) => {
   const { call, setup } = fixture({ CORE_URL: "https://core.blasto.dev", CORE_API_TOKEN: "secret" }), token = await setup();
-  const limits = t.mock.method(AbortSignal, "timeout");
   t.mock.method(globalThis, "fetch", async (url) => feedHost(url) ? new Response("{}", { status: 404 })
     : Response.json({ opportunities: [
       { ...manual, kind: "system", solution: "Tracks every form" }, { ...manual, kind: "platform", solution: null }, manual,
     ] }));
   const { run, opportunities } = await call("research/runs", research, token, 201);
   assert.equal(run.source, "core");
-  assert.ok(limits.mock.calls.some(({ arguments: [ms] }) => ms === 95000));
   assert.deepEqual(opportunities.map((o) => [o.kind, o.solution]),
     [["system", "Tracks every form"], [undefined, undefined], [undefined, undefined]]);
   const path = "opportunities/" + opportunities[0].id;

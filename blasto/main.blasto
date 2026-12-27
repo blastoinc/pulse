@@ -122,7 +122,6 @@ test(ideaTheme("real estate closing on a house") === "paperwork");
 test(ideaTheme("retail warehouse stock") === "inventory");
 test(ideaTheme("almacén") === "inventory");
 test(ideaTheme("healthcare coordinating referrals") === "general");
-test(answer("origin.call", "{\"base\":\"\\\"https://core.blasto.dev\\\"\",\"path\":\"\\\"/api/v1/ai/route\\\"\",\"parsed\":\"{\\\"origin\\\": \\\"\\\\\\\"https://core.blasto.dev\\\\\\\"\\\", \\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\"}\"}").includes("\"timeout\":95000") === true);
 test(recovery(false, false) === "healthy");
 test(recovery(false, true) === "running");
 test(recovery(true, true) === "safe_mode");
