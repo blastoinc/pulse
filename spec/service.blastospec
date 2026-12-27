@@ -282,7 +282,9 @@
       "service": "blasto-core",
       "method": "POST",
       "path": "/api/v1/ai/route",
-      "notes": "Runs research prompts, including those from scheduled runs. Each opportunity needs title and problem and may add kind (feature for an addition to an existing product, system for an entire product) and solution (what the software does). An unknown kind is left out.",
+      "authentication": "CORE_API_TOKEN bearer",
+      "timeout_ms": 100000,
+      "notes": "Runs research prompts, including those from scheduled runs. Core answers with its own OpenAI or Anthropic key. Each opportunity needs title and problem and may add kind (feature for an addition to an existing product, system for an entire product) and solution (what the software does). An unknown kind is left out.",
       "fallback": "Starter ideas: general software ideas chosen by theme, with estimated scores. They never repeat the submitted text.",
       "optional": true
     },
