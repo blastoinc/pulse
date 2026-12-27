@@ -911,11 +911,18 @@ const appScript = String.raw`
         cards();
       }
       function opportunityCard(o) {
+        const features = '<ul class="markdown">' + o.mvp_scope.map((x) => "<li>" + markdown(x) + "</li>").join("") + "</ul>";
+        const badge = (text) => '<span class="tag">' + t(text) + "</span>";
         return '<article class="card"><div class="row"><h2>' +
           esc(o.title) +
           '</h2><span class="score">' +
           o.score.pulse_score +
-          '<small> / 100</small></span></div><div class="markdown">' +
+          '<small> / 100</small></span></div>' +
+          (o.kind ? badge("kind." + o.kind) : "") +
+          (runs?.find((r) => r.id === o.run_id)?.source === "offline" ? badge("kind.starter") : "") +
+          (o.solution ? '<div class="markdown">' + markdown(o.solution) + "</div>" : "") +
+          "<h3>" + t("keyFeatures") + "</h3>" + features +
+          "<h3>" + t("solves") + '</h3><div class="markdown">' +
           markdown(o.problem) +
           "</div>" +
           o.tags
@@ -943,7 +950,7 @@ const appScript = String.raw`
           "</div><details><summary>" +
           t("evidence") +
           "</summary>" +
-          [...o.evidence, ...o.mvp_scope]
+          o.evidence
             .map((x) => '<div class="markdown">' + markdown(x) + "</div>")
             .join("") +
           "<h3>" + t("publicWeb") + "</h3>" + citationList(o.citations) +

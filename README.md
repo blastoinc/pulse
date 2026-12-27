@@ -72,7 +72,7 @@ Optional Cloudflare Turnstile is off unless `TURNSTILE_SITE_KEY` and `TURNSTILE_
 
 ## Interpreting results
 
-The Pulse Score is the rounded weighted mean of five signals on a 0-100 scale. Pain severity contributes 30%, frequency and willingness to pay 20% each, market gap and build feasibility 15% each. Missing signals start at 50. Offline runs use deterministic estimates and propose evidence to gather. They do not collect live customer observations. Record actual findings before making a build decision.
+The Pulse Score is the rounded weighted mean of five signals on a 0-100 scale. Pain severity contributes 30%, frequency and willingness to pay 20% each, market gap and build feasibility 15% each. Missing signals start at 50. Each idea is a feature for an existing product or an entire system. When Blasto Core cannot answer, runs show general starter ideas with fixed score estimates and evidence to gather. These are not research about your workflow. Record actual findings before making a build decision.
 
 ## Architecture
 

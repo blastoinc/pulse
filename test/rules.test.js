@@ -337,7 +337,13 @@ test("every message chosen in Blasto exists in both languages", () => {
     for (const [, key] of source.matchAll(/\bcopy(?:With)?\("([^"]+)"/g)) keys.add(key);
     for (const [, key] of source.matchAll(/\btrustError\(\d+, "([^"]+)"\)/g)) keys.add("trust." + key);
     if (name === "research.blasto") {
-      for (const [, key] of source.matchAll(/\b(?:title|pain|metric|feature): "([^"]+)"/g)) keys.add(key);
+      for (const [, key] of source.matchAll(/\bmetric: "([^"]+)"/g)) keys.add(key);
+      const themes = [...source.matchAll(/return "(general|inventory|paperwork)"/g)].map(match => match[1]);
+      assert.equal(themes.length, 3);
+      for (const theme of themes)
+        for (const lens of ["pain_mining", "willingness_to_pay", "incumbent_weakness", "workflow_bottlenecks", "regulatory_shifts"])
+          for (const field of ["title", "solution", "problem", "feature1", "feature2", "feature3"])
+            keys.add(`idea.${theme}.${lens}.${field}`);
       for (const [, label, options] of source.matchAll(/\bprompt\("\w+", "([^"]+)",\s*(?:\[([^\]]+)\])?/g))
         for (const key of [label, ...[...(options ?? "").matchAll(/"([^"]+)"/g)].map(match => match[1])]) keys.add(key);
     }

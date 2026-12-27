@@ -162,7 +162,13 @@ test("deterministic domain research, history and counter-evidence", async () => 
   const { run, opportunities } = await call("research/runs", research, t, 201);
   assert.equal(run.source, "offline");
   assert.equal(opportunities.length, 5);
-  assert.match(opportunities[0].problem, /referral records/);
+  assert.match(opportunities[0].evidence[0], /referral records/);
+  assert.equal(new Set(opportunities.map((o) => o.title)).size, 5);
+  assert.deepEqual(opportunities.map((o) => o.kind), ["system", "system", "feature", "feature", "feature"]);
+  for (const o of opportunities) {
+    assert.ok(o.solution);
+    assert.equal(o.mvp_scope.length, 3);
+  }
   assert.ok(opportunities[0].evidence.includes("Small practices"));
   assert.deepEqual((await call("research/runs", null, t)).runs, [run]);
   const path = "research/runs/" + run.id;
@@ -184,6 +190,34 @@ test("deterministic domain research, history and counter-evidence", async () => 
     result,
   );
   await call("research/runs", { ...research, lenses: ["bad"] }, t, 201);
+});
+test("starter ideas suit the theme and never repeat the submitted text", async () => {
+  const { call, setup } = fixture(), token = await setup();
+  const workflow = "Lot of papwer to keep track of when closing on a house";
+  for (const [lang, name] of [["en", "Deal Folder"], ["es", "Carpeta del expediente"]]) {
+    await call("settings", { locale: lang }, token, 200, "PATCH");
+    const { opportunities } = await call("research/runs", { ...research, workflow }, token, 201);
+    assert.equal(opportunities[0].title, name);
+    for (const { title, solution, problem, mvp_scope } of opportunities)
+      assert.doesNotMatch([title, solution, problem, ...mvp_scope].join(" "), /papwer|\{\{/);
+  }
+  await call("settings", { locale: "en" }, token, 200, "PATCH");
+  const stock = await call("research/runs", { ...research, workflow: "Counting warehouse stock" }, token, 201);
+  assert.equal(stock.opportunities[0].title, "Pocket Stockroom");
+});
+test("an idea keeps its kind and solution, and older or odd ones stay valid", async (t) => {
+  const { call, setup } = fixture({ CORE_URL: "https://core.blasto.dev", CORE_API_TOKEN: "secret" }), token = await setup();
+  t.mock.method(globalThis, "fetch", async (url) => feedHost(url) ? new Response("{}", { status: 404 })
+    : Response.json({ opportunities: [
+      { ...manual, kind: "system", solution: "Tracks every form" }, { ...manual, kind: "platform", solution: null }, manual,
+    ] }));
+  const { run, opportunities } = await call("research/runs", research, token, 201);
+  assert.equal(run.source, "core");
+  assert.deepEqual(opportunities.map((o) => [o.kind, o.solution]),
+    [["system", "Tracks every form"], [undefined, undefined], [undefined, undefined]]);
+  const path = "opportunities/" + opportunities[0].id;
+  const { opportunity } = await call(path, { title: "Form tracker" }, token, 200, "PATCH");
+  assert.deepEqual([opportunity.title, opportunity.kind, opportunity.solution], ["Form tracker", "system", "Tracks every form"]);
 });
 test("long workflow and notes persist from multi-line research fields", async () => {
   const { call, setup } = fixture(),
@@ -754,7 +788,7 @@ test("language negotiation, account precedence and shared project isolation", as
     opportunities: [o],
   } = await call("research/runs", research, a, 201);
   assert.equal(run.source, "offline");
-  assert.match(o.problem, /Hipótesis/);
+  assert.match(o.problem, /Las solicitudes llegan incompletas/);
   assert.match(app.client.outbox[0].subject, /Investigación/);
   await call("projects/" + o.id + "/shares", { email: other.email }, a);
   assert.equal((await call("settings", null, b)).settings.locale, "en");
