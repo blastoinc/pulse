@@ -57,7 +57,7 @@
     "modules": {
       "blasto/auth.blasto": "credential reads the bearer token or session cookie. authStart validates each sign-in form and chooses its steps. liveSession, passwordMatches, available, resetPassword, newAccount and newSession decide sessions and accounts for src/auth.ts. invitePlan covers invitations.",
       "blasto/client.blasto": "Shapes waitlist forms, Admin signup replies, Core Help and research replies, license status, notices and mail for src/core_client.ts. vibeReply turns the status and reason of a failed Vibe import into one safe message.",
-      "blasto/delivery.blasto": "asset lists the page's script and style files, their types, how long a browser may keep them and when a kept copy is still current, for src/assets.ts.",
+      "blasto/delivery.blasto": "asset lists the page's script, style and font files, their types, how long a browser may keep them and when a kept copy is still current, for src/assets.ts.",
       "blasto/help.blasto": "articleIds and the release stamp, folded-text BM25 ranking, conversation limits and the reply with citations for src/help.ts.",
       "blasto/import-formats.blasto": "Detect ChatGPT, Claude, Cursor, Blasto and generic exports and extract only supported instructions, user messages and memory fields.",
       "blasto/import.blasto": "Validate import limits and archive paths. Classify and scrub preview rows, identify prior matches, enforce ownership and expiry, and screen selected edits before explicit learning.",
@@ -198,7 +198,7 @@
     "delivery": {
       "implementation": ["src/ui.ts", "src/assets.ts", "blasto/delivery.blasto"],
       "page": "private, no-store. html carries the theme snippet, the text for one language and the values for one visit, including capabilities. It never carries research, projects or an email address.",
-      "files": "pageFiles holds the styles, the kit and the page script with both catalogs. The page links each one with its content hash in v.",
+      "files": "pageFiles holds the styles, the kit, the page script with both catalogs and the brand fonts. The page links the first three and app.css links the fonts, each with its content hash in v.",
       "cache": {"current_hash": "public, max-age=31536000, immutable", "other_or_missing_hash": "public, max-age=300", "unknown_name": "no-store", "validator": "ETag"},
       "api": "no-store",
       "start": "One GET /api/bootstrap fills the first view and the app menu. The theme comes from Core separately, so a slow Core never delays the view.",
@@ -210,6 +210,7 @@
       "source": "blastoinc/branding/ui",
       "vendored": "src/blasto-ui",
       "files": ["blasto-ui.css", "blasto-ui.js", "theme-head-snippet.html", "version.json"],
+      "fonts": "blasto-fonts.css and fonts/ come from blastoinc/branding/fonts, with the licenses. app.css starts with the font rules, and Pulse serves Outfit, Geist and Geist Mono itself from /assets/fonts/. No font comes from another site. The license page loads no file, so it uses the system fonts.",
       "generated": "src/blasto-ui.json",
       "sync": "scripts/sync-ui.js",
       "delivery": "Run node scripts/sync-ui.js after replacing the unmodified kit files. The app page links the styles and kit from /assets. The license page embeds them. The runPage test helper executes the theme snippet, the values for the visit, the kit and the application script in order.",
@@ -576,10 +577,10 @@
     {
       "method": "GET",
       "path": "/assets/:file",
-      "files": ["app.css", "app.js", "kit.js"],
+      "files": ["app.css", "app.js", "kit.js", "fonts/geist-mono.woff2", "fonts/geist.woff2", "fonts/outfit.woff2"],
       "authenticated": false,
-      "produces": "text/css or text/javascript, 304 when If-None-Match names the current content, or 404 for any other name",
-      "notes": "Interface code and copy only, the same bytes for every visitor. A suspended license refuses it like every other route."
+      "produces": "text/css, text/javascript or font/woff2, 304 when If-None-Match names the current content, or 404 for any other name",
+      "notes": "Interface code, copy and fonts only, the same bytes for every visitor. A suspended license refuses it like every other route."
     },
     {
       "method": "GET",

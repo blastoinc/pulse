@@ -63,15 +63,18 @@ test("page files are kept only under the hash of their current content", async (
   const { get } = await fixture();
   const html = await (await get("/")).text();
   const links = [...html.matchAll(/(?:src|href)="(\/assets\/([\w.]+)\?v=(\w+))"/g)];
+  const styles = pageFiles["app.css"];
+  // The styles name each font the same way, relative to themselves.
+  links.push(...[...styles.matchAll(/url\("(fonts\/[\w-]+\.woff2)\?v=(\w+)"\)/g)].map(([link, name, hash]) => [link, `/assets/${name}?v=${hash}`, name, hash]));
   assert.deepEqual(links.map(link => link[2]).sort(), Object.keys(pageFiles).sort());
   for (const [, link, name, hash] of links) {
     const file = await get(link);
     assert.equal(file.status, 200);
     assert.equal(file.headers.get("Cache-Control"), year);
     assert.equal(file.headers.get("X-Content-Type-Options"), "nosniff");
-    assert.match(file.headers.get("Content-Type"), name.endsWith(".css") ? /^text\/css/ : /^text\/javascript/);
+    assert.match(file.headers.get("Content-Type"), name.endsWith(".css") ? /^text\/css/ : name.endsWith(".woff2") ? /^font\/woff2$/ : /^text\/javascript/);
     assert.equal(file.headers.get("ETag"), `"${hash}"`);
-    assert.equal(await file.text(), pageFiles[name]);
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()), Buffer.from(pageFiles[name]));
     // An old or missing version must not pin the current content to the wrong address.
     for (const path of ["/assets/" + name, "/assets/" + name + "?v=old", "/assets/" + name + "?v="]) {
       const short = await get(path);
@@ -85,7 +88,7 @@ test("page files are kept only under the hash of their current content", async (
     assert.equal((await get(link, { "If-None-Match": '"old"' })).status, 200);
     assert.equal((await get(link, { "If-None-Match": ",".repeat(5000) })).status, 200);
   }
-  for (const path of ["/assets/", "/assets/en.json", "/assets/app.js/x", "/assets/__proto__", "/assets/constructor"]) {
+  for (const path of ["/assets/", "/assets/en.json", "/assets/geist.woff2", "/assets/fonts/other.woff2", "/assets/app.js/x", "/assets/__proto__", "/assets/constructor"]) {
     const missing = await get(path);
     assert.equal(missing.status, 404, path);
     assert.equal(missing.headers.get("Cache-Control"), "no-store");

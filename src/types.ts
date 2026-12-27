@@ -201,6 +201,6 @@ export const hex = (b: ArrayBuffer) =>
   Array.from(new Uint8Array(b), (v) => v.toString(16).padStart(2, "0")).join(
     "",
   );
-export const digest = async (s: string) =>
-  hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+export const digest = async (s: string | Uint8Array<ArrayBuffer>) =>
+  hex(await crypto.subtle.digest("SHA-256", typeof s === "string" ? new TextEncoder().encode(s) : s));
 export type Body = Record<string, unknown>;
