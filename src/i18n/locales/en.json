@@ -156,6 +156,7 @@
   "closeMenu": "Close menu",
   "pages": "Pages",
   "leaveUnsaved": "You have unsaved changes. Leave without saving?",
+  "leaveWithoutSaving": "Leave without saving",
   "saving": "Saving…",
   "submitting": "One moment…",
   "sending": "Sending…",
