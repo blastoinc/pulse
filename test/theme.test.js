@@ -29,6 +29,7 @@ test("the generated kit matches the vendored files and leads the page", async ()
   const { app } = fixture();
   const html = await (await app.fetch(new Request(base))).text();
   assert.ok(html.split("<head>")[1].trimStart().startsWith(generated.head.trimStart()));
+  assert.ok(html.includes('<link rel="icon" type="image/svg+xml" href="/repo-icons/pulse.svg">'));
   assert.ok(html.indexOf("blasto_theme_preference") < html.indexOf('<link rel="stylesheet"'));
   assert.match(html, /<html[^>]* data-module="pulse" data-blasto-module="pulse"/);
   assert.match(html, /viewport-fit=cover/);
