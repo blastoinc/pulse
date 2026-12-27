@@ -299,7 +299,7 @@
       "path": "/api/projects/import",
       "authentication": "VIBE_API_TOKEN bearer, sent only to the VIBE_URL origin. Without VIBE_URL, only https://vibe.blasto.dev and https://vibe.dev.blasto.dev receive it.",
       "identity_headers": {
-        "X-Blasto-User-Id": "Pulse account ID",
+        "X-Blasto-User-Id": "Core user ID (sub) of an account linked by Core sign-in, otherwise the Pulse account ID",
         "X-Blasto-User-Email": "Pulse account email",
         "X-Blasto-User-Name": "Account name, left out when empty"
       },
