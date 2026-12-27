@@ -104,6 +104,15 @@ export function serviceCall(a: Map<string, string>): string {
             headerPair("X-Blasto-User-Name", text(user, "name"))]))]);
 }
 
+// The page that Vibe returns for an import. Pulse opens it only on the Vibe that received the import.
+export function vibePage(a: Map<string, string>): string {
+    const origin = serviceOrigin(raw(a, "base"), packed(raw(a, "parsed")));
+    if (failed(origin) || origin === "\"\"") return "null";
+    const page = text(a, "page");
+    const same = text(packed(raw(a, "page_parsed")), "origin") === textOf(origin);
+    return same && page.startsWith(textOf(origin) + "/") ? quote(page) : "null";
+}
+
 export function originOps(op: string, a: Map<string, string>): string {
     return match (op) {
         "origin.local" => flag(localRequest(text(a, "local"), packed(raw(a, "url")))),
@@ -113,6 +122,7 @@ export function originOps(op: string, a: Map<string, string>): string {
         "origin.service" => serviceOrigin(raw(a, "input"), packed(raw(a, "parsed"))),
         "origin.admin" => adminAddress(a),
         "origin.call" => serviceCall(a),
+        "origin.page" => vibePage(a),
         _ => ""
     };
 }
