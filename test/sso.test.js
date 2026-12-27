@@ -32,7 +32,7 @@ function fixture(t, { role = "analyst", env = {} } = {}) {
   const state = { user, live, requests, online: true, tokenClaims: {} };
   async function serve(url, init) {
     const { pathname, origin, hostname } = new URL(url);
-    if (["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"].includes(hostname))
+    if (["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com", "api.stackexchange.com", "www.federalregister.gov"].includes(hostname))
       return new Response("{}", { status: 404 });
     assert.equal(origin, core);
     if (!state.online) throw Error("offline");

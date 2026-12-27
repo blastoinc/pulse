@@ -58,7 +58,7 @@ export interface Settings {
   email_notifications: boolean;
 }
 export interface PublicCitation {
-  source: "hacker_news" | "reddit" | "github" | "app_store";
+  source: "hacker_news" | "reddit" | "github" | "app_store" | "stack_overflow" | "federal_register";
   title: string;
   snippet: string;
   author: string;

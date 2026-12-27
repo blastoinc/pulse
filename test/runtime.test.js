@@ -260,7 +260,7 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
   let checks = 0;
   globalThis.fetch.mock.mockImplementation(async (url) => {
     try {
-      if (["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"].includes(new URL(String(url)).hostname))
+      if (["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com", "api.stackexchange.com", "www.federalregister.gov"].includes(new URL(String(url)).hostname))
         return new Response("{}", { status: 404 });
     } catch {}
     return Response.json(++checks === 1 ? active : issue("revoked"));

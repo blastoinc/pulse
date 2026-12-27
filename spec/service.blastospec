@@ -288,8 +288,8 @@
     },
     {
       "service": "public-web-feeds",
-      "hosts": ["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"],
-      "notes": "On by default for every workspace, and used only when they suit the research topic: GitHub Issues for development tools, Hacker News for technology, App Store reviews for everything except development tools and Reddit for every topic. No paid API keys. Timeouts, size caps and 429 or 403 replies skip that source and keep the others.",
+      "hosts": ["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com", "api.stackexchange.com", "www.federalregister.gov"],
+      "notes": "On by default for every workspace, and used only when they suit the research topic: GitHub Issues and Stack Overflow for development tools, the US Federal Register for regulated industries (English topic words only), Hacker News for technology, App Store reviews for everything except development tools and Reddit for every topic. No paid API keys. Timeouts, size caps and 429 or 403 replies skip that source and keep the others.",
       "fallback": "Blasto Core research, offline drafts and the manual worksheet",
       "optional": true
     },

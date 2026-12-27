@@ -7,17 +7,18 @@ import { render } from "./i18n/catalog.ts";
 import type { Language } from "./i18n/languages.ts";
 import type { FeedNote, PublicCitation, ResearchInput, Settings } from "./types.ts";
 
+export const feedSource = oneOf("hacker_news", "reddit", "github", "app_store", "stack_overflow", "federal_register");
 const citation = object({
-  source: oneOf("hacker_news", "reddit", "github", "app_store"),
+  source: feedSource,
   title: str, snippet: str, author: str, timestamp: str, url: str, score: nullable(num),
 });
 const note = object({
-  source: oneOf("hacker_news", "reddit", "github", "app_store"),
+  source: feedSource,
   kind: oneOf("timeout", "limited", "tooLarge", "failed", "empty"),
   text: object({ $t: str }),
 });
 const request = object({
-  source: oneOf("hacker_news", "reddit", "github", "app_store"),
+  source: feedSource,
   url: str, timeout: num, max_bytes: num, headers: mapOf(str),
 });
 const plan = object({ fetch: bool, requests: list(request) });
