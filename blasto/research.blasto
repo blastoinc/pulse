@@ -189,14 +189,23 @@ export function project(a: Map<string, string>): string {
         fields.push(strings(raw(b, name), either(raw(old, name), raw(defaults, name))));
     fields.push(required(defined(either(either(raw(b, "architecture"), raw(old, "architecture")), raw(defaults, "architecture")))));
     fields.push(scoreCard(raw(b, "score"), raw(old, "score")));
+    fields.push(value(defined(either(raw(b, "solution"), raw(old, "solution"))), ""));
     const wrong = firstFault(fields);
     if (wrong !== "") return wrong;
+    const kind = ideaKind(b) === "" ? ideaKind(old) : ideaKind(b);
     const citations = citationList(either(either(raw(b, "citations"), raw(old, "citations")), "[]"));
     return object([pair("id", either(raw(old, "id"), raw(a, "id"))), pair("workspace_id", raw(a, "workspace_id")),
-        pair("run_id", raw(old, "run_id")), pair("title", fields[0]), pair("problem", fields[1]),
-        pair("target_customer", fields[2]), pair("tags", fields[3]), pair("evidence", fields[4]),
+        pair("run_id", raw(old, "run_id")), pair("title", fields[0]),
+        pair("kind", kind === "" ? "" : quote(kind)), pair("solution", fields[8] === "\"\"" ? "" : fields[8]),
+        pair("problem", fields[1]), pair("target_customer", fields[2]), pair("tags", fields[3]), pair("evidence", fields[4]),
         pair("mvp_scope", fields[5]), pair("architecture", fields[6]), pair("score", fields[7]),
         pair("citations", citations)]);
+}
+
+// A feature for an existing product or an entire system. Older projects and unknown answers have no kind.
+export function ideaKind(o: Map<string, string>): string {
+    const kind = text(o, "kind");
+    return kind === "feature" || kind === "system" ? kind : "";
 }
 
 export function defined(value: string): string {
@@ -217,27 +226,26 @@ export function projectDefaults(): string {
         pair("architecture", copy("Cloudflare Worker API, isolated SQLite storage and a review queue"))]);
 }
 
-export interface Pattern { title: string; pain: string; metric: string; feature: string; }
-
-export function pattern(lens: string): Pattern {
-    if (lens === "pain_mining") return {
-        title: "Recovery queue", pain: "missing details trigger repeated follow-ups",
-        metric: "count reopened cases", feature: "Check required fields" };
-    if (lens === "willingness_to_pay") return {
-        title: "Cost tracker", pain: "manual corrections hide the cost of delays",
-        metric: "compare payroll hours with delay costs", feature: "Estimate cost per delay" };
-    if (lens === "incumbent_weakness") return {
-        title: "Exception inbox", pain: "rigid suite templates push exceptions into spreadsheets",
-        metric: "compare shadow sheets with system records", feature: "Import exceptions from CSV" };
-    if (lens === "workflow_bottlenecks") return {
-        title: "Handoff monitor", pain: "unclear ownership leaves work waiting between teams",
-        metric: "measure idle time between approvals", feature: "Assign the next reviewer" };
-    return {
-        title: "Policy change log", pain: "new requirements invalidate old checklists",
-        metric: "review recent changes with a compliance lead", feature: "Version checklists and capture sign-off" };
+// The set of starter ideas that suits an industry and workflow in lower case.
+export function ideaTheme(domain: string): string {
+    if (["inventory","stock","warehouse","supplies","inventario","almacén","existencias","suministros"]
+        .some(word => domain.includes(word))) return "inventory";
+    if (["paper","papwer","document","contract","closing","mortgage","escrow","real estate","permit","papel","contrato",
+        "hipoteca","inmobiliari","trámite","expediente","escritura"].some(word => domain.includes(word))) return "paperwork";
+    return "general";
 }
 
-// Offline project ideas, one for each selected lens.
+export interface Pattern { kind: string; metric: string; }
+
+export function pattern(lens: string): Pattern {
+    if (lens === "pain_mining") return { kind: "system", metric: "count reopened cases" };
+    if (lens === "willingness_to_pay") return { kind: "system", metric: "compare payroll hours with delay costs" };
+    if (lens === "incumbent_weakness") return { kind: "feature", metric: "compare shadow sheets with system records" };
+    if (lens === "workflow_bottlenecks") return { kind: "feature", metric: "measure idle time between approvals" };
+    return { kind: "feature", metric: "review recent changes with a compliance lead" };
+}
+
+// Starter ideas for when AI research is unavailable, one for each selected lens. They never repeat the submitted text.
 export function drafts(a: Map<string, string>): string {
     const r = packed(raw(a, "r"));
     const chosen = membersOf(raw(r, "selections"));
@@ -252,9 +260,11 @@ export function drafts(a: Map<string, string>): string {
     const lenses = list(raw(r, "lenses"));
     const profiles = lensProfiles();
     const names = signalNames();
+    const theme = ideaTheme(text(a, "domain"));
     const all: string[] = [];
     for (const lens of lenses.all) {
         const idea = pattern(lens);
+        const key = "idea." + theme + "." + lens + ".";
         const evidence: string[] = [copy("sample"), copy("ask")];
         for (let i: u32 = 0; i + 1 < notes.all.length; i += 2) {
             if (notes.all[i + 1] !== "\"\"") evidence.push(notes.all[i + 1]);
@@ -267,13 +277,13 @@ export function drafts(a: Map<string, string>): string {
         }
         const citations = citationList(either(raw(a, "citations"), "[]"));
         all.push(object([
-            pair("vars", object([pair("title", copy(idea.title)), pair("pain", copy(idea.pain)),
-                pair("artifact", copy(artifact(text(a, "domain")))), pair("metric", copy(idea.metric)),
+            pair("vars", object([pair("artifact", copy(artifact(text(a, "domain")))), pair("metric", copy(idea.metric)),
                 pair("buyer", copy(buyers.all.at(0) ?? "Team lead")), pair("signals", joined(proof))])),
-            pair("body", object([pair("title", copy("projectTitle")), pair("problem", copy("problem")),
+            pair("body", object([pair("title", copy(key + "title")), pair("kind", quote(idea.kind)),
+                pair("solution", copy(key + "solution")), pair("problem", copy(key + "problem")),
                 pair("target_customer", raw(r, "persona")), pair("tags", array([raw(r, "industry"), quote(lens)])),
                 pair("evidence", array(evidence)),
-                pair("mvp_scope", array([copy(idea.feature), copy("flagged"), copy("weekly")])),
+                pair("mvp_scope", array(["feature1", "feature2", "feature3"].map(name => copy(key + name)))),
                 pair("score", object(points)), pair("citations", citations)]))]));
     }
     return array(all);
@@ -369,8 +379,24 @@ export function briefMarkdown(o: Map<string, string>): string {
     const gap = quote("\n\n");
     const heading = quote("## ");
     const points = membersOf(raw(o, "score"));
-    const all: string[] = [quote("# "), raw(o, "title"), gap, heading, copy("problemHeading"), gap, raw(o, "problem"),
-        gap, heading, copy("customer"), gap, raw(o, "target_customer"), gap, heading, copy("proof")];
+    const all: string[] = [quote("# "), raw(o, "title"), gap];
+    const kind = ideaKind(o);
+    const solution = raw(o, "solution");
+    if (kind !== "" || solution !== "") {
+        all.push(heading);
+        all.push(copy("buildHeading"));
+        all.push(gap);
+        if (kind !== "") {
+            all.push(copy(kind === "system" ? "buildSystem" : "buildFeature"));
+            all.push(gap);
+        }
+        if (solution !== "") {
+            all.push(solution);
+            all.push(gap);
+        }
+    }
+    for (const item of [heading, copy("problemHeading"), gap, raw(o, "problem"),
+        gap, heading, copy("customer"), gap, raw(o, "target_customer"), gap, heading, copy("proof")]) all.push(item);
     const evidence = parts(raw(o, "evidence"));
     for (const item of evidence.all) {
         all.push(gap);

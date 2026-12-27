@@ -160,6 +160,8 @@ export interface Opportunity {
   workspace_id: string;
   run_id?: string;
   title: string;
+  kind?: "feature" | "system";
+  solution?: string;
   problem: string;
   target_customer: string;
   evidence: string[];

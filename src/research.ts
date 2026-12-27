@@ -31,7 +31,8 @@ export const citation = object({
   title: str, snippet: str, author: str, timestamp: str, url: str, score: nullable(num),
 });
 const project = object({
-  id: str, workspace_id: str, run_id: maybe(str), title: str, problem: str, target_customer: str, tags: list(str),
+  id: str, workspace_id: str, run_id: maybe(str), title: str,
+  kind: maybe(oneOf("feature", "system")), solution: maybe(str), problem: str, target_customer: str, tags: list(str),
   evidence: list(str), mvp_scope: list(str), architecture: str, score: points, citations: maybe(list(citation)),
 });
 const vars = mapOf(copy);
@@ -74,17 +75,17 @@ export function generate(
   }, list(object({
     vars,
     body: object({
-      title: copy, problem: copy, target_customer: str, tags: list(str), evidence: list(copy), mvp_scope: list(copy),
+      title: copy, kind: oneOf("feature", "system"), solution: copy, problem: copy, target_customer: str, tags: list(str), evidence: list(copy), mvp_scope: list(copy),
       score: mapOf(num), citations: list(citation),
     }),
   })));
   return ideas.map(({ vars, body }) => {
     const labels = Object.entries(vars).map(([name, item]) => [name, render(lang, item)]);
-    const all = { workflow: r.workflow, persona: r.persona, industry: r.industry, ...Object.fromEntries(labels) };
+    const all = Object.fromEntries(labels);
     return opportunity({
-      ...body, title: render(lang, body.title, all), problem: render(lang, body.problem, all),
+      ...body, title: render(lang, body.title), solution: render(lang, body.solution), problem: render(lang, body.problem),
       evidence: body.evidence.map(item => render(lang, item, all)),
-      mvp_scope: body.mvp_scope.map(item => render(lang, item, all)),
+      mvp_scope: body.mvp_scope.map(item => render(lang, item)),
       citations: body.citations,
     }, workspace, undefined, lang);
   });

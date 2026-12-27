@@ -66,9 +66,9 @@
       "blasto/memory.blasto": "systemContextRoute, globalContextAdmin, contextEntry, contextTopic and contextNewer govern routing, authorization, input validation and merging for src/system-context.ts. The rules control filtering, settings, peer access, approval, export, the two import routes and scoped clearing.",
       "blasto/memory_research.blasto": "Relevance, prompt budgets, ranking, prefill, learning and Vibe handoff selection for research.",
       "blasto/redaction.blasto": "Screen context for credentials and sensitive data before import previews, import commits, company writes, research, Vibe handoff and export.",
-      "blasto/origins.blasto": "Loopback, public origin, local CORS, cookie attributes, allowed service origins and which origin may receive a deployment token and the identity of the sender, for src/local.ts and src/core_client.ts.",
+      "blasto/origins.blasto": "Loopback, public origin, local CORS, cookie attributes, allowed service origins and which origin may receive a deployment token and the identity of the sender, and request time limits, for src/local.ts and src/core_client.ts.",
       "blasto/feeds.blasto": "Always-on public sources matched to the research topic, allowlisted public feed URLs, compact JSON parsers, citation shape, fair 24-item collection across the sources used, Core citation filter and fallback and partial-failure notes for src/feeds.ts and src/core_client.ts.",
-      "blasto/research.blasto": "Prompts, input checks, recorded handoff settings, projects, score cards, offline drafts, stress tests, worksheets and Markdown for src/research.ts.",
+      "blasto/research.blasto": "Prompts, input checks, recorded handoff settings, projects with their kind and solution, score cards, starter ideas by theme for runs without AI, stress tests, worksheets and Markdown for src/research.ts.",
       "blasto/routes.blasto": "dispatch turns a method and path into one action for src/app.ts. admit, bodyCheck and gate apply origin, recovery, size, identity and role checks in order. problem and storageProblem shape errors. problemCopy keeps the reason of a failed Vibe import as plain text. pageView and policy supply response headers. recovery and migration supply status to src/migrations.ts.",
       "blasto/scoring.blasto": "Lens profiles, artifact examples, weighted score, rank order, verdict and worksheet completion.",
       "blasto/sso.blasto": "Core token claims, introspection, role mapping, account linking, session checks, silent entry, the 90-second silent-check pause, callback, password sign-in and back-channel logout for src/core-sso.ts.",
@@ -282,8 +282,8 @@
       "service": "blasto-core",
       "method": "POST",
       "path": "/api/v1/ai/route",
-      "notes": "Runs research prompts, including those from scheduled runs.",
-      "fallback": "offline research",
+      "notes": "Runs research prompts, including those from scheduled runs. Pulse waits up to 95 seconds. Each opportunity needs title and problem and may add kind (feature for an addition to an existing product, system for an entire product) and solution (what the software does). An unknown kind is left out.",
+      "fallback": "Starter ideas: general software ideas chosen by theme, with estimated scores. They never repeat the submitted text.",
       "optional": true
     },
     {
@@ -816,7 +816,8 @@
       "method": "GET",
       "path": "/api/opportunities",
       "authenticated": true,
-      "produces": "application/json"
+      "produces": "application/json",
+      "optional_opportunity_fields": {"kind": "feature or system, left out on older projects", "solution": "what the software does, left out on older projects"}
     },
     {
       "method": "POST",
@@ -1018,7 +1019,7 @@
         "keywords"
       ],
       "snapshot": "blasto/help.blasto holds the release stamp and article IDs. src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json. The Help reader renders article bodies as escaped Markdown.",
-      "app_version": "2026-12-27.2"
+      "app_version": "2026-12-27.3"
     },
     {
       "method": "POST",
