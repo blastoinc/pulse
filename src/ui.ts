@@ -1313,8 +1313,13 @@ const appScript = String.raw`
       });
 `;
 
+const font = (name: keyof typeof ui.fonts) => Uint8Array.from(atob(ui.fonts[name]), char => char.charCodeAt(0));
 /** Files that a browser may keep, by name. blasto/delivery.blasto lists the same names. */
-export const pageFiles = { "app.css": ui.css + "\n" + style + memoryStyle + quickJumpStyle, "kit.js": ui.js, "app.js": appScript };
+export const pageFiles = {
+  "app.css": ui.fontCss + "\n" + ui.css + "\n" + style + memoryStyle + quickJumpStyle,
+  "kit.js": ui.js, "app.js": appScript,
+  "fonts/geist-mono.woff2": font("geist-mono.woff2"), "fonts/geist.woff2": font("geist.woff2"), "fonts/outfit.woff2": font("outfit.woff2"),
+};
 export type PageFile = keyof typeof pageFiles;
 
 export function billing(lang: Language, renewUrl: string, nonce: string, preferred?: Language, signedIn = false, switcherPayload: unknown = null) {

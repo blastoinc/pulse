@@ -1,0 +1,6 @@
+/* Blasto brand fonts: Outfit, Geist and Geist Mono, under the SIL Open Font License next to the files.
+   Vendored from blastoinc/branding/fonts. Do not edit copies. Put these rules in front of blasto-ui.css or load them first.
+   Serve the files in fonts/ next to the stylesheet. v is the first 16 characters of the SHA-256 of the file. */
+@font-face { font-family: "Outfit"; src: url("fonts/outfit.woff2?v=6c18d579fd87c377") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist"; src: url("fonts/geist.woff2?v=19f9c92546aa300c") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("fonts/geist-mono.woff2?v=684ad5b531f81d43") format("woff2"); font-weight: 100 900; font-display: swap; }

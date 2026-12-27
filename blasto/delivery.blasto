@@ -1,6 +1,6 @@
 import { object, pair, quote, text } from "./json.blasto";
 
-// The page's own script and styles. They hold only code and interface copy, the same bytes for everyone.
+// The page's own script, styles and brand fonts. They hold only code, fonts and interface copy, the same bytes for everyone.
 // Account data stays in the page and the API, which are never stored.
 
 export function assetType(file: string): string {
@@ -8,6 +8,9 @@ export function assetType(file: string): string {
         "app.css" => "text/css; charset=utf-8",
         "app.js" => "text/javascript; charset=utf-8",
         "kit.js" => "text/javascript; charset=utf-8",
+        "fonts/geist-mono.woff2" => "font/woff2",
+        "fonts/geist.woff2" => "font/woff2",
+        "fonts/outfit.woff2" => "font/woff2",
         _ => ""
     };
 }
