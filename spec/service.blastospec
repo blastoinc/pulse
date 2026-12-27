@@ -67,7 +67,7 @@
       "blasto/memory_research.blasto": "Relevance, prompt budgets, ranking, prefill, learning and Vibe handoff selection for research.",
       "blasto/redaction.blasto": "Screen context for credentials and sensitive data before import previews, import commits, company writes, research, Vibe handoff and export.",
       "blasto/origins.blasto": "Loopback, public origin, local CORS, cookie attributes, allowed service origins and which origin may receive a deployment token and the identity of the sender, for src/local.ts and src/core_client.ts.",
-      "blasto/feeds.blasto": "Always-on public sources, allowlisted public feed URLs, compact JSON parsers, citation shape, fair 24-item collection across the four sources, Core citation fallback and partial-failure notes for src/feeds.ts and src/core_client.ts.",
+      "blasto/feeds.blasto": "Always-on public sources matched to the research topic, allowlisted public feed URLs, compact JSON parsers, citation shape, fair 24-item collection across the sources used, Core citation filter and fallback and partial-failure notes for src/feeds.ts and src/core_client.ts.",
       "blasto/research.blasto": "Prompts, input checks, recorded handoff settings, projects, score cards, offline drafts, stress tests, worksheets and Markdown for src/research.ts.",
       "blasto/routes.blasto": "dispatch turns a method and path into one action for src/app.ts. admit, bodyCheck and gate apply origin, recovery, size, identity and role checks in order. problem and storageProblem shape errors. problemCopy keeps the reason of a failed Vibe import as plain text. pageView and policy supply response headers. recovery and migration supply status to src/migrations.ts.",
       "blasto/scoring.blasto": "Lens profiles, artifact examples, weighted score, rank order, verdict and worksheet completion.",
@@ -289,7 +289,7 @@
     {
       "service": "public-web-feeds",
       "hosts": ["hn.algolia.com", "www.reddit.com", "api.github.com", "itunes.apple.com"],
-      "notes": "On by default for every workspace. No paid API keys. Timeouts, size caps and 429 or 403 replies skip that source and keep the others.",
+      "notes": "On by default for every workspace, and used only when they suit the research topic: GitHub Issues for development tools, Hacker News for technology, App Store reviews for everything except development tools and Reddit for every topic. No paid API keys. Timeouts, size caps and 429 or 403 replies skip that source and keep the others.",
       "fallback": "Blasto Core research, offline drafts and the manual worksheet",
       "optional": true
     },
@@ -798,7 +798,7 @@
       "path": "/api/research/runs",
       "authenticated": true,
       "produces": "application/json",
-      "notes": "Research always uses every lens, the automatic model and the four public sources: Hacker News, Reddit, GitHub Issues and App Store reviews. Handoff bundles keep the lenses and model recorded on the stored run."
+      "notes": "Research always uses every lens, the automatic model and the public sources that suit the industry, persona and workflow. Citations from Core follow the same rule. Handoff bundles keep the lenses and model recorded on the stored run."
     },
     {
       "method": "GET",

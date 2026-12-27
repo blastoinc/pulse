@@ -2,6 +2,7 @@ import {
   ask, bool, dict, either, errorStatus, copy, list, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts, yes,
 } from "./blasto-runtime.ts";
 import { RulesFailure } from "./failure.ts";
+import { topicOf } from "./feeds.ts";
 import type { HelpRequest } from "./help.ts";
 import { render } from "./i18n/catalog.ts";
 import type { Language } from "./i18n/languages.ts";
@@ -187,7 +188,7 @@ export class Client {
           return {
             source: "core" as const, incident: undefined,
             items: items.map((item: Body) => opportunity(
-              ask("feeds.core", { item: pack(item), evidence }, dict), workspace, undefined, lang,
+              ask("feeds.core", { item: pack(item), evidence, topic: topicOf(r) }, dict), workspace, undefined, lang,
             )),
           };
         } catch (error) {
