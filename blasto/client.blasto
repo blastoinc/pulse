@@ -61,11 +61,11 @@ export function helpReply(a: Map<string, string>): string {
 // Core can report a refusal in a successful transport envelope.
 export function refusedResearch(body: Map<string, string>): boolean {
     if (raw(body, "ok") === "false" || raw(body, "allowed") === "false") return true;
-    for (const name of "blocked safety_blocked refused refusal error".split(" ")) {
+    for (const name of "blocked refused refusal error".split(" ")) {
         if (!["", "null", "false", "\"\""].includes(raw(body, name))) return true;
     }
     for (const name of "status code finish_reason decision safety".split(" ")) {
-        if ("block blocked refuse refused safety_blocked content_filter safety denied".split(" ")
+        if ("block blocked refuse refused content_filter safety denied".split(" ")
             .includes(text(body, name).toLowerCase())) return true;
     }
     return false;
