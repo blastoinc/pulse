@@ -842,6 +842,7 @@
       "method": "DELETE",
       "path": "/api/opportunities/:id",
       "authenticated": true,
+      "access": "Project owner only. Also deletes the project's worksheets and shares and removes it from its research run. Opportunity cards offer it after a confirmation.",
       "produces": "application/json"
     },
     {

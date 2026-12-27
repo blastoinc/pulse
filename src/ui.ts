@@ -973,7 +973,7 @@ const appScript = String.raw`
           (canEdit() ? btn(t("stress"), "stress", o.id) : "") +
           (currentTab === 4 ? "" : btn(t("worksheet"), "worksheet", o.id)) +
           (canEdit() && o.workspace_id === user.workspace_id
-            ? btn(t("send"), "send", o.id, true)
+            ? btn(t("send"), "send", o.id, true) + btn(t("deleteProject"), "delete", o.id, "danger")
             : "") +
           "</div></article>";
       }
@@ -1070,15 +1070,17 @@ const appScript = String.raw`
         notice(errorText(e), "error");
       }
       let asking = false;
-      /** Runs leave at once, or only after the person agrees to lose unsaved changes. Asks one question at a time. */
+      /** Asks about a step that loses data. Asks one question at a time. */
+      async function agreed(message, confirmLabel) {
+        if (asking) return false;
+        asking = true;
+        try { return await BlastoUI.confirmDialog(message, { danger: true, confirmLabel }); }
+        finally { asking = false; }
+      }
+      /** Runs leave at once, or only after the person agrees to lose unsaved changes. */
       async function ifMayLeave(leave) {
         if (asking) return;
-        if (BlastoUI.hasUnsavedChanges()) {
-          asking = true;
-          try {
-            if (!await BlastoUI.confirmDialog(t("leaveUnsaved"), { danger: true, confirmLabel: t("leaveWithoutSaving") })) return;
-          } finally { asking = false; }
-        }
+        if (BlastoUI.hasUnsavedChanges() && !await agreed(t("leaveUnsaved"), t("leaveWithoutSaving"))) return;
         return leave();
       }
       // These only change what is on screen. The new view is the feedback.
@@ -1090,6 +1092,7 @@ const appScript = String.raw`
         worksheet: ["openingWorksheet"],
         shares: ["loading", "sharesLoaded"],
         send: ["sending"],
+        delete: ["deletingProject"],
         logout: ["signingOut"],
         auth: ["submitting"],
         waitlist: ["sending", "requestSent"],
@@ -1162,6 +1165,16 @@ const appScript = String.raw`
           if (view !== views) return;
           sheets = [w, ...plans.worksheets.filter((x) => x.id !== w.id)];
           return page(4, w.id, undefined, opps.some((o) => o.id === k));
+        }
+        if (action === "delete") {
+          await api("opportunities/" + k, undefined, "DELETE");
+          opps = opps.filter((o) => o.id !== k);
+          const shown = currentTab === 4 && sheets.find((w) => w.id === currentKey);
+          sheets = sheets.filter((w) => w.opportunity_id !== k);
+          changes++;
+          if (shown?.opportunity_id === k) await page(4);
+          else cards();
+          return notice(t("projectDeleted"));
         }
         if (action === "send") {
           const { sent, bundle } = await api(
@@ -1266,6 +1279,10 @@ const appScript = String.raw`
             .catch(report)
             .finally(() => (button.disabled = false));
         };
+        if (action === "delete") {
+          const { title } = opps.find((o) => o.id === data.key);
+          return agreed(t("deleteProjectConfirm", { title }), t("deleteProject")).then((yes) => yes && run());
+        }
         return leaving.includes(action) ? ifMayLeave(run) : run();
       };
       const keepsEdits = (form) => canEdit() && ["settings", "plan"].includes(form?.id);
