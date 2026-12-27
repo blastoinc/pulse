@@ -273,7 +273,7 @@ test("Discover and Opportunities show public evidence without source choices", a
   assert.match(elements["#cards"].innerHTML, /Clinic referrals stall/);
   assert.match(elements["#cards"].innerHTML, /https:\/\/news.ycombinator.com\/item\?id=11/);
   assert.match(elements["#cards"].innerHTML, /Public posts can overstate a problem/);
-  await context.page(1, o.id);
+  await context.click({ action: "worksheet", key: o.id });
   assert.match(elements.main.innerHTML, /Public web evidence/);
   assert.match(elements.main.innerHTML, /Your own evidence/);
   assert.match(elements.main.innerHTML, /Interviews/);
@@ -464,7 +464,7 @@ test("opening an opportunity shows the worksheet plan", async () => {
   const token = await setup();
   const { opportunities: [o] } = await call("research/runs", research, token, 201);
   const { context, elements } = await openUi(app, token);
-  await context.page(1, o.id);
+  await context.click({ action: "worksheet", key: o.id });
   assert.match(elements.main.innerHTML, /id="plan"/);
   assert.doesNotMatch(elements.main.innerHTML, /id="feeds"|id="feedsSheet"|Use public web sources/);
 });
@@ -691,7 +691,7 @@ test("language change restores dirty settings and worksheet forms", async () => 
   });
   assert.equal(asked.length, 2);
   assert.doesNotMatch(elements.main.innerHTML, /id="settings"/);
-  await context.page(1, o.id);
+  await context.click({ action: "worksheet", key: o.id });
   assert.match(elements.main.innerHTML, /id="plan"/);
 });
 

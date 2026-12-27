@@ -353,11 +353,13 @@ const appScript = String.raw`
         if (widget?.dataset.widgetId && globalThis.turnstile)
           globalThis.turnstile.reset(widget.dataset.widgetId);
       }
+      // Page numbers and names in menu order.
       const tabs = () => [
-        t("discover"),
-        t("opportunities"),
-        t("settings"),
-        t("helpTitle"),
+        [0, t("discover")],
+        [1, t("opportunities")],
+        [4, t("worksheets")],
+        [2, t("settings")],
+        [3, t("helpTitle")],
       ];
       // Lists stay in memory until sign-out, so a view opened before appears at once. runs is null before the first load.
       let user,
@@ -721,11 +723,11 @@ const appScript = String.raw`
       function renderNav() {
         const names = tabs();
         $("nav").innerHTML = $("#sheetPages").innerHTML = names
-          .map((name, i) =>
+          .map(([i, name]) =>
             '<button type="button" class="nav-item" data-action="tab" data-key="' + i + '"' +
             (currentTab === i ? ' aria-current="page"' : "") + ">" + esc(name) + "</button>")
           .join("");
-        $("#pageTitle").textContent = names[currentTab] ?? "";
+        $("#pageTitle").textContent = names.find(([i]) => i === currentTab)?.[1] ?? "";
         $("#sheetAccount").innerHTML = "<p>" + esc(user.email) + "</p>" + btn(t("logout"), "logout");
       }
       const loading = () => '<p role="status">' + t("loading") + "</p>";
@@ -807,16 +809,6 @@ const appScript = String.raw`
           return;
         }
         if (tab === 1) {
-          const known = key && opps.find((o) => o.id === key);
-          if (known) {
-            main.innerHTML = opportunityHeader(known) + loading();
-            const [found, plans] = await Promise.all([api("opportunities"), api("worksheets")]);
-            if (left()) return;
-            if (seen === changes) opps = found.opportunities;
-            sheets = plans.worksheets;
-            const detail = opps.find((o) => o.id === key);
-            if (detail) return opportunityDetail(detail, left);
-          }
           const ready = runs && opps.length && (!key || runs.some((r) => r.id === key));
           if (ready) opportunityList(key);
           const before = ready && JSON.stringify([opps, runs]);
@@ -825,12 +817,6 @@ const appScript = String.raw`
           // A stress test that finished in the meantime is newer than this answer.
           if (seen === changes) opps = found.opportunities;
           runs = latest.runs;
-          const detail = key && opps.find((o) => o.id === key);
-          if (detail) {
-            sheets = (await api("worksheets")).worksheets;
-            if (left()) return;
-            return opportunityDetail(detail, left);
-          }
           if (before === JSON.stringify([opps, runs])) return;
           // Something changed since this view was opened before. Keep the filters that are already set.
           const typed = ready && $("[name=search]").value;
@@ -840,6 +826,17 @@ const appScript = String.raw`
             cards();
           }
           return;
+        }
+        if (tab === 4) {
+          if (!key && sheets.length) worksheetList();
+          if (!fresh) {
+            const [found, plans] = await Promise.all([api("opportunities"), api("worksheets")]);
+            if (left()) return;
+            if (seen === changes) opps = found.opportunities;
+            sheets = plans.worksheets;
+          }
+          const w = sheets.find((x) => x.id === key);
+          return w ? worksheetView(w) : worksheetList();
         }
         const [found, { settings: s }, { license }] =
           await Promise.all([api("opportunities"), api("settings"), api("license/status")]);
@@ -974,61 +971,50 @@ const appScript = String.raw`
             : "") +
           '<div class="action-group">' +
           (canEdit() ? btn(t("stress"), "stress", o.id) : "") +
-          btn(t("worksheet"), "worksheet", o.id) +
+          (currentTab === 4 ? "" : btn(t("worksheet"), "worksheet", o.id)) +
           (canEdit() && o.workspace_id === user.workspace_id
             ? btn(t("send"), "send", o.id, true) + btn(t("deleteProject"), "delete", o.id, "danger")
             : "") +
           "</div></article>";
       }
-      const opportunityHeader = (o) =>
-        "<small>" +
-        t("planning") +
-        "</small><h1>" +
-        esc(o.title) +
-        "</h1>" +
-        btn(t("opportunities"), "tab", 1) +
-        '<div id="opportunity">' + opportunityCard(o) + "</div>";
-      async function opportunityDetail(o, left) {
-        let w = sheets.find((x) => x.opportunity_id === o.id);
-        if (!w && canEdit()) {
-          w = (await api("worksheets", { opportunity_id: o.id })).worksheet;
-          if (left()) return;
-          sheets = [w, ...sheets];
-        }
-        main.innerHTML = opportunityHeader(o) +
-          (w
-            ? '<div class="grid"><article class="card"><h2>' +
-              t("worksheets") +
-              '</h2><form id="plan" data-key="' +
-              w.id +
-              '" data-opportunity="' +
-              o.id +
-              '">' +
-              questions(w.sections, w) +
-              (canEdit() ? submit(t("savePlan")) : "") +
-              '</form></article><aside class="card"><h2>' +
-              t("complete", { percent: w.completion_pct }) +
-              '</h2><progress max="100" value="' +
-              w.completion_pct +
-              '"></progress><p>' +
-              t("confirm") +
-              "</p><h2>" + t("publicWeb") + "</h2><p>" + t("publicWebHint") + "</p>" +
-              citationList(o.citations) +
-              "<h2>" + t("manualEvidence") + "</h2><p>" +
-              ["Interviews", "Support tickets", "Time logs", "Paid pilots"].map((name) => t(name)).join(" · ") +
-              "</p>" +
-              w.sections
-                .map(
-                  (s) =>
-                    '<p><a href="#sec-' + s.id + '">' + human(s.label) + "</a></p>",
-                )
-                .join("") +
-              '<a class="btn btn-secondary" href="/api/worksheets/' +
-              w.id +
-              '/export">' +
-              t("export") +
-              "</a></aside></div>"
-            : '<article class="card">' + t("open") + "</article>");
+      const projectOf = (w) => opps.find((o) => o.id === w.opportunity_id);
+      const progress = (w) =>
+        t("complete", { percent: w.completion_pct }) +
+        '<progress max="100" value="' + w.completion_pct + '"></progress>';
+      const exportLink = (w) =>
+        '<a class="btn btn-secondary" href="/api/worksheets/' + w.id + '/export">' + t("export") + "</a>";
+      function worksheetList() {
+        main.innerHTML =
+          "<small>" + t("planning") + "</small><h1>" + t("worksheets") + "</h1>" +
+          (sheets
+            .filter(projectOf)
+            .sort((a, b) => projectOf(a).title.localeCompare(projectOf(b).title, lang))
+            .map((w) =>
+              '<article class="card"><h2>' + esc(projectOf(w).title) + "</h2><label>" + progress(w) + "</label>" +
+              '<div class="action-group">' + btn(t("openWorksheet"), "openWorksheet", w.id, true) + exportLink(w) + "</div></article>")
+            .join("") ||
+            '<article class="card"><p>' + t("open") + "</p>" + btn(t("opportunities"), "tab", 1) + "</article>");
+      }
+      function worksheetView(w) {
+        const o = projectOf(w);
+        if (!o) return worksheetList();
+        main.innerHTML =
+          "<small>" + t("worksheet") + "</small><h1>" + esc(o.title) + "</h1>" +
+          btn(t("allWorksheets"), "tab", 4) +
+          '<details class="card"><summary>' + t("opportunity") + '</summary><div id="opportunity">' + opportunityCard(o) + "</div></details>" +
+          '<div class="grid"><article class="card"><form id="plan" data-key="' + w.id + '">' +
+          questions(w.sections, w) +
+          (canEdit() ? submit(t("savePlan")) : "") +
+          '</form></article><aside class="card"><h2>' + progress(w) + "</h2><p>" +
+          t("confirm") +
+          "</p><h2>" + t("publicWeb") + "</h2><p>" + t("publicWebHint") + "</p>" +
+          citationList(o.citations) +
+          "<h2>" + t("manualEvidence") + "</h2><p>" +
+          ["Interviews", "Support tickets", "Time logs", "Paid pilots"].map((name) => t(name)).join(" · ") +
+          "</p>" +
+          w.sections.map((s) => '<p><a href="#sec-' + s.id + '">' + human(s.label) + "</a></p>").join("") +
+          exportLink(w) +
+          "</aside></div>";
       }
       function cards() {
         if (!$("#cards")) return;
@@ -1098,7 +1084,7 @@ const appScript = String.raw`
         return leave();
       }
       // These only change what is on screen. The new view is the feedback.
-      const navigation = ["tab", "auth", "help", "citation", "review", "clearChat"];
+      const navigation = ["tab", "auth", "help", "citation", "review", "openWorksheet", "clearChat"];
       const leaving = ["tab", "help", "citation", "review", "logout"];
       // Pending and success labels by action or form ID. The kit supplies the default ones.
       const labels = {
@@ -1163,23 +1149,33 @@ const appScript = String.raw`
           );
           opps[opps.findIndex((o) => o.id === k)] = opportunity;
           changes++;
-          if (currentKey === k) {
-            const card = $("#opportunity");
-            if (card) card.innerHTML = opportunityCard(opportunity);
-            else return page(1, k);
+          if (currentTab === 4) {
+            const open = sheets.find((w) => w.id === currentKey), card = $("#opportunity");
+            if (card && open?.opportunity_id === k) card.innerHTML = opportunityCard(opportunity);
           } else cards();
           return notice(t("stressReady"));
+        }
+        if (action === "openWorksheet") return page(4, k);
+        if (action === "worksheet") {
+          const view = views, plans = await api("worksheets");
+          let w = plans.worksheets.find((x) => x.opportunity_id === k);
+          if (!w && !canEdit()) throw problem(t("noWorksheet"));
+          w ??= (await api("worksheets", { opportunity_id: k })).worksheet;
+          // Another view was opened while this one loaded.
+          if (view !== views) return;
+          sheets = [w, ...plans.worksheets.filter((x) => x.id !== w.id)];
+          return page(4, w.id, undefined, opps.some((o) => o.id === k));
         }
         if (action === "delete") {
           await api("opportunities/" + k, undefined, "DELETE");
           opps = opps.filter((o) => o.id !== k);
+          const shown = currentTab === 4 && sheets.find((w) => w.id === currentKey);
           sheets = sheets.filter((w) => w.opportunity_id !== k);
           changes++;
-          if (currentKey === k) await page(1);
+          if (shown?.opportunity_id === k) await page(4);
           else cards();
           return notice(t("projectDeleted"));
         }
-        if (action === "worksheet") return page(1, k);
         if (action === "send") {
           const { sent, bundle } = await api(
             "opportunities/" + k + "/send-to-vibe",
@@ -1263,7 +1259,7 @@ const appScript = String.raw`
             "PATCH",
           );
           notice(t("saved"));
-          await page(1, form.dataset.opportunity);
+          await page(4, k);
           return BlastoUI.setFormDirty($("#plan"), "saved");
         }
         if (form.id === "share") {
