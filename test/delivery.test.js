@@ -241,3 +241,43 @@ test("a start that fails says why, and signing out stays quiet", async () => {
   assert.match(guest.main(), /id="auth" data-mode="login"/);
   assert.ok(!guest.elements["#loginAlert"].innerHTML);
 });
+
+test("only the owner can delete a project, after a confirmation", async () => {
+  const { app, call, token } = await fixture();
+  const { opportunities: [o, other] } = await call("research/runs", { token, data: research }, 201);
+  await call("worksheets", { token, data: { opportunity_id: o.id } }, 201);
+  const { token: guest } = await call("auth/register", { data: { ...owner, email: "editor@example.org", invite_code: "TEST" } });
+  await call("projects/" + o.id + "/shares", { token, data: { email: "editor@example.org", role: "editor" } });
+  const shared = await open(app, guest);
+  await shared.context.page(1);
+  assert.match(shared.elements["#cards"].innerHTML, new RegExp(o.id));
+  assert.doesNotMatch(shared.elements["#cards"].innerHTML, /data-action="delete"/);
+
+  const page = await open(app, token), { context, elements } = page;
+  const press = key => context.document.onclick({ target: { closest: () => ({ dataset: { action: "delete", key }, isConnected: true }) } });
+  // The kit draws the button states, which need a real DOM.
+  context.BlastoUI.runAction = (button, task) => task();
+  const asked = [];
+  let agree = false;
+  context.BlastoUI.confirmDialog = async (message, { danger, confirmLabel }) => { asked.push([message, danger, confirmLabel]); return agree; };
+  await context.page(1);
+  await press(o.id);
+  assert.deepEqual(asked, [[translate("en", "deleteProjectConfirm", { title: o.title }), true, translate("en", "deleteProject")]]);
+  assert.ok(!page.requests.some(request => request.startsWith("DELETE")));
+
+  agree = true;
+  await press(o.id);
+  assert.ok(page.requests.includes("DELETE /api/opportunities/" + o.id));
+  assert.doesNotMatch(elements["#cards"].innerHTML, new RegExp(o.id));
+  assert.match(elements["#cards"].innerHTML, new RegExp(other.id));
+  assert.equal(context.toasts.at(-1).message, translate("en", "projectDeleted"));
+  await call("opportunities/" + o.id, { token }, 404);
+  assert.deepEqual((await call("worksheets", { token })).worksheets, []);
+  assert.ok(!(await call("opportunities", { token: guest })).opportunities.length);
+
+  // Deleting the open project returns to the list.
+  await context.page(1, other.id);
+  await press(other.id);
+  assert.match(page.main(), /id="cards"/);
+  assert.doesNotMatch(elements["#cards"].innerHTML, new RegExp(other.id));
+});
