@@ -281,7 +281,7 @@
       "service": "blasto-core",
       "method": "POST",
       "path": "/api/v1/ai/route",
-      "notes": "Open-source core-safety (https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. It screens research prompts, including those from scheduled runs.",
+      "notes": "Runs research prompts, including those from scheduled runs.",
       "fallback": "offline research",
       "optional": true
     },
@@ -556,7 +556,7 @@
     "research": {
       "read": "Only active, approved entries reach Core input.system_context as labeled data. Use 40 percent for company context and 60 percent for personal context, transferring unused budget. Rank pinned entries first, then relevance and recency. Required company rules win on shared topics. Otherwise personal preferences and conventions override company conventions on those topics. System and safety rules retain priority.",
       "suggestions": "Use background entries as editable suggestions for empty industry, persona and workflow fields. Promote matches to pinned interests and goals without changing pulse_score. Include only relevant, scrubbed memory in Vibe handoffs. Research and handoff send memory only to the deployment's CORE_URL and VIBE_URL. No account or workspace setting can redirect it.",
-      "write": "Personal auto_learn defaults on. Repeated research or saves produce interest entries. Worksheet decisions and promoted ideas produce project_learning entries. Use source_service pulse and source_ref pulse:<project or run id>. Never learn from refusals or safety blocks. Company auto-learning defaults off and produces only suggested entries until the owner approves them."
+      "write": "Personal auto_learn defaults on. Repeated research or saves produce interest entries. Worksheet decisions and promoted ideas produce project_learning entries. Use source_service pulse and source_ref pulse:<project or run id>. Never learn from refusals. Company auto-learning defaults off and produces only suggested entries until the owner approves them."
     }
   },
   "endpoints": [

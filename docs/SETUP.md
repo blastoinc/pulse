@@ -161,8 +161,6 @@ Help sends the recent conversation and matching articles to POST /api/help/ask a
 
 ## Trust and Guardrails
 
-Open-source [core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core deployment. It runs in enforce mode, blocks serious public safety harms and fails closed on content requests. It screens research prompts, including those from scheduled runs.
-
 Settings links to Blasto Core for approvals and emergency stop. Trust API calls use the signed-in Core session. Core enforces tenant, role and MFA checks. Sharing a project gives no fleet access. Deployment research credentials stay separate.
 
 A failed research request, failed Vibe import or unexpected application error can signal an error. Malformed research results and watchdog crashes signal an invariant. Reports are best effort. Core decides when to trip a breaker and pause the bot.
