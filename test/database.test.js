@@ -8,9 +8,11 @@ import { runPage } from "./adapter.js";
 
 const { contract } = await import("./database_contract.js");
 const { d1 } = await import("../src/adapters/d1.ts");
-const { remote, StorageFailure } = await import("../src/adapters/database.ts");
-const { hyperdriveOptions, mysql, mysqlUrl } = await import("../src/adapters/mysql.ts");
+const { remote, StorageConflict, StorageFailure } = await import("../src/adapters/database.ts");
+const { hyperdrive, mysql, mysqlUrl } = await import("../src/adapters/mysql.ts");
 const { memory } = await import("../src/adapters/storage.ts");
+const { connect } = await import("../generated/blasto/node.mjs");
+const { useConnect } = await import("../generated/blasto/host.mjs");
 const { hosted } = await import("../src/runtime.ts");
 const { PulseApp } = await import("../src/app.ts");
 const { configureNode, configureWorker } = await import("../scripts/setup.js");
@@ -49,6 +51,7 @@ test("D1 persists KV state and rejects stale writers", async () => {
 test("MySQL persists KV state over plain and TLS connections", {
   skip: !process.env.PULSE_TEST_MYSQL_URL,
 }, async () => {
+  useConnect(connect);
   const url = new URL(process.env.PULSE_TEST_MYSQL_URL);
   await contract(() => remote(mysql(mysqlUrl(url.href))));
   url.searchParams.set("sslmode", "require");
@@ -58,17 +61,39 @@ test("MySQL persists KV state over plain and TLS connections", {
   await assert.rejects(remote(mysql(mysqlUrl(url.href))), StorageFailure);
 });
 
+test("MySQL saves copies that are larger than one call", {
+  skip: !process.env.PULSE_TEST_MYSQL_URL,
+}, async () => {
+  useConnect(connect);
+  const database = mysql(mysqlUrl(process.env.PULSE_TEST_MYSQL_URL));
+  const prefix = "large:" + crypto.randomUUID() + ":";
+  const text = "\\\"'😀\t".repeat(250000);
+  const rows = [...Array(700)].map((_, i) => [prefix + "n" + i, JSON.stringify({ i })]);
+  const gone = [prefix + "gone", "1"];
+  const before = await database.load();
+  await database.save(before.revision, [gone], []);
+  await database.save(before.revision + 1, [[prefix + "text", text], ...rows], [gone[0]]);
+  // A writer with an old copy must not change anything, however much it saves.
+  await assert.rejects(database.save(before.revision + 1, [[prefix + "text", text + "!"]], []), StorageConflict);
+  const after = await database.load();
+  assert.equal(after.revision, before.revision + 2);
+  const mine = new Map(after.rows.filter(([key]) => key.startsWith(prefix)));
+  assert.equal(mine.size, 701);
+  assert.ok(mine.get(prefix + "text") === text);
+  await database.save(after.revision, [], [...mine.keys()]);
+  assert.ok((await database.load()).rows.every(([key]) => !key.startsWith(prefix)));
+});
+
 test("MySQL connections verify TLS by default and reject other databases", () => {
   const url = "mysql://pulse:p%40ss@db.example.org/pulse";
-  assert.deepEqual(mysqlUrl(url), {
-    host: "db.example.org", port: 3306, user: "pulse", password: "p@ss", database: "pulse",
-    ssl: { rejectUnauthorized: true, verifyIdentity: true },
-  });
-  assert.deepEqual(mysqlUrl(url + "?sslmode=require").ssl, { rejectUnauthorized: false, verifyIdentity: false });
-  assert.equal(mysqlUrl(url + "?sslmode=disable").ssl, undefined);
+  const address = mode => ({ MYSQL_URL: url + "?ssl-mode=" + mode });
+  assert.deepEqual(mysqlUrl(url), address("VERIFY_IDENTITY"));
+  assert.deepEqual(mysqlUrl(url + "?sslmode=verify-full"), address("VERIFY_IDENTITY"));
+  assert.deepEqual(mysqlUrl(url + "?sslmode=require"), address("REQUIRED"));
+  assert.deepEqual(mysqlUrl(url + "?sslmode=disable"), address("DISABLED"));
   for (const bad of ["", "postgres://localhost/pulse", "mysql://localhost", url + "?sslmode=prefer"])
     assert.throws(() => mysqlUrl(bad), StorageFailure);
-  assert.throws(() => hyperdriveOptions({ connectionString: "postgresql://localhost/pulse" }), StorageFailure);
+  assert.throws(() => hyperdrive({ connectionString: "postgresql://localhost/pulse" }), StorageFailure);
 });
 
 function licensed(t) {

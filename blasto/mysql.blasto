@@ -1,0 +1,150 @@
+import { execute, query, queryOne, transaction } from "blasto:mysql";
+import { array, failed, members, object, pair, parts, quote, raw, text, whole, yes } from "./json.blasto";
+
+// Pulse keeps its records in one MySQL table. The host loads them page by page and
+// saves the changed ones. Blasto finds the database through the HYPERDRIVE binding
+// or MYSQL_URL. A failure is an answer with an error, which never holds an address,
+// SQL or a value.
+
+export function storeProblem(reason: string): string {
+    return object([pair("error", quote(reason))]);
+}
+
+// NOW() keeps Hyperdrive from answering with a saved copy.
+export function readRevision(): string {
+    if (const row = queryOne("SELECT revision, NOW() AS fresh FROM pulse_meta WHERE id = 1")) {
+        return raw(members(row), "revision");
+    } else (const reason) {
+        return "!" + reason;
+    }
+}
+
+// The revision of the stored records. The first start makes the tables. pulse_meta
+// comes last, so once it has a row, everything else is there too.
+export function openStore(): string {
+    let revision = readRevision();
+    if (revision === "!no row matched" || revision.endsWith(" 42S02")) {
+        for (const sql of [
+            "CREATE TABLE IF NOT EXISTS pulse_kv(k VARCHAR(512) PRIMARY KEY, v LONGTEXT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin",
+            "CREATE TABLE IF NOT EXISTS pulse_meta(id INT PRIMARY KEY, revision BIGINT NOT NULL) ENGINE=InnoDB",
+            "INSERT IGNORE INTO pulse_meta(id, revision) VALUES(1, 0)",
+        ]) {
+            const made = execute(sql) ?? "!";
+            if (failed(made)) return storeProblem("could not create the tables");
+        }
+        revision = readRevision();
+    }
+    return failed(revision) ? storeProblem(revision.stripPrefix("!")) : object([pair("revision", revision)]);
+}
+
+// The records after a key, in order. A reply has a size limit, so ask for fewer
+// records when they are long. A long value comes with its first piece and its length.
+export function storePage(after: string, limit: i64): string {
+    let count = limit;
+    while (count > 0) {
+        const values = array([quote(after), `${count}`]);
+        if (const rows = query("SELECT k, LEFT(v, 150000) AS v, CHAR_LENGTH(v) AS size, NOW() AS fresh FROM pulse_kv WHERE k > ? ORDER BY k LIMIT ?", values)) {
+            return rows;
+        } else (const reason) {
+            if (!reason.startsWith("the reply exceeds") || count === 1) return storeProblem(reason);
+        }
+        count = count / 4 > 0 ? count / 4 : 1;
+    }
+    return storeProblem("no records were asked for");
+}
+
+export function storePiece(key: string, start: i64): string {
+    const values = array([`${start}`, quote(key)]);
+    if (const row = queryOne("SELECT SUBSTRING(v, ?, 150000) AS v, NOW() AS fresh FROM pulse_kv WHERE k = ?", values)) {
+        return object([pair("v", raw(members(row), "v"))]);
+    } else (const reason) {
+        // Someone deleted the record. The host then finds a new revision and loads again.
+        return reason === "no row matched" ? "{\"v\":\"\"}" : storeProblem(reason);
+    }
+}
+
+export function sqlStep(sql: string, params: string[], changes: string): string {
+    return object([pair("sql", quote(sql)), pair("params", array(params)), pair("changes", changes)]);
+}
+
+// One statement for each group of rows, as the inside of a list.
+export function sqlGroups(before: string, row: string, after: string, width: u32, size: u32, values: string[]): string {
+    const all: string[] = [];
+    let params = "";
+    let marks = "";
+    let used: u32 = 0;
+    for (const value of values) {
+        params = params === "" ? value : params + "," + value;
+        used += 1;
+        if (used % width === 0) marks = marks === "" ? row : marks + "," + row;
+        if (used === width * size) {
+            all.push(sqlStep(before + marks + after, [params], ""));
+            params = "";
+            marks = "";
+            used = 0;
+        }
+    }
+    if (marks !== "") all.push(sqlStep(before + marks + after, [params], ""));
+    return all.join(",");
+}
+
+// Save every change or none. The first statement stops a writer whose copy is old.
+// A large save has parts that already wait in pulse_stage under its batch name.
+export function saveStatements(a: Map<string, string>): string {
+    const batch = raw(a, "batch");
+    const all: string[] = [];
+    all.push(sqlStep("UPDATE pulse_meta SET revision = revision + 1 WHERE id = 1 AND revision = ?", [raw(a, "revision")], "1"));
+    if (batch !== "") {
+        all.push(sqlStep("REPLACE INTO pulse_kv(k, v) SELECT k, v FROM pulse_stage WHERE batch = ? AND part = 0", [batch], ""));
+        for (let part: i64 = 1; part < whole(a, "parts"); part++) {
+            all.push(sqlStep("UPDATE pulse_kv JOIN pulse_stage ON pulse_stage.k = pulse_kv.k SET pulse_kv.v = CONCAT(pulse_kv.v, pulse_stage.v) WHERE pulse_stage.batch = ? AND pulse_stage.part = ?", [batch, `${part}`], ""));
+        }
+        all.push(sqlStep("DELETE pulse_kv FROM pulse_kv JOIN pulse_stage ON pulse_stage.k = pulse_kv.k WHERE pulse_stage.batch = ? AND pulse_stage.part = -1", [batch], ""));
+        all.push(sqlStep("DELETE FROM pulse_stage WHERE batch = ?", [batch], ""));
+    }
+    const puts = sqlGroups("REPLACE INTO pulse_kv(k, v) VALUES ", "(?,?)", "", 2, 20, parts(raw(a, "puts")).all);
+    const deletes = sqlGroups("DELETE FROM pulse_kv WHERE k IN (", "?", ")", 1, 100, parts(raw(a, "deletes")).all);
+    if (puts !== "") all.push(puts);
+    if (deletes !== "") all.push(deletes);
+    return array(all);
+}
+
+export function saveStore(a: Map<string, string>): string {
+    if (const counts = transaction(saveStatements(a))) {
+        return quote(counts.startsWith("[1") ? "saved" : "conflict");
+    } else (const reason) {
+        return saveProblem(reason);
+    }
+}
+
+export function saveProblem(reason: string): string {
+    return reason === "statement 1: changed 0 rows instead of 1" ? quote("conflict") : storeProblem(reason);
+}
+
+// Put part of a large save aside. Nothing reads it before the save that names its
+// batch. A save that never finished leaves parts behind, so drop those after a day.
+export function stageParts(a: Map<string, string>): string {
+    if (yes(a, "first")) {
+        const made = execute("CREATE TABLE IF NOT EXISTS pulse_stage(batch CHAR(36) NOT NULL, k VARCHAR(512) NOT NULL, part INT NOT NULL, v LONGTEXT NOT NULL, created TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(batch, k, part)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin") ?? "!";
+        if (failed(made)) return storeProblem("could not create pulse_stage");
+        const dropped = execute("DELETE FROM pulse_stage WHERE created < NOW() - INTERVAL 1 DAY") ?? "!";
+        if (failed(dropped)) return storeProblem("could not clear old parts");
+    }
+    const all = sqlGroups("INSERT INTO pulse_stage(batch, k, part, v) VALUES ", "(?,?,?,?)", "", 4, 20, parts(raw(a, "pieces")).all);
+    if (const counts = transaction("[" + all + "]")) {
+        return quote(counts.startsWith("[") ? "staged" : "");
+    } else (const reason) {
+        return storeProblem(reason);
+    }
+}
+
+export function mysqlOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "mysql.open" => openStore(),
+        "mysql.page" => storePage(text(a, "after"), whole(a, "limit")),
+        "mysql.piece" => storePiece(text(a, "key"), whole(a, "start")),
+        "mysql.stage" => stageParts(a),
+        "mysql.save" => saveStore(a),
+        _ => ""
+    };
+}

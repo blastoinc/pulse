@@ -48,7 +48,7 @@ npx wrangler d1 create blasto-pulse
 npm run setup -- --database d1 --id DATABASE_ID
 ```
 
-Keep Hyperdrive caching disabled. Cached reads can return old sessions and permissions. Use a dedicated MySQL database and a user with CREATE, SELECT, INSERT, UPDATE and DELETE. Pulse creates the `pulse_meta` and `pulse_kv` tables on first use. For local development with Hyperdrive, set `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` to a `mysql://` URL before `npm run dev`.
+Keep Hyperdrive caching disabled. Cached reads can return old sessions and permissions. Use a dedicated MySQL database and a user with CREATE, SELECT, INSERT, UPDATE and DELETE. Pulse creates the `pulse_meta` and `pulse_kv` tables on first use, and `pulse_stage` for its first large save. For local development with Hyperdrive, set `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` to a `mysql://` URL before `npm run dev`.
 
 Self-hosted servers cannot use Hyperdrive or D1 bindings. Set `STORAGE_BACKEND=mysql` and `DATABASE_URL` in `.env` to use a direct MySQL connection. See [self-hosting](self-hosting.md#persistence-and-mail).
 

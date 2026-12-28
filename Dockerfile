@@ -1,11 +1,9 @@
 FROM node:22-bookworm-slim AS bundle
 WORKDIR /build
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts
+COPY package.json ./
 COPY src ./src
-COPY generated/blasto/host.mjs generated/blasto/program.wasm ./generated/blasto/
-# The MySQL driver is CommonJS and needs require inside the ESM bundle.
-RUN npx --yes esbuild@0.25.12 src/server.ts --bundle --platform=node --conditions=pulse-bundle --loader:.wasm=binary --target=node22 --format=esm --minify --legal-comments=none --banner:js="import{createRequire}from'node:module';const require=createRequire(import.meta.url);" --outfile=pulse.mjs
+COPY generated/blasto/host.mjs generated/blasto/node.mjs generated/blasto/program.wasm ./generated/blasto/
+RUN npx --yes esbuild@0.25.12 src/server.ts --bundle --platform=node --external:cloudflare:sockets --conditions=pulse-bundle --loader:.wasm=binary --target=node22 --format=esm --minify --legal-comments=none --outfile=pulse.mjs
 
 FROM node:22-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client ca-certificates \

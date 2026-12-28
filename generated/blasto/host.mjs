@@ -628,6 +628,468 @@ async function host_crypto(request, env) {
   return '!the crypto call failed'
 }
 
+// Talk to MySQL through a Hyperdrive binding, at its own address, or to a REST
+// gateway when that is set. A reply starts with "=" for text or "!" for a reason.
+// Reasons never repeat SQL, a value or a message from the database.
+async function host_mysql(request, env) {
+  const rest = env?.[request.endpoint]
+  if (typeof rest === 'string' && rest) return mysqlGateway(request, env)
+  let hyperdrive = env?.[request.binding]
+  if (typeof hyperdrive?.connect !== 'function') {
+    const url = env?.[request.extra]
+    if (typeof url !== 'string' || !url) return `!missing Hyperdrive binding ${request.binding}`
+    if (!url.startsWith('mysql://')) return `!environment variable ${request.extra} must start with mysql://`
+    hyperdrive = mysqlPlace(url)
+    if (!hyperdrive) return `!environment variable ${request.extra} is not a valid database address`
+    if (!hyperdrive.known) return `!environment variable ${request.extra} needs ssl-mode VERIFY_IDENTITY, REQUIRED or DISABLED`
+  } else if (!/^mysql:/.test(hyperdrive.connectionString)) return `!${request.binding} must point to a MySQL database`
+  let socket
+  let timer
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject('the database took too long to answer'), 30000)
+  })
+  // A string is a fixed reason. Anything else could hold private details.
+  try {
+    const statements = mysqlStatements(request)
+    const opened = next => {
+      socket = next
+      socket.closed?.catch(() => {})
+      return socket
+    }
+    opened(await hyperdrive.connect())
+    return '=' + await Promise.race([mysqlRun(socket, hyperdrive, request.action, statements, opened), late])
+  } catch (error) {
+    return '!' + (typeof error === 'string' ? error : 'could not connect to the database')
+  } finally {
+    clearTimeout(timer)
+    // Closing also undoes a transaction that did not finish.
+    try { socket?.close()?.catch(() => {}) } catch {}
+  }
+}
+
+// Read mysql://user:password@host:3306/database. Hyperdrive has its own safe
+// path to the database. Without it, encrypt and check who answers.
+function mysqlPlace(text) {
+  try {
+    const url = new URL(text)
+    const [user, password, database] = [url.username, url.password, url.pathname.slice(1)].map(decodeURIComponent)
+    const hostname = url.hostname.replace(/^\[|\]$/g, '')
+    const local = ['127.0.0.1', '::1', 'localhost'].includes(hostname)
+    const mode = (url.searchParams.get('ssl-mode') ?? url.searchParams.get('sslmode') ?? (local ? 'DISABLED' : 'VERIFY_IDENTITY')).toUpperCase()
+    if (!hostname) return null
+    const secure = mode === 'DISABLED' ? null : { verify: mode === 'VERIFY_IDENTITY' }
+    const at = { hostname, port: Number(url.port || 3306) }
+    return {
+      user, password, database, secure,
+      known: ['DISABLED', 'REQUIRED', 'VERIFY_IDENTITY'].includes(mode),
+      connect: async () => (await blastoConnect())(at, { secureTransport: secure ? 'starttls' : 'off', allowHalfOpen: false }),
+    }
+  } catch {
+    return null
+  }
+}
+
+const mysqlLimit = 1024 * 1024
+const mysqlTooLarge = 'the reply exceeds 1 MiB. Add a LIMIT to the query'
+
+// JSON.parse reads 1.0 as 1, but MySQL divides them differently. Wrap a number
+// that was written as a decimal. Keep every digit of a large whole number.
+function mysqlNumber(_, value, { source = '' } = {}) {
+  if (typeof value !== 'number') return value
+  if (Number.isInteger(value) && !/[.e]/i.test(source) && !Object.is(value, -0)) {
+    if (Number.isSafeInteger(value) || !source) return value
+    const whole = BigInt(source)
+    if (whole >= -(2n ** 63n) && whole < 2n ** 64n) return whole
+  }
+  if (!Number.isFinite(value)) throw new Error('too large')
+  return new Number(value)
+}
+
+// Check every statement before the first one runs.
+function mysqlStatements({ action, sql, values }) {
+  const badValues = 'write the values as a JSON array of text, numbers, true, false or null'
+  const badStatements = 'write the statements as a JSON array of objects with sql, params and changes'
+  let list
+  try { list = JSON.parse(values, mysqlNumber) } catch { throw action === 'transaction' ? badStatements : badValues }
+  if (action !== 'transaction') return [{ sql: mysqlFill(sql, list, badValues) }]
+  if (!Array.isArray(list) || !list.length) throw badStatements
+  return list.map((item, index) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) throw badStatements
+    const { sql, params = [], changes, ...others } = item
+    if (typeof sql !== 'string' || !sql.trim() || sql.includes('\0') || Object.keys(others).length) throw badStatements
+    if ('changes' in item && !(Number.isSafeInteger(changes) && changes >= 0)) throw badStatements
+    // One of these inside a list would end the transaction early.
+    if (/^(?:\s|--[^\n]*(?:\n|$)|#[^\n]*(?:\n|$)|\/\*[^]*?\*\/)*(?:begin|start|commit|end|rollback|abort|savepoint|release)(?![a-z])/i.test(sql)) {
+      throw 'leave out BEGIN, COMMIT and ROLLBACK. transaction adds them for you'
+    }
+    return { sql: mysqlFill(sql, params, badValues, `statement ${index + 1}: `), changes }
+  })
+}
+
+// Hyperdrive has no prepared statements, so write each value into the SQL. A
+// placeholder counts only outside quotes and comments.
+function mysqlFill(sql, values, badValues, place = '') {
+  if (!Array.isArray(values)) throw badValues
+  const written = values.map(value => {
+    if (value === null) return 'NULL'
+    if (typeof value === 'boolean') return value ? '1' : '0'
+    if (value instanceof Number) {
+      const digits = Object.is(+value, -0) ? '-0' : `${value}`
+      return ` ${digits}${/e/.test(digits) ? '' : 'e0'}`
+    }
+    if (typeof value === 'number' || typeof value === 'bigint') {
+      if (typeof value === 'bigint' ? value >= 2n ** 63n : !Number.isSafeInteger(value)) {
+        throw 'a whole number in the values is too large'
+      }
+      return ` ${value}`
+    }
+    // Half of a character pair is not text.
+    if (typeof value !== 'string' || !value.isWellFormed()) throw badValues
+    // The meaning of a backslash depends on a server setting. Hex does not.
+    if (/[\\\0]/.test(value)) {
+      const hex = Array.from(new TextEncoder().encode(value), byte => byte.toString(16).padStart(2, '0'))
+      return `_utf8mb4 x'${hex.join('')}'`
+    }
+    return `'${value.replaceAll("'", "''")}'`
+  })
+  if (!written.length) return sql
+  let used = 0
+  const parts = /'[^'\\]*(?:''[^'\\]*)*'|"[^"\\]*(?:""[^"\\]*)*"|`[^`]*`|--(?=\s|$)[^\n]*|#[^\n]*|\/\*[^]*?\*\/|\/\*|['"`?]/g
+  const filled = sql.replace(parts, part => {
+    if (part === '?') return written[used++] ?? '?'
+    if (/^(?:['"`]|\/\*)$/.test(part)) throw 'send text with a backslash as a value, and close every quote and comment'
+    return part
+  })
+  if (used !== written.length) throw `${place}give one value for each ? in the SQL`
+  return filled
+}
+
+async function mysqlRun(socket, login, action, statements, opened) {
+  let reader = socket.readable.getReader()
+  let writer = socket.writable.getWriter()
+  // Keep every character, even an invisible mark at the start.
+  const text = bytes => new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)
+  let data = new Uint8Array()
+  let sequence = 0
+
+  async function take(count) {
+    while (data.length < count) {
+      const { value, done } = await reader.read()
+      if (done) throw new Error('closed')
+      const joined = new Uint8Array(data.length + value.length)
+      joined.set(data)
+      joined.set(value, data.length)
+      data = joined
+    }
+    const taken = data.subarray(0, count)
+    data = data.subarray(count)
+    return taken
+  }
+  // Every message has a length of three bytes and a counter.
+  async function receive() {
+    const head = await take(4)
+    const length = head[0] | head[1] << 8 | head[2] << 16
+    sequence = head[3] + 1
+    if (length > 2 * mysqlLimit) throw mysqlTooLarge
+    const packet = await take(length)
+    if (packet[0] === 0xff) throw mysqlReason(packet)
+    return packet
+  }
+  function send(...parts) {
+    const body = parts.flatMap(part => part instanceof Uint8Array ? [part] : [Uint8Array.from(part)])
+    const length = body.reduce((sum, part) => sum + part.length, 0)
+    const packet = new Uint8Array(length + 4)
+    packet.set([length, length >> 8, length >> 16, sequence])
+    let at = 4
+    for (const part of body) {
+      packet.set(part, at)
+      at += part.length
+    }
+    return writer.write(packet)
+  }
+  // Read a length, then that many bytes. Nothing means NULL.
+  function cells(packet) {
+    const view = new DataView(packet.buffer, packet.byteOffset, packet.length)
+    let at = 0
+    const length = () => {
+      const first = packet[at++]
+      if (first < 0xfb) return first
+      if (first === 0xfb) return null
+      const size = { 0xfc: 2, 0xfd: 3, 0xfe: 8 }[first]
+      let total = 0
+      for (let index = size - 1; index >= 0; index--) total = total * 256 + view.getUint8(at + index)
+      at += size
+      return total
+    }
+    const bytes = () => {
+      const size = length()
+      if (size === null) return null
+      at += size
+      return packet.subarray(at - size, at)
+    }
+    return { length, bytes, view, skip: count => { at += count }, at: () => at }
+  }
+
+  // Ask for encryption, then go on over the safe connection.
+  async function protect(head) {
+    // Anything sent before the safe connection could be forged.
+    if (data.length) throw new Error('protocol')
+    await send(head)
+    sequence += 1
+    reader.releaseLock()
+    writer.releaseLock()
+    const safe = opened(socket.startTls(login.secure))
+    reader = safe.readable.getReader()
+    writer = safe.writable.getWriter()
+  }
+
+  await mysqlLogin(receive, send, login, protect)
+  // Return the change count and, for a query, the rows as JSON text.
+  async function run(sql, wanted) {
+    sequence = 0
+    await send([3], new TextEncoder().encode(sql))
+    const first = await receive()
+    if (first[0] === 0) {
+      const ok = cells(first)
+      ok.skip(1)
+      return { count: ok.length(), rows: [] }
+    }
+    const columns = []
+    for (let left = cells(first).length(); left > 0; left--) {
+      const column = cells(await receive())
+      for (let skipped = 0; skipped < 4; skipped++) column.bytes()
+      const name = text(column.bytes())
+      column.bytes()
+      const at = column.at() + 1
+      columns.push({
+        name,
+        charset: column.view.getUint16(at, true),
+        size: column.view.getUint32(at + 2, true),
+        type: column.view.getUint8(at + 6),
+      })
+    }
+    await receive()
+    const rows = []
+    let total = 2
+    for (;;) {
+      const packet = await receive()
+      if (packet[0] === 0xfe && packet.length < 9) return { count: 0, rows }
+      if (!wanted) continue
+      const row = cells(packet)
+      const fields = new Map()
+      for (const column of columns) {
+        const bytes = row.bytes()
+        fields.set(column.name, bytes === null ? 'null' : mysqlCell(column, bytes, text))
+      }
+      const line = `{${[...fields].map(([name, value]) => `${JSON.stringify(name)}:${value}`).join(',')}}`
+      total += new TextEncoder().encode(line).length + 1
+      if (total > mysqlLimit) throw mysqlTooLarge
+      rows.push(line)
+      if (wanted === 1) return { count: 0, rows }
+    }
+  }
+
+  async function answer() {
+    if (action !== 'transaction') {
+      const { count, rows } = await run(statements[0].sql, { query: Infinity, queryOne: 1 }[action])
+      if (action === 'execute') return String(count)
+      if (action === 'query') return `[${rows.join(',')}]`
+      if (rows.length) return rows[0]
+      throw 'no row matched'
+    }
+    const counts = []
+    await run('START TRANSACTION')
+    for (const [index, { sql, changes }] of statements.entries()) {
+      try {
+        const { count } = await run(sql)
+        if (changes !== undefined && count !== changes) throw `changed ${count} rows instead of ${changes}`
+        counts.push(count)
+      } catch (error) {
+        if (typeof error !== 'string') throw error
+        await run('ROLLBACK').catch(() => {})
+        throw `statement ${index + 1}: ${error}`
+      }
+    }
+    await run('COMMIT')
+    return JSON.stringify(counts)
+  }
+  try {
+    const reply = await answer()
+    // Say goodbye. The answer is already here, so ignore a failure.
+    sequence = 0
+    send([1]).catch(() => {})
+    return reply
+  } catch (error) {
+    throw typeof error === 'string' ? error : 'the database call failed'
+  }
+}
+
+async function mysqlLogin(receive, send, { user, password, database, secure }, protect) {
+  const encode = text => new TextEncoder().encode(text)
+  const hash = async (name, ...parts) =>
+    new Uint8Array(await crypto.subtle.digest(name, Uint8Array.from(parts.flatMap(part => [...part]))))
+  const mix = (left, right) => left.map((byte, index) => byte ^ right[index % right.length])
+  const until = (packet, at) => {
+    const end = packet.indexOf(0, at)
+    return end === -1 ? packet.length : end
+  }
+  // Prove the password without sending it.
+  async function proof(plugin, seed) {
+    if (!password) return new Uint8Array()
+    if (plugin === 'mysql_native_password') {
+      const once = await hash('SHA-1', encode(password))
+      return mix(once, await hash('SHA-1', seed, await hash('SHA-1', once)))
+    }
+    if (plugin !== 'caching_sha2_password') throw 'could not sign in. Check the user name, and use caching_sha2_password or mysql_native_password'
+    const once = await hash('SHA-256', encode(password))
+    return mix(once, await hash('SHA-256', await hash('SHA-256', once), seed))
+  }
+  const hello = await receive()
+  if (hello[0] !== 10) throw new Error('protocol')
+  let at = until(hello, 1) + 5
+  const size = Math.max(13, hello[at + 16] - 8)
+  const offers = hello[at + 9] | hello[at + 10] << 8
+  let seed = Uint8Array.from([...hello.subarray(at, at + 8), ...hello.subarray(at + 27, at + 27 + size - 1)])
+  at += 27 + size
+  let plugin = new TextDecoder().decode(hello.subarray(at, until(hello, at)))
+  // An unknown default is fine. The database asks for another method next.
+  if (plugin !== 'mysql_native_password') plugin = 'caching_sha2_password'
+  const answer = await proof(plugin, seed)
+  // Report matching rows as changed, as native programs do. Never allow two
+  // statements in one message.
+  const flags = 1 | 2 | 4 | 0x200 | 0x2000 | 0x8000 | 0x80000 | (database && 8) | (secure && 0x800)
+  const head = [flags, flags >> 8, flags >> 16, flags >> 24, 0, 0, 0, 1, 45, ...new Uint8Array(23)]
+  if (secure) {
+    if (!(offers & 0x800)) throw 'the database does not offer a safe connection, so nothing was sent'
+    await protect(head)
+  }
+  await send(
+    head, encode(user), [0, answer.length], answer, ...database ? [encode(database), [0]] : [], encode(plugin), [0],
+  )
+  for (;;) {
+    const packet = await receive()
+    if (packet[0] === 0) return
+    if (packet[0] === 0xfe) {
+      const end = until(packet, 1)
+      plugin = new TextDecoder().decode(packet.subarray(1, end))
+      seed = packet.slice(end + 1, end + 21)
+      await send(await proof(plugin, seed))
+    } else if (packet[0] === 1 && packet[1] === 4 && packet.length === 2) {
+      // The database wants the password itself. An encrypted connection hides
+      // it. Otherwise lock it with the public key of the database.
+      if (secure) {
+        await send(encode(password + '\0'))
+        continue
+      }
+      await send([2])
+      const pem = new TextDecoder().decode((await receive()).subarray(1))
+      const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----|\s/g, '')), c => c.charCodeAt(0))
+      const key = await crypto.subtle.importKey('spki', der, { name: 'RSA-OAEP', hash: 'SHA-1' }, false, ['encrypt'])
+      const locked = mix(encode(password + '\0'), seed)
+      await send(new Uint8Array(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, key, locked)))
+    } else if (packet[0] !== 1 || packet[1] !== 3) {
+      throw new Error('protocol')
+    }
+  }
+}
+
+// Write one value as JSON. Keep every digit of a number.
+function mysqlCell({ type, charset, size }, bytes, text) {
+  const base64 = () => {
+    let binary = ''
+    for (const byte of bytes) binary += String.fromCharCode(byte)
+    return JSON.stringify(btoa(binary))
+  }
+  const value = () => text(bytes)
+  // Write no digits after the seconds, or three, or six, as native programs do.
+  const moment = () => value().replace(' ', 'T').replace(/\.(\d+)$/, (_, digits) => {
+    const part = digits.replace(/0+$/, '')
+    return part && `.${part.padEnd(part.length > 3 ? 6 : 3, '0')}`
+  })
+  switch (type) {
+    case 1:
+      return size === 1 ? String(value() !== '0') : String(BigInt(value()))
+    case 2: case 3: case 8: case 9: case 13:
+      return String(BigInt(value()))
+    case 4: case 5: {
+      // A padded column starts with zeros, which JSON does not allow. Write
+      // very large and very small numbers as native programs do.
+      const number = Number(value())
+      const distance = Math.abs(number)
+      if (distance && (distance < 1e-5 || distance >= 1e16)) return number.toExponential()
+      return `${Object.is(number, -0) ? '-0' : number}${Number.isInteger(number) ? '.0' : ''}`
+    }
+    case 7: case 10: case 12:
+      // MySQL can save an empty date. Read it as null, as native programs do.
+      // A date with only a part missing is not a real day.
+      if (/^0000-00-00(?: 00:00:00(?:\.0+)?)?$/.test(value())) return 'null'
+      if (/^0000|-00/.test(value())) break
+      return JSON.stringify(moment())
+    case 11:
+      return JSON.stringify(value().replace(/^(-?)0(?=\d:)/, '$1').replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1'))
+    case 16:
+      return String(bytes.reduce((total, byte) => total * 256n + BigInt(byte), 0n))
+    case 0: case 246: case 245: case 247: case 248:
+      return JSON.stringify(value())
+    case 15: case 249: case 250: case 251: case 252: case 253: case 254:
+      return charset === 63 ? base64() : JSON.stringify(value())
+  }
+  throw 'a column has a type this module cannot read. Cast it to text in the query'
+}
+
+// A code is safe to show. The message beside it can quote names and values.
+function mysqlReason(packet) {
+  const code = packet[1] | packet[2] << 8
+  const state = packet[3] === 35 ? String.fromCharCode(...packet.subarray(4, 9)) : ''
+  if ([1022, 1048, 1062, 1169, 1216, 1217, 1364, 1451, 1452, 1586, 1830, 1834, 1859, 3819].includes(code)
+    || (code === 4025 && state === '23000')) return 'the change breaks a rule of the table'
+  if (state.startsWith('28')) return 'the database refused the user name or password'
+  return /^[0-9A-Z]{5}$/.test(state)
+    ? `the database rejected the statement with code ${state}`
+    : 'the database rejected the statement'
+}
+
+async function mysqlGateway(request, env) {
+  const maxBytes = 1024 * 1024
+  const read = (name) => (typeof env?.[name] === 'string' ? env[name] : '')
+  const endpoint = read(request.endpoint)
+  if (!endpoint) return `!missing environment variable ${request.endpoint}`
+  const extra = request.extra ? read(request.extra) : ''
+  const base = endpoint.replace(/\/+$/, '')
+  const local = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(\/|$)/.test(base)
+  if (!(base.startsWith('https://') || local)) {
+    return '!use an https address, or http on this computer for tests'
+  }
+  const headers = { 'User-Agent': 'blasto', Accept: 'application/json' }
+  request.method = 'POST'
+  request.path = '/sql'
+  request.body = JSON.stringify({ action: request.action, query: request.sql, params: JSON.parse(request.values) })
+  if (extra) headers['X-Blasto-Database'] = extra
+
+  const url = request.path.startsWith('http://') || request.path.startsWith('https://')
+    ? request.path
+    : base + request.path
+  const sends = request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH'
+  try {
+    const response = await fetch(url, {
+      method: request.method,
+      headers: { ...headers, ...(sends ? { 'Content-Type': 'application/json' } : {}) },
+      body: sends ? request.body : undefined,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(30000),
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      return `!HTTP ${response.status}`
+    }
+    const text = await response.text()
+    if (text.length > maxBytes) return '!the reply exceeds 1 MiB'
+    return text.includes('\0') ? '!the reply is not UTF-8 text' : '=' + (text || 'OK')
+  } catch (error) {
+    return error?.name === 'TimeoutError' ? '!MySQL took too long to answer' : '!the MySQL call failed'
+  }
+}
+
 // Read one value with JSON.parse. The Rust side has checked the pointer.
 async function host_json({ action, json, pointer, reasons }) {
   const [invalid, missing, large] = reasons
@@ -662,7 +1124,19 @@ async function host_json({ action, json, pointer, reasons }) {
   }
 }
 
-const hosts = { http: host_http, crypto: host_crypto, json: host_json }
+// Only Workers have this module, so load it when a program opens a connection.
+let blastoOwn = null
+const blastoOwnConnect = () => blastoOwn !== null
+async function blastoConnect() {
+  return blastoOwn ?? (await import('cloudflare:sockets')).connect
+}
+
+// A server outside Cloudflare brings its own way to open a connection. Pass
+// connect from node.mjs once, before the first run.
+export function useConnect(connect) {
+  blastoOwn = connect
+}
+const hosts = { http: host_http, crypto: host_crypto, mysql: host_mysql, json: host_json }
 const maxCalls = 20
 const maxVisitCalls = 1000 // For one visitor who stays for a while.
 const maxParts = 10000 // Parts of open replies, which are not new calls.

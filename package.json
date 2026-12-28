@@ -23,8 +23,5 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",
     "typescript": "^5.9.3"
-  },
-  "dependencies": {
-    "mysql2": "3.27.0"
   }
 }

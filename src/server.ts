@@ -1,12 +1,19 @@
 import { createServer } from "node:http";
 import { Buffer } from "node:buffer";
 import process from "node:process";
+import { connect } from "../generated/blasto/node.mjs";
+import { useConnect } from "../generated/blasto/host.mjs";
 import { ask, num } from "./blasto-runtime.ts";
 import { RulesFailure } from "./failure.ts";
+import { remote } from "./adapters/database.ts";
 import { smtp } from "./adapters/email.ts";
+import { mysql, mysqlUrl } from "./adapters/mysql.ts";
 import { disk, s3 } from "./adapters/object-storage.ts";
 import { postgres, PostgresConflict, sqlite } from "./adapters/storage.ts";
 import { hosted, runtime } from "./runtime.ts";
+
+// Blasto rules open their database connections through Node.
+useConnect(connect);
 
 async function start() {
   const { env } = process;
@@ -23,9 +30,6 @@ async function start() {
   let serve: (request: Request) => Promise<Response>;
   let close = () => {};
   if (backend === "mysql") {
-    // Load the driver only when selected so other backends run without installed packages.
-    const { mysql, mysqlUrl } = await import("./adapters/mysql.ts");
-    const { remote } = await import("./adapters/database.ts");
     const database = mysql(mysqlUrl(env.DATABASE_URL ?? ""));
     serve = hosted(() => remote(database), config);
   } else {
