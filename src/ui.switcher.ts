@@ -16,9 +16,9 @@ export const quickJumpStyle = String.raw`
 #quickJump .empty { text-align:center; padding:16px; color:var(--blasto-muted) }
 `;
 
-/** Shared by the app and license pages. Without a list from the server, shows every app for this environment. */
+/** Shared by the app and license pages. The menu and quick jump share the same workspace filter. */
 export const switcherList = String.raw`(found) =>
-        (found?.length ? found : BlastoUI.getDefaultApps()).map((app) => {
+        (BlastoUI.workspaceApps(found) ?? (found?.length ? found : BlastoUI.getDefaultApps())).map((app) => {
           const key = "switcher_desc_" + app.id.replace("-", "_");
           return { ...app, description: t(key) };
         })`;
