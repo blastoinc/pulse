@@ -218,7 +218,7 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
       const link = node({ text: "billing.renew" }), menu = node({ label: "menu" }), logout = {}, root = { lang: "en" };
       let shown;
       runInNewContext(script, {
-        BlastoUI: { getDefaultApps, initNavSheet() {}, initAppSwitcher(opts) { shown = opts; } },
+        BlastoUI: { getDefaultApps, workspaceApps: globalThis.BlastoUI.workspaceApps, initNavSheet() {}, initAppSwitcher(opts) { shown = opts; } },
         document: {
           documentElement: root,
           querySelector: () => logout,

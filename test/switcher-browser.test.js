@@ -59,6 +59,27 @@ test("signed-out header and app lists on both environments, languages and themes
   }
 });
 
+test("a managed sign-in stays within its workspace on desktop and mobile", options, async t => {
+  const app = new PulseApp(new KV(), { BLASTO_INVITE_CODES: "TEST" });
+  const origin = "https://studio.pulse.blasto.dev";
+  const page = await browser(t, req => new URL(req.url).origin === origin ? app.fetch(req) : other());
+  await page.size(1280, false);
+  await page.open(origin + "/", "document.querySelector('.blasto-signin-card')");
+  for (const lang of ["en", "es"]) for (const theme of ["light", "dark"]) {
+    const local = expected("blasto.dev", lang).filter(a => ["pulse", "core"].includes(a.id))
+      .map(a => ({ ...a, url: a.url.replace("https://", "https://studio.") }));
+    await page.size(1280, false);
+    await page.run(`BlastoUI.setPreference("${theme}", { notify: false }); $("#language").onchange({ target: { value: "${lang}" } })`);
+    await page.run('document.querySelector("[data-blasto-app-switcher]").click()');
+    assert.deepEqual(await page.run(rows("[role=menu]")), local);
+    await page.key("Escape");
+    await page.size(375, true);
+    await page.run('document.querySelector("#menu").click()');
+    assert.deepEqual(await page.run(rows("#navSheet")), local);
+    await page.run("BlastoUI.closeNavSheet()");
+  }
+});
+
 test("tapping an app in the mobile menu opens it, and the header fits small phones", options, async t => {
   const db = new KV();
   const app = new PulseApp(db, { BLASTO_INVITE_CODES: "TEST" });

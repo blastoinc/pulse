@@ -172,6 +172,7 @@ async function client(hostname, { initialSwitcher = null, lang = "en" } = {}) {
     location: { reload() { state.reloads++; }, hostname, assign() {} },
     BlastoUI: {
       getDefaultApps: () => BlastoUI.getDefaultApps({ hostname, lang }),
+      workspaceApps: apps => BlastoUI.workspaceApps(apps, { hostname, lang }),
       initAppSwitcher(opts) {
         state.shown = opts.apps;
         return { apps: opts.apps, update(next) { state.shown = next.apps; }, close() {} };
@@ -251,4 +252,19 @@ test("foreground retries failures, logout discards pending results and suspensio
   page.ui.reset({ id: "next" });
   await page.reply({ status: 402 });
   assert.equal(page.state.reloads, 1);
+});
+
+test("Cloud uses signed origins and a workspace-only fallback for the menu and quick jump", async () => {
+  const hostname = "alpha.pulse.blasto.dev";
+  const instance_urls = { core: "https://alpha.core.blasto.dev", pulse: "https://" + hostname,
+    admin: "https://admin.blasto.dev", bots: "https://beta.bots.blasto.dev", vibe: "https://alpha.vibe.blasto.dev" };
+  const env = { verifiedManifest: () => ({ ...manifest, instance_urls, entitlements: { products: ["*"] } }) };
+  const selected = appSwitcher(env, {}, true, "https://" + hostname + "/");
+  assert.deepEqual(selected.entitled_apps.map(app => app.id), ["core", "vibe", "pulse"]);
+  for (const lang of ["en", "es"]) {
+    const page = await client(hostname, { lang });
+    assert.deepEqual(page.state.shown.map(app => app.id), ["core", "pulse"]);
+    const signed = await client(hostname, { initialSwitcher: selected, lang });
+    assert.deepEqual(signed.state.shown.map(app => app.id), ["core", "vibe", "pulse"]);
+  }
 });
