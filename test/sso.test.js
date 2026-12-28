@@ -413,7 +413,8 @@ test("Send to Vibe names a linked account by its Core user ID", async (t) => {
 
 test("server requests prefer the Core service binding", async (t) => {
   let bound = 0, serve;
-  const CORE = { async fetch(request) {
+  const CORE = { async fetch(input, init) {
+    const request = new Request(input, init);
     bound++;
     return serve(request.url, { method: request.method, body: await request.text() });
   } };
