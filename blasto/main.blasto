@@ -8,6 +8,7 @@ import { clientOps } from "./client.blasto";
 import { deliveryOps } from "./delivery.blasto";
 import { helpOps } from "./help.blasto";
 import { grantBinding, judge, licenseOps, openLicense, withinGrant } from "./licensing.blasto";
+import { fileFound, fileOps, fileProblem, writeFile } from "./files.blasto";
 import { mailLetter, mailOps, mailServer } from "./mail.blasto";
 import { mysqlOps, saveProblem, saveStatements, sqlGroups } from "./mysql.blasto";
 import { originOps } from "./origins.blasto";
@@ -467,6 +468,7 @@ function answer(op: string, input: string): string {
             "research" => researchOps(op, a),
             "route" => routeOps(op, a),
             "sso" => ssoOps(op, a),
+            "files" => fileOps(op, a),
             "mail" => mailOps(op, a),
             "mysql" => mysqlOps(op, a),
             "switcher" => switcherOps(op, a),
@@ -481,7 +483,7 @@ function answer(op: string, input: string): string {
     }
 }
 
-function main(op: string, input: string): void {
+function main(op: string, input: string, file: string): void {
     if (op === "score") {
         const values: float[] = JSON.parse(input);
         console.log(score(values));
@@ -504,7 +506,11 @@ function main(op: string, input: string): void {
     }
     if (op === "switcher") console.log(switcherApps());
     if (op === "sibling") console.log(siblingEnv(input));
-    if (op.includes(".")) {
+    // A file comes beside its facts, since JSON.parse takes at most 1 MiB.
+    if (op === "files.put") {
+        const facts: Map<string, string> = JSON.parse(input);
+        console.log(writeFile(facts, file));
+    } else if (op.includes(".")) {
         // An unknown operation prints nothing, which the host treats as a failure.
         const result = answer(op, input);
         if (result !== "") console.log(result);
@@ -529,3 +535,9 @@ test(mailServer(members("{\"host\":\"::1\",\"port\":\"2525\",\"secure\":\"false\
 test(mailServer(members("{\"host\":\"mail.test\",\"user\":true}")) === "\"invalid\"");
 test(mailServer(members("{\"secure\":\"true\",\"user\":true}")) === "\"invalid\"");
 test(mailLetter(members("{\"to\":\"sam@mail.test\",\"subject\":\"Hi\",\"text\":\"Ready\"}")) === "{\"from\":\"Blasto Pulse <pulse@blasto.dev>\",\"to\":\"sam@mail.test\",\"subject\":\"Hi\",\"body\":\"Ready\"}");
+
+// Files in R2 or on an S3 server.
+test(fileFound("//4A") === "//4A");
+test(fileFound("") === "\"empty\"");
+test(fileProblem("no object is saved under this key") === "\"missing\"");
+test(fileProblem("the bucket is in another region") === "{\"error\":\"the bucket is in another region\"}");

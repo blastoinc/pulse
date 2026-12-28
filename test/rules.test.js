@@ -47,7 +47,7 @@ function altered(t, answers) {
         wasi.args_sizes_get(0, 4);
         const [count, size] = new Uint32Array(memory.buffer, 0, 2);
         wasi.args_get(16, 64);
-        const op = new TextDecoder().decode(new Uint8Array(memory.buffer, 64, size)).split("\0")[count - 2];
+        const op = new TextDecoder().decode(new Uint8Array(memory.buffer, 64, size)).split("\0")[count - 3];
         if (!Object.hasOwn(answers, op)) {
           const real = new Real(program, { wasi_snapshot_preview1: wasi });
           memory = real.exports.memory;

@@ -1,3 +1,5 @@
+import { call, either, object, oneOf, str, type Shape } from "../blasto-runtime.ts";
+
 export interface Objects {
   get(key: string): Promise<Uint8Array | undefined>;
   put(key: string, body: Uint8Array): Promise<void>;
@@ -23,48 +25,43 @@ export async function disk(root: string): Promise<Objects> {
   };
 }
 
-async function mac(key: Uint8Array, value: string) {
-  const k = await crypto.subtle.importKey("raw", key.slice(),
-    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return new Uint8Array(await crypto.subtle.sign("HMAC", k, encode(value)));
+const encoded = (body: Uint8Array) => {
+  let binary = "";
+  // A call takes a limited number of arguments.
+  for (let i = 0; i < body.length; i += 0x8000) binary += String.fromCharCode(...body.subarray(i, i + 0x8000));
+  return btoa(binary);
+};
+// A file travels to and from a rule as base64 text, so its size is limited.
+const largest = 3 * 1024 * 1024 - 64;
+
+/** Files that blasto/files.blasto keeps in a bucket. Access holds the binding or the sign-in. */
+function bucket(where: { r2?: true; bucket?: string }, access: object): Objects {
+  const go = async <T>(op: string, facts: object, shape: Shape<T>, file?: string): Promise<T> => {
+    const answer = await call(op, { ...where, ...facts }, either(shape, object({ error: str })), access, file);
+    if (typeof answer === "object" && answer !== null && "error" in answer) throw Error("Object storage: " + answer.error);
+    return answer as T;
+  };
+  return {
+    async get(key) {
+      const found = await go("files.get", { key }, either(oneOf("missing", "empty"), object({ file: str })));
+      if (found === "empty") return new Uint8Array();
+      if (found !== "missing") return Uint8Array.from(atob(found.file), c => c.charCodeAt(0));
+    },
+    async put(key, body) {
+      if (body.length > largest) throw Error("Object storage: the file is too large");
+      await go("files.put", { key }, oneOf("saved"), encoded(body));
+    },
+    async delete(key) { await go("files.delete", { key }, oneOf("gone")); },
+  };
 }
+
+export const r2 = (binding: R2Bucket) => bucket({ r2: true }, { R2_BUCKET: binding });
 
 export function s3(env: Record<string, string | undefined>): Objects {
   const { S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY, S3_REGION = "us-east-1" } = env;
   if (!S3_ENDPOINT || !S3_BUCKET || !S3_ACCESS_KEY || !S3_SECRET_KEY) throw Error("S3 config");
-  const endpoint = new URL(S3_ENDPOINT);
-  const request = async (method: string, key: string, body?: Uint8Array) => {
-    const path = "/" + [S3_BUCKET, ...key.split("/")].map(part => {
-      if (part === "." || part === "..") throw Error("Invalid key");
-      return encodeURIComponent(part).replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
-    }).join("/");
-    const date = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
-    const hash = await digest(body ?? new Uint8Array());
-    const signed = "host;x-amz-content-sha256;x-amz-date";
-    const canonical = [method, path, "", "host:" + endpoint.host,
-      "x-amz-content-sha256:" + hash, "x-amz-date:" + date, "", signed, hash].join("\n");
-    const scope = [date.slice(0, 8), S3_REGION, "s3", "aws4_request"];
-    let secret = encode("AWS4" + S3_SECRET_KEY);
-    for (const part of scope) secret = await mac(secret, part);
-    const signature = hex((await mac(secret, ["AWS4-HMAC-SHA256", date,
-      scope.join("/"), await digest(encode(canonical))].join("\n"))).buffer);
-    const res = await fetch(endpoint.origin + path, {
-      method, body: body?.slice(), redirect: "error",
-      headers: {
-        "x-amz-date": date, "x-amz-content-sha256": hash,
-        Authorization: `AWS4-HMAC-SHA256 Credential=${S3_ACCESS_KEY}/${scope.join("/")}, SignedHeaders=${signed}, Signature=${signature}`,
-      },
-    });
-    if (method === "GET" && res.status === 404) return;
-    if (!res.ok) throw Error("S3 " + res.status);
-    return res;
-  };
-  return {
-    async get(key) {
-      const res = await request("GET", key);
-      if (res) return new Uint8Array(await res.arrayBuffer());
-    },
-    async put(key, body) { await request("PUT", key, body); },
-    async delete(key) { await request("DELETE", key); },
-  };
+  return bucket({ bucket: S3_BUCKET }, {
+    S3_ENDPOINT_URL: new URL(S3_ENDPOINT).origin, AWS_REGION: S3_REGION,
+    AWS_ACCESS_KEY_ID: S3_ACCESS_KEY, AWS_SECRET_ACCESS_KEY: S3_SECRET_KEY,
+  });
 }

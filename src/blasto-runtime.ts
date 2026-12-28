@@ -6,7 +6,7 @@ import { Failure, RulesFailure } from "./failure.ts";
 // invocation fresh memory, argv and stdout. Never compile code from a request.
 export function invoke(op: string, input = "") {
   if (input.includes("\0")) throw new Error("Invalid WASI argument");
-  const values = [op, input];
+  const values = [op, input, ""];
   const maxBytes = 4194304;
   const encoder = new TextEncoder();
   const args = ["blasto", ...values].map((s) => encoder.encode(s + "\0"));
@@ -236,16 +236,17 @@ export function ask<T>(op: string, facts: object, shape: Shape<T>): T {
 
 /**
  * Ask a rule that contacts another service itself. The generated host sends its
- * requests. Pass only the bindings that the rule names.
+ * requests. Pass only the bindings that the rule names. A file is base64 text
+ * that is too long for the facts. A rule that reads a file answers with base64 text.
  */
-export async function call<T>(op: string, facts: object, shape: Shape<T>, env?: object): Promise<T> {
+export async function call<T>(op: string, facts: object, shape: Shape<T>, env?: object, file = ""): Promise<T> {
   let text: string;
   try {
-    text = await run(program, [op, JSON.stringify(pack(facts))], env);
+    text = await run(program, [op, JSON.stringify(pack(facts)), file], env);
   } catch {
     throw new RulesFailure();
   }
-  return checked(read(text), shape);
+  return checked(op === "files.get" && /^[^"{!]/.test(text) ? { file: text } : read(text), shape);
 }
 
 const constants = new Map<string, unknown>();
