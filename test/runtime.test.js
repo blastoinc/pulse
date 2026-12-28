@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import "./adapter.js";
 
 const { memory, postgres, postgresSslMode, sqlite } = await import("../src/adapters/storage.ts");
@@ -146,6 +146,9 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
   result = issue("active");
   assert.equal((await health()).status, 200);
   const cached = store.db.get("_pulse_license");
+  // A grant saved before this rule moved into Blasto must still count during an outage.
+  const digest = createHash("sha256").update(JSON.stringify(["https://admin.blasto.dev", "example"])).digest();
+  assert.deepEqual(cached, { binding: [...digest].join("."), signed: result.signed });
   const due = now + 3600000;
   now += 3600000;
   result = { signed: bad };
@@ -284,6 +287,15 @@ test("shared native and Worker gate verifies signatures, grace, lock and renewal
   } } });
   assert.equal((await bound(new Request("http://localhost/api/health"))).status, 200);
   assert.deepEqual(calls, [["https://admin.blasto.dev/api/v1/licenses/checkin", "POST", "manual"]]);
+  // A reply without a usable license refuses, and so does a redirect.
+  for (const [reply, wanted] of [
+    [() => new Response("not JSON"), 402], [() => Response.json([]), 402], [() => Response.json({ signed: "a.b.c" }), 402],
+    [() => Response.json({ signed: 7 }), 402], [() => new Response(null, { status: 302, headers: { Location: "https://other.test/" } }), 503],
+    [() => { throw Error("offline"); }, 503],
+  ]) {
+    const closed = runtime(memory(), { ...env, ADMIN: { fetch: async () => reply() } });
+    assert.equal((await closed(new Request("http://localhost/api/health"))).status, wanted);
+  }
 });
 
 test("PostgreSQL prefers TLS by default and honors explicit sslmode", () => {

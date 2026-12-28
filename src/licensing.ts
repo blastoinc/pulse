@@ -1,5 +1,5 @@
 import {
-  ask, bool, copy, either, errorStatus, mapOf, no, num, object, oneOf, pack, str, urlFacts, yes,
+  ask, bool, call, copy, either, errorStatus, mapOf, maybe, no, num, object, oneOf, pack, str, urlFacts, yes,
 } from "./blasto-runtime.ts";
 import { refuse } from "./failure.ts";
 import { Auth } from "./auth.ts";
@@ -21,32 +21,14 @@ export type Manifest = {
   offlineGraceHours: number;
   entitlements: { products: string[] };
 };
-const encoder = new TextEncoder();
-function bytes(value: string) {
-  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw Error();
-  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
-  const decoded = atob(base64);
-  if (btoa(decoded).replace(/=+$/, "") !== base64) throw Error();
-  return Uint8Array.from(decoded, c => c.charCodeAt(0));
-}
-
 /** Signed times as milliseconds. The rules refuse a missing or invalid time. */
 const times = (m: Partial<Manifest>) => pack({
   issued: Date.parse(m?.issuedAt!), due: Date.parse(m?.nextCheckInAt!), expiry: Date.parse(m?.expires_at!),
 });
 
-async function signedManifest(signed: string, env: Settings): Promise<Manifest> {
-  const parts = signed.split(".");
-  if (parts.length !== 2) throw Error();
-  const key = await crypto.subtle.importKey("spki", bytes(env.LICENSE_ED25519_PUBLIC_KEY!),
-    { name: "Ed25519" }, false, ["verify"]);
-  if (!await crypto.subtle.verify("Ed25519", key, bytes(parts[1]), encoder.encode(parts[0])))
-    throw Error();
-  return JSON.parse(new TextDecoder().decode(bytes(parts[0])));
-}
-
+/** The license that Admin signed. Refuses a changed or foreign one. */
 export async function verify(signed: string, env: Settings): Promise<Manifest> {
-  const m = await signedManifest(signed, env);
+  const m = JSON.parse(await call("license.open", { signed, public_key: env.LICENSE_ED25519_PUBLIC_KEY }, str));
   ask("license.manifest", { m: pack(m), times: times(m), tenant: env.LICENSE_TENANT_ID }, yes);
   return m;
 }
@@ -63,6 +45,11 @@ const suspended = either(
   }) }),
 );
 const denial = either(unavailable, suspended);
+type Saved = { binding: string; signed: string };
+const renewal = object({
+  offline: bool, clear: bool, manifest: maybe(str),
+  saved: maybe(object({ binding: str, signed: str })), terms: maybe(object({ status: num, grace: num })),
+});
 type Decision = true | { offline: boolean; manifest?: Manifest };
 
 function renewalFacts(input: unknown) {
@@ -92,61 +79,42 @@ export class License {
     this.db = db;
   }
 
-  private config() {
+  private facts() {
     const { env } = this;
-    return ask("license.config", {
+    return {
       url: env.ADMIN_PUBLIC_URL, parsed: urlFacts(env.ADMIN_PUBLIC_URL),
       has_key: !!env.BLASTO_LICENSE_KEY, has_public_key: !!env.LICENSE_ED25519_PUBLIC_KEY,
       grace_hours: env.LICENSE_OFFLINE_GRACE_HOURS,
-    }, config);
+    };
   }
 
   private async check(): Promise<Decision> {
-    const env = this.env;
+    const { env, db } = this;
     const key = "_pulse_license";
-    const { origin, ready, grace } = this.config();
-    if (!ready) return { offline: false };
-    let res: Response | undefined;
-    try {
-      const url = origin + "/api/v1/licenses/checkin";
-      const init: RequestInit = {
-        // Workers reject redirect: "error" at this compatibility date.
-        method: "POST", redirect: "manual", signal: AbortSignal.timeout(5000),
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ license_key: env.BLASTO_LICENSE_KEY, tenant_id: env.LICENSE_TENANT_ID || undefined }),
-      };
-      // Same-account Workers must use a service binding to reach Admin.
-      res = await (env.ADMIN ? env.ADMIN.fetch(url, init) : fetch(url, init));
-    } catch { /* transport failure */ }
-
-    // Bind cached grants to this installation without storing the license key.
-    const digest = await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify([origin, env.BLASTO_LICENSE_KEY])));
-    const binding = Array.from(new Uint8Array(digest)).join(".");
-    const cached = this.db.get<{ binding: string; signed: string }>(key);
-    const status = res?.status ?? 0;
-    const { offline, allowed, clear } = ask("license.checkin", {
-      status, grace, binding, cached: pack({ binding: cached?.binding }),
-    }, object({ offline: bool, allowed: bool, clear: bool }));
-    if (!allowed) {
-      if (clear) this.db.delete(key);
+    const tenant = env.LICENSE_TENANT_ID;
+    const { offline, clear, manifest, saved, terms } = await call("license.renew", {
+      ...this.facts(), key: env.BLASTO_LICENSE_KEY, tenant, public_key: env.LICENSE_ED25519_PUBLIC_KEY,
+      bound: !!env.ADMIN, cached: pack(db.get<Saved>(key)),
+    }, renewal, { ADMIN: env.ADMIN });
+    if (!manifest || !saved || !terms) {
+      if (clear) db.delete(key);
       return { offline };
     }
-    let signed: string, m: Manifest;
+    let m: Manifest;
     try {
-      signed = offline ? cached!.signed : (await res!.json() as { signed: string }).signed;
-      m = await signedManifest(signed, env);
+      m = JSON.parse(manifest);
     } catch {
-      if (clear) this.db.delete(key);
+      if (clear) db.delete(key);
       return { offline };
     }
     const grant = ask("license.grant", {
-      m: pack(m), times: times(m), tenant: env.LICENSE_TENANT_ID, status, offline, grace, now: Date.now(),
+      m: pack(m), times: times(m), tenant, ...terms, offline, now: Date.now(),
     }, granted);
     if (!grant.allowed) {
-      if (grant.clear) this.db.delete(key);
+      if (grant.clear) db.delete(key);
       return { offline, manifest: grant.valid ? m : undefined };
     }
-    if (!offline) this.db.put(key, { binding, signed });
+    if (!offline) db.put(key, saved);
     this.manifest = m;
     this.expiresAt = m.expires_at;
     this.due = grant.due;
@@ -185,7 +153,7 @@ export class License {
       lang = preferred ?? languageFromAcceptLanguage(req.headers.get("Accept-Language")) ?? lang;
       const nonce = crypto.randomUUID();
       const answer = ask("license.denied", {
-        offline, renew: renewalFacts(manifest?.renewUrl), origin: this.config().origin,
+        offline, renew: renewalFacts(manifest?.renewUrl), origin: ask("license.config", this.facts(), config).origin,
         method: req.method, path: new URL(req.url).pathname, lang, nonce,
       }, denial);
       const init = { status: "status" in answer ? answer.status : 402, headers: answer.headers };

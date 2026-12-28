@@ -1,5 +1,7 @@
+import { base64UrlDecode, sha256, verifyEd25519 } from "blasto:crypto";
+import { postFull } from "blasto:http";
 import {
-    clock, copy, fault, flag, members, nullish, object, packed, pair, parts, quote, raw, text, textOf, whole, yes
+    array, clock, compactJson, copy, fault, flag, members, nullish, object, packed, pair, parts, quote, raw, text, textOf, whole, yes
 } from "./json.blasto";
 import { actionFor, place, route } from "./routes.blasto";
 import { digits, number } from "./text.blasto";
@@ -16,14 +18,70 @@ export function licenseConfig(a: Map<string, string>): string {
         pair("grace", `${hours < 0.0 ? 0.0 : hours * 3600000.0}`)]);
 }
 
+// Ties a saved grant to this Admin and license key without storing the key. Saved
+// grants write each byte of the digest as a number, and hash the JSON as JavaScript
+// writes it, without a backslash before a slash. Keep both.
+export function grantBinding(origin: string, key: string): string {
+    const named = array([quote(origin), quote(key)]).replaceAll("\\/", "/");
+    const digest = sha256(named) ?? "";
+    const digits = "0123456789abcdef";
+    let numbers: string[] = [];
+    for (let i: u32 = 0; i + 1 < u32(digest.length); i += 2) {
+        const high = digits.indexOf(digest.slice(i64(i), i64(i) + 1)) ?? 0;
+        const low = digits.indexOf(digest.slice(i64(i) + 1, i64(i) + 2)) ?? 0;
+        numbers.push(`${high * 16 + low}`);
+    }
+    return numbers.join(".");
+}
+
+// The text of a license that Admin signed, or nothing if anything about it is wrong.
+export function openLicense(signed: string, key: string): string {
+    const pieces = signed.split(".");
+    if (pieces.length !== 2) return "";
+    if ((verifyEd25519(pieces[0], pieces[1], key) ?? "false") !== "true") return "";
+    return base64UrlDecode(pieces[0]) ?? "";
+}
+
+// Ask Admin about the license. Admin runs in the same Cloudflare account, where
+// Workers reach each other only through a binding. An empty reply means no answer.
+export function askAdmin(url: string, body: string, bound: boolean): string {
+    if (bound) return postFull(url, body, { timeoutMs: 5000, serviceBinding: "ADMIN" }) ?? "";
+    return postFull(url, body, { timeoutMs: 5000 }) ?? "";
+}
+
+// One check-in: ask Admin, fall back to a saved grant if it is silent, and open
+// what was signed. license.grant then decides what the license allows.
+export function renew(a: Map<string, string>): string {
+    const config = members(licenseConfig(a));
+    if (!yes(config, "ready")) return checked("false", "false", "", "", "");
+    const origin = text(config, "origin");
+    const binding = grantBinding(origin, text(a, "key"));
+    if (binding === "") return checked("false", "false", "", "", "");
+    const tenant = text(a, "tenant");
+    const body = object([pair("license_key", quote(text(a, "key"))), pair("tenant_id", tenant === "" ? "" : quote(tenant))]);
+    const reply = members(askAdmin(origin + "/api/v1/licenses/checkin", body, yes(a, "bound")));
+    const status = whole(reply, "status");
+    const cached = packed(raw(a, "cached"));
+    const step = members(judge(status, raw(config, "grace"), binding, text(cached, "binding")));
+    const offline = yes(step, "offline");
+    if (!yes(step, "allowed")) return checked(raw(step, "offline"), raw(step, "clear"), "", "", "");
+    const signed = offline ? text(cached, "signed") : text(members(compactJson(text(reply, "body"))), "signed");
+    const manifest = openLicense(signed, text(a, "public_key"));
+    if (manifest === "") return checked(raw(step, "offline"), raw(step, "clear"), "", "", "");
+    return checked(raw(step, "offline"), raw(step, "clear"), manifest, object([pair("binding", quote(binding)), pair("signed", quote(signed))]),
+        object([pair("status", `${status}`), pair("grace", raw(config, "grace"))]));
+}
+
+export function checked(offline: string, clear: string, manifest: string, saved: string, terms: string): string {
+    return object([pair("offline", offline), pair("clear", clear),
+        pair("manifest", manifest === "" ? "" : quote(manifest)), pair("saved", saved), pair("terms", terms)]);
+}
+
 // Status 0 means that Admin did not answer.
-export function checkIn(a: Map<string, string>): string {
-    const status = whole(a, "status");
+export function judge(status: i64, grace: string, binding: string, saved: string): string {
     const silent = status < 200 || (status >= 300 && status < 400);
     const offline = silent || status === 408 || status === 429 || status >= 500;
-    const cached = packed(raw(a, "cached"));
-    const allowed = offline ? number(raw(a, "grace"), 0.0) > 0.0 && text(cached, "binding") !== ""
-        && raw(cached, "binding") === raw(a, "binding") : status === 200 || status === 402;
+    const allowed = offline ? number(grace, 0.0) > 0.0 && saved !== "" && saved === binding : status === 200 || status === 402;
     const clear = status === 401 || status === 402 || status === 403;
     return object([pair("offline", flag(offline)), pair("allowed", flag(allowed)), pair("clear", flag(clear))]);
 }
@@ -104,7 +162,8 @@ export function suspended(a: Map<string, string>): string {
 export function licenseOps(op: string, a: Map<string, string>): string {
     return match (op) {
         "license.config" => licenseConfig(a),
-        "license.checkin" => checkIn(a),
+        "license.renew" => renew(a),
+        "license.open" => quote(openLicense(text(a, "signed"), text(a, "public_key"))),
         "license.manifest" => validManifest(a) ? "true" : fault(402, "billing.lock"),
         "license.grant" => grant(a),
         "license.fresh" => quote(!yes(a, "refresh") && !yes(a, "checking") && clock(a) < whole(a, "next") ? "fresh" : "check"),

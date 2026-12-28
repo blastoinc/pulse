@@ -234,11 +234,14 @@ export function ask<T>(op: string, facts: object, shape: Shape<T>): T {
   return checked(answer(op, facts), shape);
 }
 
-/** Ask a rule that contacts another service itself. The generated host sends its requests. */
-export async function call<T>(op: string, facts: object, shape: Shape<T>): Promise<T> {
+/**
+ * Ask a rule that contacts another service itself. The generated host sends its
+ * requests. Pass only the bindings that the rule names.
+ */
+export async function call<T>(op: string, facts: object, shape: Shape<T>, env?: object): Promise<T> {
   let text: string;
   try {
-    text = await run(program, [op, JSON.stringify(pack(facts))]);
+    text = await run(program, [op, JSON.stringify(pack(facts))], env);
   } catch {
     throw new RulesFailure();
   }

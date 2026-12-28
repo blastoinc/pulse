@@ -62,7 +62,7 @@
       "blasto/import-formats.blasto": "Detect ChatGPT, Claude, Cursor, Blasto and generic exports and extract only supported instructions, user messages and memory fields.",
       "blasto/import.blasto": "Validate import limits and archive paths. Classify and scrub preview rows, identify prior matches, enforce ownership and expiry, and screen selected edits before explicit learning.",
       "blasto/json.blasto": "Reads the packed facts from the host and writes answers, refusals and catalog copy references. compactJson strips formatting whitespace outside strings.",
-      "blasto/licensing.blasto": "licenseConfig, checkIn, validManifest and grant decide the signed license, its offline grace, cache invalidation and the next check for src/licensing.ts. exempt keeps public icons and Sign out reachable during a suspension. suspended selects a safe signed renewal link and shapes the 402 lock screen or the retryable 503 response.",
+      "blasto/licensing.blasto": "renew asks Admin about the license itself, falls back to a saved grant when Admin is silent and checks the Ed25519 signature for src/licensing.ts. licenseConfig, judge, validManifest and grant decide the signed license, its offline grace, cache invalidation and the next check. grantBinding ties a saved grant to the Admin address and license key and keeps the form of grants saved earlier. exempt keeps public icons and Sign out reachable during a suspension. suspended selects a safe signed renewal link and shapes the 402 lock screen or the retryable 503 response.",
       "blasto/memory.blasto": "systemContextRoute, globalContextAdmin, contextEntry, contextTopic and contextNewer govern routing, authorization, input validation and merging for src/system-context.ts. The rules control filtering, settings, peer access, approval, export, the two import routes and scoped clearing.",
       "blasto/memory_research.blasto": "Relevance, prompt budgets, ranking, prefill, learning and Vibe handoff selection for research.",
       "blasto/redaction.blasto": "Screen context for credentials and sensitive data before import previews, import commits, company writes, research, Vibe handoff and export.",
@@ -81,7 +81,7 @@
       "blasto/workspace.blasto": "Project access, list filters, shares, email settings, SSO origin binding and the setup checklist for src/app.ts."
     },
     "target": "wasm32-wasip1",
-    "compiler": "blastoinc/blasto at commit 91b6967b or newer. Rules use blasto:http, which is not in Blasto 0.8.0.",
+    "compiler": "blastoinc/blasto at commit c2159d6e or newer. Rules use blasto:http and blasto:crypto features that are not in Blasto 0.8.0.",
     "artifact": "generated/blasto/program.wasm",
     "requests": "generated/blasto/host.mjs, written by the compiler, sends the requests of rules that use blasto:http.",
     "checksums": "scripts/build-blasto.mjs records SHA-256 hashes of every source, the generated host and the WASI module in generated/blasto/SHA256SUMS.",
