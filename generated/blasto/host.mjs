@@ -228,7 +228,10 @@ async function host_http(request, env, run) {
     let size = 0
     for await (const chunk of response.body ?? []) {
       size += chunk.byteLength
-      if (size > maxBytes) return problem(`the reply exceeds ${maxBytes / 1048576} MiB`)
+      if (size > maxBytes) {
+        const limit = maxBytes % 1048576 ? `${maxBytes} bytes` : `${maxBytes / 1048576} MiB`
+        return problem(`the reply exceeds ${limit}`)
+      }
       chunks.push(chunk)
     }
     const bytes = new Uint8Array(size)

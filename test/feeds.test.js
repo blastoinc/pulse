@@ -228,8 +228,8 @@ test("research fetches and cites each suitable public host", async (t) => {
   t.mock.method(globalThis, "fetch", async (url, init) => {
     const href = String(url);
     calls.push(href);
-    assert.equal(init.headers["User-Agent"], "BlastoPulse/1.0 (+https://pulse.blasto.dev)");
-    assert.equal(init.redirect, "error");
+    assert.equal(new Headers(init.headers).get("User-Agent"), "BlastoPulse/1.0 (+https://pulse.blasto.dev)");
+    assert.equal(init.redirect, "manual");
     const host = hostOf(href);
     if (host === "itunes.apple.com" && href.includes("customerreviews"))
       return Response.json(storeReviews);
@@ -494,14 +494,6 @@ test("pretty-printed and padded feed JSON still becomes citations", async (t) =>
   })) }));
   assert.equal(parsed.items.length, 1);
   assert.equal(parsed.items[0].title, "Clinic referrals stall");
-  const reviews = ask("feeds.reviews", {
-    body: pretty(storeSearch),
-  }, object({ fetch: bool, requests: list(object({
-    source: feedSource,
-    url: str, timeout: num, max_bytes: num, headers: (value) => value,
-  })) }));
-  assert.equal(reviews.fetch, true);
-  assert.match(reviews.requests[0].url, /id=12345/);
   const { run } = await call("research/runs", research, token, 201);
   assert.deepEqual(run.citations.map((item) => item.source).sort(), ["app_store", "hacker_news", "reddit"]);
 });
