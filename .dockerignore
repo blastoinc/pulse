@@ -6,3 +6,4 @@
 **/*.map
 **/.env*
 !generated/blasto/program.wasm
+!generated/blasto/host.mjs
