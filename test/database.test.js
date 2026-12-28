@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import ts from "typescript";
 import { runPage } from "./adapter.js";
 
-const { contract } = await import("./database_contract.js");
+const { contract, large } = await import("./database_contract.js");
 const { d1 } = await import("../src/adapters/d1.ts");
 const { remote, StorageConflict, StorageFailure } = await import("../src/adapters/database.ts");
 const { hyperdrive, mysql, mysqlUrl } = await import("../src/adapters/mysql.ts");
@@ -19,11 +19,16 @@ const { configureNode, configureWorker } = await import("../scripts/setup.js");
 
 function fakeD1() {
   const sql = new DatabaseSync(":memory:");
-  const run = ({ text, args }) => ({ results: sql.prepare(text).all(...args) });
+  const run = ({ text, args }) => {
+    const before = sql.prepare("SELECT total_changes() AS n").get().n;
+    const results = sql.prepare(text).all(...args);
+    return { results, meta: { changes: sql.prepare("SELECT total_changes() AS n").get().n - before } };
+  };
   const statement = (text, args = []) => ({
     text, args,
     bind: (...values) => statement(text, values),
     all: async () => run({ text, args }),
+    run: async () => run({ text, args }),
     first: async () => run({ text, args }).results[0] ?? null,
   });
   return {
@@ -46,6 +51,7 @@ function fakeD1() {
 test("D1 persists KV state and rejects stale writers", async () => {
   const db = fakeD1();
   await contract(() => remote(d1(db)));
+  await large(d1(db), 100000);
 });
 
 test("MySQL persists KV state over plain and TLS connections", {
@@ -66,22 +72,7 @@ test("MySQL saves copies that are larger than one call", {
 }, async () => {
   useConnect(connect);
   const database = mysql(mysqlUrl(process.env.PULSE_TEST_MYSQL_URL));
-  const prefix = "large:" + crypto.randomUUID() + ":";
-  const text = "\\\"'😀\t".repeat(250000);
-  const rows = [...Array(700)].map((_, i) => [prefix + "n" + i, JSON.stringify({ i })]);
-  const gone = [prefix + "gone", "1"];
-  const before = await database.load();
-  await database.save(before.revision, [gone], []);
-  await database.save(before.revision + 1, [[prefix + "text", text], ...rows], [gone[0]]);
-  // A writer with an old copy must not change anything, however much it saves.
-  await assert.rejects(database.save(before.revision + 1, [[prefix + "text", text + "!"]], []), StorageConflict);
-  const after = await database.load();
-  assert.equal(after.revision, before.revision + 2);
-  const mine = new Map(after.rows.filter(([key]) => key.startsWith(prefix)));
-  assert.equal(mine.size, 701);
-  assert.ok(mine.get(prefix + "text") === text);
-  await database.save(after.revision, [], [...mine.keys()]);
-  assert.ok((await database.load()).rows.every(([key]) => !key.startsWith(prefix)));
+  await large(database, 250000);
 });
 
 test("MySQL connections verify TLS by default and reject other databases", () => {

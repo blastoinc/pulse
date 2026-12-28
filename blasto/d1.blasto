@@ -1,0 +1,116 @@
+import { execute as d1Execute, query as d1Query, queryOne as d1Row, transaction as d1Transaction } from "blasto:sql";
+import { array, failed, members, object, pair, parts, quote, raw, text, whole, yes } from "./json.blasto";
+import { sqlGroups, sqlStep, storeProblem } from "./mysql.blasto";
+
+// The same records as in mysql.blasto, in Cloudflare D1 through the DB binding.
+// D1 speaks SQLite and takes at most 100 values in one statement.
+
+export function d1Revision(): string {
+    if (const row = d1Row("SELECT revision FROM pulse_meta WHERE id = 1")) {
+        return raw(members(row), "revision");
+    } else (const reason) {
+        return "!" + reason;
+    }
+}
+
+// The first start makes the tables. D1 does not say that a table is missing, so try
+// once after any failure. Making them again changes nothing.
+export function openD1(): string {
+    let revision = d1Revision();
+    if (failed(revision)) {
+        for (const sql of [
+            "CREATE TABLE IF NOT EXISTS pulse_kv(k TEXT PRIMARY KEY, v TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS pulse_meta(id INTEGER PRIMARY KEY, revision INTEGER NOT NULL)",
+            "INSERT OR IGNORE INTO pulse_meta(id, revision) VALUES(1, 0)",
+        ]) {
+            const made = d1Execute(sql) ?? "!";
+            if (failed(made)) return storeProblem("could not create the tables");
+        }
+        revision = d1Revision();
+    }
+    return failed(revision) ? storeProblem(revision.stripPrefix("!")) : object([pair("revision", revision)]);
+}
+
+export function d1Page(after: string, limit: i64): string {
+    let count = limit;
+    while (count > 0) {
+        const values = array([quote(after), `${count}`]);
+        if (const rows = d1Query("SELECT k, substr(v, 1, 150000) AS v, length(v) AS size FROM pulse_kv WHERE k > ? ORDER BY k LIMIT ?", values)) {
+            return rows;
+        } else (const reason) {
+            if (!reason.startsWith("the reply exceeds") || count === 1) return storeProblem(reason);
+        }
+        count = count / 4 > 0 ? count / 4 : 1;
+    }
+    return storeProblem("no records were asked for");
+}
+
+export function d1Piece(key: string, start: i64): string {
+    const values = array([`${start}`, quote(key)]);
+    if (const row = d1Row("SELECT substr(v, ?, 150000) AS v FROM pulse_kv WHERE k = ?", values)) {
+        return object([pair("v", raw(members(row), "v"))]);
+    } else (const reason) {
+        // Someone deleted the record. The host then finds a new revision and loads again.
+        return reason === "no row matched" ? "{\"v\":\"\"}" : storeProblem(reason);
+    }
+}
+
+// Save every change or none. An old revision makes the first statement write NULL,
+// which the table refuses, and D1 then undoes the whole list.
+export function d1Statements(a: Map<string, string>): string {
+    const batch = raw(a, "batch");
+    const all: string[] = [];
+    all.push(sqlStep("UPDATE pulse_meta SET revision = CASE WHEN revision = ? THEN revision + 1 END WHERE id = 1", [raw(a, "revision")], ""));
+    if (batch !== "") {
+        all.push(sqlStep("REPLACE INTO pulse_kv(k, v) SELECT k, v FROM pulse_stage WHERE batch = ? AND part = 0", [batch], ""));
+        for (let part: i64 = 1; part < whole(a, "parts"); part++) {
+            all.push(sqlStep("UPDATE pulse_kv SET v = v || (SELECT s.v FROM pulse_stage s WHERE s.batch = ?1 AND s.k = pulse_kv.k AND s.part = ?2) WHERE k IN (SELECT k FROM pulse_stage WHERE batch = ?1 AND part = ?2)", [batch, `${part}`], ""));
+        }
+        all.push(sqlStep("DELETE FROM pulse_kv WHERE k IN (SELECT k FROM pulse_stage WHERE batch = ? AND part = -1)", [batch], ""));
+        all.push(sqlStep("DELETE FROM pulse_stage WHERE batch = ?", [batch], ""));
+    }
+    const puts = sqlGroups("REPLACE INTO pulse_kv(k, v) VALUES ", "(?,?)", "", 2, 20, parts(raw(a, "puts")).all);
+    const deletes = sqlGroups("DELETE FROM pulse_kv WHERE k IN (", "?", ")", 1, 100, parts(raw(a, "deletes")).all);
+    if (puts !== "") all.push(puts);
+    if (deletes !== "") all.push(deletes);
+    return array(all);
+}
+
+export function saveD1(a: Map<string, string>): string {
+    if (const counts = d1Transaction(d1Statements(a))) {
+        return quote(counts.startsWith("[") ? "saved" : "");
+    } else (const reason) {
+        return d1Problem(reason);
+    }
+}
+
+// Every value has a key and text, so only the revision can break a rule.
+export function d1Problem(reason: string): string {
+    return reason === "the change breaks a rule of the table" ? quote("conflict") : storeProblem(reason);
+}
+
+export function stageD1(a: Map<string, string>): string {
+    if (yes(a, "first")) {
+        const made = d1Execute("CREATE TABLE IF NOT EXISTS pulse_stage(batch TEXT NOT NULL, k TEXT NOT NULL, part INTEGER NOT NULL, v TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(batch, k, part))") ?? "!";
+        if (failed(made)) return storeProblem("could not create pulse_stage");
+        const dropped = d1Execute("DELETE FROM pulse_stage WHERE created < datetime('now', '-1 day')") ?? "!";
+        if (failed(dropped)) return storeProblem("could not clear old parts");
+    }
+    const all = sqlGroups("INSERT INTO pulse_stage(batch, k, part, v) VALUES ", "(?,?,?,?)", "", 4, 20, parts(raw(a, "pieces")).all);
+    if (const counts = d1Transaction("[" + all + "]")) {
+        return quote(counts.startsWith("[") ? "staged" : "");
+    } else (const reason) {
+        return storeProblem(reason);
+    }
+}
+
+export function d1Ops(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "d1.open" => openD1(),
+        "d1.page" => d1Page(text(a, "after"), whole(a, "limit")),
+        "d1.piece" => d1Piece(text(a, "key"), whole(a, "start")),
+        "d1.stage" => stageD1(a),
+        "d1.save" => saveD1(a),
+        _ => ""
+    };
+}

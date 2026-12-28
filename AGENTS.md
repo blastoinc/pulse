@@ -24,7 +24,7 @@ Ship customers only compiled, minified bundles through the Docker image and Clou
 
 ## Database
 
-Offer D1 and Hyperdrive with MySQL at setup and recommend Hyperdrive with MySQL. Keep the option IDs, bindings and settings in src/storage_options.ts, scripts/setup.js and spec/service.blastospec aligned. Network databases go through hosted() in src/runtime.ts, which stores changes before responding. Keep SQL for MySQL in blasto/mysql.blasto and send it through blasto:mysql, which needs no package and uses no prepared statements. Keep each call within its limits: 1 MiB, 20 calls and 1,024 list items. Keep unset STORAGE_BACKEND on existing storage. Cover adapters with test/database_contract.js. Keep commands, keys and setting names out of in-app setup copy. Technical setup belongs to blastoinc/stack-installer and the manual sections of docs.
+Offer D1 and Hyperdrive with MySQL at setup and recommend Hyperdrive with MySQL. Keep the option IDs, bindings and settings in src/storage_options.ts, scripts/setup.js and spec/service.blastospec aligned. Network databases go through hosted() in src/runtime.ts, which stores changes before responding. Keep SQL for MySQL in blasto/mysql.blasto and send it through blasto:mysql, which needs no package and uses no prepared statements. Keep SQL for D1 in blasto/d1.blasto and send it through blasto:sql, with at most 100 values in one statement. Keep each call within its limits: 1 MiB, 20 calls and 1,024 list items. Keep unset STORAGE_BACKEND on existing storage. Cover adapters with test/database_contract.js. Keep commands, keys and setting names out of in-app setup copy. Technical setup belongs to blastoinc/stack-installer and the manual sections of docs.
 
 ## Trust and Guardrails
 

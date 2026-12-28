@@ -16,11 +16,6 @@ export class StorageConflict extends StorageFailure {}
 export const failure = (cause: unknown) =>
   cause instanceof StorageFailure ? cause : new StorageFailure("Database request failed", { cause });
 
-export function chunks<T>(items: T[], size: number) {
-  return Array.from({ length: Math.ceil(items.length / size) },
-    (_, i) => items.slice(i * size, (i + 1) * size));
-}
-
 // Pulse needs synchronous KV. Network databases load once, then persist changed keys per request.
 export async function remote(database: Database): Promise<RemoteStorage> {
   const loaded = await database.load().catch(error => { throw failure(error); });

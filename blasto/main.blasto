@@ -8,6 +8,7 @@ import { clientOps } from "./client.blasto";
 import { deliveryOps } from "./delivery.blasto";
 import { helpOps } from "./help.blasto";
 import { grantBinding, judge, licenseOps, openLicense, withinGrant } from "./licensing.blasto";
+import { d1Ops, d1Problem, d1Statements } from "./d1.blasto";
 import { fileFound, fileOps, fileProblem, writeFile } from "./files.blasto";
 import { mailLetter, mailOps, mailServer } from "./mail.blasto";
 import { mysqlOps, saveProblem, saveStatements, sqlGroups } from "./mysql.blasto";
@@ -468,6 +469,7 @@ function answer(op: string, input: string): string {
             "research" => researchOps(op, a),
             "route" => routeOps(op, a),
             "sso" => ssoOps(op, a),
+            "d1" => d1Ops(op, a),
             "files" => fileOps(op, a),
             "mail" => mailOps(op, a),
             "mysql" => mysqlOps(op, a),
@@ -541,3 +543,10 @@ test(fileFound("//4A") === "//4A");
 test(fileFound("") === "\"empty\"");
 test(fileProblem("no object is saved under this key") === "\"missing\"");
 test(fileProblem("the bucket is in another region") === "{\"error\":\"the bucket is in another region\"}");
+
+// The same records in Cloudflare D1.
+test(d1Statements(members("{\"revision\":7,\"parts\":0,\"puts\":[],\"deletes\":[]}")) === "[{\"sql\":\"UPDATE pulse_meta SET revision = CASE WHEN revision = ? THEN revision + 1 END WHERE id = 1\",\"params\":[7]}]");
+test(d1Statements(members("{\"revision\":7,\"batch\":\"x\",\"parts\":3,\"puts\":[],\"deletes\":[]}")).includes("\"params\":[\"x\",2]") === true);
+test(d1Statements(members("{\"revision\":7,\"batch\":\"x\",\"parts\":3,\"puts\":[],\"deletes\":[]}")).includes("\"params\":[\"x\",3]") === false);
+test(d1Problem("the change breaks a rule of the table") === "\"conflict\"");
+test(d1Problem("the database rejected the statement") === "{\"error\":\"the database rejected the statement\"}");

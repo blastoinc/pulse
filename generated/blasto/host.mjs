@@ -1195,33 +1195,96 @@ async function host_crypto(request, env) {
   return '!the crypto call failed'
 }
 
-// Use the R2 binding of a Worker when it has one. If not, sign a request.
-async function host_r2(call, env) {
-  const own = env?.[call.binding]
-  const bucket = typeof own === 'object' ? own : env?.R2
-  if (typeof bucket?.get !== 'function') return host_sign(call.sign, env)
+// Run checked statements on a D1 binding. A reply starts with "=" for text
+// or "!" for a reason. Reasons never repeat SQL, a value or a D1 message.
+async function host_sql(request, env) {
+  const maxBytes = 1024 * 1024
+  const badValues = '!write the values as a JSON array of text, numbers, true, false or null'
+  const badStatements = '!write the statements as a JSON array of objects with sql and params'
+  const badControl = '!leave out BEGIN, COMMIT and ROLLBACK. transaction adds them for you'
+  // One of these inside a list would end the transaction early.
+  const control =
+    /^(?:\s|--[^\n]*(?:\n|$)|\/\*[^]*?\*\/)*(?:begin|start|commit|end|rollback|abort|savepoint|release)(?![a-z])/i
+  const database = env?.[request.binding]
+  if (typeof database?.prepare !== 'function') return `!missing D1 binding ${request.binding}`
+  let values
   try {
-    if (call.action === 'put') {
-      const { body, contentType, extra } = call.sign.request
-      return await blastoRestStore(bucket, call.key, body, contentType ? [...extra, ['Content-Type', contentType]] : extra)
-    }
-    if (call.action === 'delete') {
-      await bucket.delete(call.key)
-      return '=OK'
-    }
-    const object = await bucket.get(call.key)
-    if (!object) return '!no object is saved under this key'
-    if (call.sign.request.bytes) {
-      const file = await blastoRestBase64(object.body)
-      return file === null ? '!the reply exceeds 16 MiB' : '=' + file
-    }
-    if (object.size > 1048576) {
-      await object.body?.cancel()
-      return '!the reply exceeds 1 MiB'
-    }
-    return '=' + (await object.text())
+    values = JSON.parse(request.values)
   } catch {
-    return '!the R2 call failed'
+    return request.action === 'transaction' ? badStatements : badValues
+  }
+  // Return the values for D1, or a reason.
+  function check(values) {
+    if (!Array.isArray(values)) return badValues
+    for (const value of values) {
+      if (value !== null && !['string', 'number', 'boolean'].includes(typeof value)) {
+        return badValues
+      }
+      // JavaScript has already rounded a whole number this large.
+      if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
+        return '!a whole number in the values is too large'
+      }
+    }
+    return values.map(value => typeof value === 'boolean' ? Number(value) : value)
+  }
+  // D1 returns a BLOB as an array of bytes.
+  function plain(value) {
+    if (value instanceof ArrayBuffer) value = new Uint8Array(value)
+    if (!Array.isArray(value) && !ArrayBuffer.isView(value)) return value
+    let binary = ''
+    for (const byte of value) binary += String.fromCharCode(byte)
+    return btoa(binary)
+  }
+  const object = row =>
+    Object.fromEntries(Object.entries(row).map(([name, value]) => [name, plain(value)]))
+  // Values travel beside the SQL. They never become part of its text.
+  try {
+    if (request.action === 'transaction') {
+      if (!Array.isArray(values) || !values.length) return badStatements
+      const batch = []
+      for (const item of values) {
+        if (item === null || typeof item !== 'object' || Array.isArray(item)) return badStatements
+        const { sql, params = [], ...others } = item
+        const empty = typeof sql !== 'string' || !sql.trim() || sql.includes('\0')
+        if (empty || Object.keys(others).length) return badStatements
+        if (control.test(sql)) return badControl
+        const inputs = check(params)
+        if (typeof inputs === 'string') return inputs
+        batch.push([sql, inputs])
+      }
+      // D1 runs a batch as one transaction and undoes all of it on a failure.
+      const done = await database.batch(
+        batch.map(([sql, inputs]) => database.prepare(sql).bind(...inputs)),
+      )
+      return '=' + JSON.stringify(done.map(({ meta }) => meta.changes ?? 0))
+    }
+    const inputs = check(values)
+    if (typeof inputs === 'string') return inputs
+    const statement = database.prepare(request.sql).bind(...inputs)
+    if (request.action === 'execute') {
+      const { meta } = await statement.run()
+      return `=${meta.changes ?? 0}`
+    }
+    let result
+    if (request.action === 'queryOne') {
+      const row = await statement.first()
+      if (row === null) return '!no row matched'
+      result = object(row)
+    } else {
+      result = (await statement.all()).results.map(object)
+    }
+    const text = JSON.stringify(result)
+    if (new TextEncoder().encode(text).length > maxBytes) {
+      return '!the reply exceeds 1 MiB. Add a LIMIT to the query'
+    }
+    return '=' + text
+  } catch (error) {
+    if (/wrong number of parameter bindings/i.test(error?.message ?? '')) {
+      return '!give one value for each placeholder in the SQL'
+    }
+    return /constraint failed/i.test(error?.message ?? '')
+      ? '!the change breaks a rule of the table'
+      : '!the database rejected the statement'
   }
 }
 
@@ -1687,6 +1750,36 @@ async function mysqlGateway(request, env) {
   }
 }
 
+// Use the R2 binding of a Worker when it has one. If not, sign a request.
+async function host_r2(call, env) {
+  const own = env?.[call.binding]
+  const bucket = typeof own === 'object' ? own : env?.R2
+  if (typeof bucket?.get !== 'function') return host_sign(call.sign, env)
+  try {
+    if (call.action === 'put') {
+      const { body, contentType, extra } = call.sign.request
+      return await blastoRestStore(bucket, call.key, body, contentType ? [...extra, ['Content-Type', contentType]] : extra)
+    }
+    if (call.action === 'delete') {
+      await bucket.delete(call.key)
+      return '=OK'
+    }
+    const object = await bucket.get(call.key)
+    if (!object) return '!no object is saved under this key'
+    if (call.sign.request.bytes) {
+      const file = await blastoRestBase64(object.body)
+      return file === null ? '!the reply exceeds 16 MiB' : '=' + file
+    }
+    if (object.size > 1048576) {
+      await object.body?.cancel()
+      return '!the reply exceeds 1 MiB'
+    }
+    return '=' + (await object.text())
+  } catch {
+    return '!the R2 call failed'
+  }
+}
+
 // Read one value with JSON.parse. The Rust side has checked the pointer.
 async function host_json({ action, json, pointer, reasons }) {
   const [invalid, missing, large] = reasons
@@ -1733,7 +1826,7 @@ async function blastoConnect() {
 export function useConnect(connect) {
   blastoOwn = connect
 }
-const hosts = { rest: host_rest, sign: host_sign, smtp: host_smtp, http: host_http, crypto: host_crypto, r2: host_r2, mysql: host_mysql, json: host_json }
+const hosts = { rest: host_rest, sign: host_sign, smtp: host_smtp, http: host_http, crypto: host_crypto, sql: host_sql, mysql: host_mysql, r2: host_r2, json: host_json }
 const maxCalls = 20
 const maxVisitCalls = 1000 // For one visitor who stays for a while.
 const maxParts = 10000 // Parts of open replies, which are not new calls.

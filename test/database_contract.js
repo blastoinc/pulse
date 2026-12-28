@@ -33,3 +33,23 @@ export async function contract(open) {
   for (const key of keys(last)) last.db.delete(key);
   await last.flush();
 }
+
+/** Save and load a copy that is larger than one call. */
+export async function large(database, times) {
+  const prefix = "large:" + crypto.randomUUID() + ":";
+  const text = "\\\"'😀\t".repeat(times);
+  const rows = [...Array(700)].map((_, i) => [prefix + "n" + i, JSON.stringify({ i })]);
+  const gone = [prefix + "gone", "1"];
+  const before = await database.load();
+  await database.save(before.revision, [gone], []);
+  await database.save(before.revision + 1, [[prefix + "text", text], ...rows], [gone[0]]);
+  // A writer with an old copy must not change anything, however much it saves.
+  await assert.rejects(database.save(before.revision + 1, [[prefix + "text", text + "!"]], []), StorageConflict);
+  const after = await database.load();
+  assert.equal(after.revision, before.revision + 2);
+  const mine = new Map(after.rows.filter(([key]) => key.startsWith(prefix)));
+  assert.equal(mine.size, 701);
+  assert.ok(mine.get(prefix + "text") === text);
+  await database.save(after.revision, [], [...mine.keys()]);
+  assert.ok((await database.load()).rows.every(([key]) => !key.startsWith(prefix)));
+}
