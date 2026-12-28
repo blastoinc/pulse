@@ -97,6 +97,176 @@ function invoke(program, values, maxBytes, variables, clock) {
   return output.slice(0, -1)
 }
 
+// Send one message through a mail server. The program already checked and wrote
+// the message. Reasons never repeat an address, a password or a server's text.
+async function host_smtp(request, env) {
+  let open
+  let timer
+  let sent = false
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject('the mail server took too long to answer. The message may still have been sent'), 30000)
+  })
+  // A string is a fixed reason. Anything else could hold private details.
+  try {
+    const work = smtpRun(request, env, socket => { open = socket }, () => { sent = true })
+    return '=' + await Promise.race([work, late])
+  } catch (error) {
+    if (typeof error === 'string') return '!' + error
+    return sent
+      ? '!the mail server did not confirm the message. It may still have been sent'
+      : '!could not connect to the mail server'
+  } finally {
+    clearTimeout(timer)
+    try { open?.close()?.catch(() => {}) } catch {}
+  }
+}
+
+async function smtpRun(request, env, opened, sending) {
+  const { sign, relay } = request
+  // A connected account brings its own token and address.
+  const byToken = Boolean(sign.token || request.token)
+  const [url, user, password] = [
+    [sign.url, request.url], [sign.user, request.user], [sign.token, request.token || request.password],
+  ].map(([given, name]) => {
+    if (given) return given
+    // Nobody signs in to a relay.
+    if (relay && name !== request.url) return ''
+    const value = env?.[name]
+    if (typeof value !== 'string' || !value) throw `missing environment variable ${name}`
+    return value
+  })
+  const from = request.from || user
+  if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+$/i.test(from) || from.length > 254) {
+    throw 'add from to the message, since the user name is not an address'
+  }
+  const { hostname, port, secure } = smtpPlace(url, request.url)
+  const local = ['127.0.0.1', '::1', 'localhost'].includes(hostname)
+  if (port === 25 && !local && !blastoOwnConnect()) throw 'a Worker cannot use port 25. Use port 465 or 587'
+
+  const connect = await blastoConnect()
+  let socket = connect({ hostname, port }, { secureTransport: secure ? 'on' : 'starttls', allowHalfOpen: false })
+  opened(socket)
+  let line = smtpLine(socket)
+  if ((await line.read()).code !== 220) throw 'the mail server is not ready'
+  let offers = await line.hello()
+  // Send to a relay as the address says. A private server often has a
+  // certificate that nobody can check.
+  if (!secure && !relay) {
+    if (offers.includes('STARTTLS')) {
+      // Anything sent before the safe connection could be forged.
+      if ((await line.ask('STARTTLS\r\n')).code !== 220 || line.held()) {
+        throw 'could not make a safe connection to the mail server'
+      }
+      line.release()
+      socket = socket.startTls()
+      opened(socket)
+      line = smtpLine(socket)
+      offers = await line.hello()
+    } else if (!local) {
+      throw 'the mail server does not offer a safe connection, so nothing was sent'
+    }
+  }
+
+  const ways = offers.find(offer => offer.startsWith('AUTH '))?.split(' ') ?? []
+  let code = 235
+  if (relay) {
+    // The server trusts this computer.
+  } else if (byToken) {
+    if (!ways.includes('XOAUTH2')) throw 'the mail server does not accept an access token'
+    const proof = smtpBase64(`user=${user}\x01auth=Bearer ${password}\x01\x01`);
+    ({ code } = await line.ask(`AUTH XOAUTH2 ${proof}\r\n`))
+    // The server explains a refusal and wants an empty answer.
+    if (code === 334) ({ code } = await line.ask('\r\n'))
+  } else if (ways.includes('PLAIN')) {
+    ({ code } = await line.ask(`AUTH PLAIN ${smtpBase64(`\0${user}\0${password}`)}\r\n`))
+  } else if (ways.includes('LOGIN')) {
+    ({ code } = await line.ask('AUTH LOGIN\r\n'))
+    for (const text of [user, password]) {
+      if (code === 334) ({ code } = await line.ask(smtpBase64(text) + '\r\n'))
+    }
+  } else if (!local) {
+    throw 'the mail server does not accept a user name and password'
+  }
+  if (code !== 235) throw `the mail server refused the user name or ${byToken ? 'access token' : 'password'}`
+
+  const step = async (text, what, ...right) => {
+    const { code } = await line.ask(text)
+    if (!right.includes(code)) throw `the mail server refused ${what} with code ${code}`
+  }
+  await step(`MAIL FROM:<${from}>\r\n`, 'the sender', 250)
+  // Send to everyone or to nobody.
+  for (const to of request.to) await step(`RCPT TO:<${to}>\r\n`, 'a recipient', 250, 251)
+  await step('DATA\r\n', 'the message', 354)
+  sending()
+  const date = new Date().toUTCString().replace('GMT', '+0000')
+  const id = `${crypto.randomUUID()}@${from.split('@')[1]}`
+  const sender = request.from ? '' : `From: ${from}\r\n`
+  await step(`Date: ${date}\r\nMessage-ID: <${id}>\r\n${sender}${request.mail}.\r\n`, 'the message', 250)
+  await line.write('QUIT\r\n').catch(() => {})
+  return 'OK'
+}
+
+// Read smtps://host, smtp://host:587 or host:587. Port 465 is encrypted from
+// the start.
+function smtpPlace(url, name) {
+  const parts = /^(?:(smtps?):\/\/)?(?:\[([0-9a-f:.]+)\]|([a-z0-9.-]+))(?::(\d{1,5}))?\/*$/i.exec(url.trim())
+  const port = Number(parts?.[4] ?? (parts?.[1] === 'smtps' ? 465 : 587))
+  if (!parts || port < 1 || port > 65535) {
+    throw `write ${name} as smtps://mail.example.com or smtp://mail.example.com:587`
+  }
+  return { hostname: parts[2] ?? parts[3], port, secure: parts[1] === 'smtps' || port === 465 }
+}
+
+function smtpBase64(text) {
+  return btoa(String.fromCharCode(...new TextEncoder().encode(text)))
+}
+
+function smtpLine(socket) {
+  // A failed connection also rejects these. The read below reports it.
+  socket.opened?.catch(() => {})
+  socket.closed?.catch(() => {})
+  const reader = socket.readable.getReader()
+  const writer = socket.writable.getWriter()
+  reader.closed.catch(() => {})
+  writer.closed.catch(() => {})
+  const decoder = new TextDecoder()
+  let held = ''
+  const line = {
+    held: () => held,
+    write: text => writer.write(new TextEncoder().encode(text)),
+    async read() {
+      const lines = []
+      for (;;) {
+        for (let end; (end = held.indexOf('\n')) !== -1;) {
+          const text = held.slice(0, end).trimEnd()
+          held = held.slice(end + 1)
+          const parts = /^(\d{3})(?:([ -])(.*))?$/.exec(text)
+          if (!parts) throw 'the address did not answer like a mail server'
+          lines.push(parts[3] ?? '')
+          if (parts[2] !== '-') return { code: Number(parts[1]), lines }
+        }
+        const { value, done } = await reader.read()
+        if (done || held.length + lines.length > 65536) throw new Error('closed')
+        held += decoder.decode(value, { stream: true })
+      }
+    },
+    async ask(text) {
+      await line.write(text)
+      return line.read()
+    },
+    async hello() {
+      const { code, lines } = await line.ask('EHLO blasto.invalid\r\n')
+      if (code !== 250) throw 'the address did not answer like a mail server'
+      return lines.map(text => text.toUpperCase())
+    },
+    release() {
+      reader.releaseLock()
+      writer.releaseLock()
+    },
+  }
+  return line
+}
+
 // Send one checked request with Workers fetch. A reply starts with "=" for
 // text or "!" for a reason. Reasons never repeat an address or a secret.
 async function host_http(request, env, run) {
@@ -1136,7 +1306,7 @@ async function blastoConnect() {
 export function useConnect(connect) {
   blastoOwn = connect
 }
-const hosts = { http: host_http, crypto: host_crypto, mysql: host_mysql, json: host_json }
+const hosts = { smtp: host_smtp, http: host_http, crypto: host_crypto, mysql: host_mysql, json: host_json }
 const maxCalls = 20
 const maxVisitCalls = 1000 // For one visitor who stays for a while.
 const maxParts = 10000 // Parts of open replies, which are not new calls.

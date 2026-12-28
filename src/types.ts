@@ -36,7 +36,7 @@ export interface Config {
   STORAGE_BACKEND?: string;
   licenseStatus?: () => LicenseStatus;
   beforeResearchCommit?: (request: Request) => Promise<Response | undefined>;
-  MAIL?: (from: string, to: string, raw: string) => Promise<void>;
+  MAIL?: (mail: EmailNotice & { from?: string }) => Promise<void>;
   objects?: import("./adapters/object-storage.ts").Objects;
   EMAIL_FROM?: string;
 }

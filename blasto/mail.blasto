@@ -1,0 +1,50 @@
+import { send } from "blasto:smtp";
+import { object, pair, quote, raw, text, yes } from "./json.blasto";
+
+// Mail from a self-hosted server. Workers use the Email binding instead.
+
+export function mailSender(from: string): string {
+    return from === "" ? "pulse@blasto.dev" : from;
+}
+
+// The address for SMTP_URL. A password needs a connection that is encrypted from the
+// start. Without a user name, the server is a private relay that asks for none.
+export function mailServer(a: Map<string, string>): string {
+    const host = text(a, "host");
+    const secure = text(a, "secure") === "true";
+    const user = yes(a, "user");
+    if (host === "" || (user && !secure)) return quote("invalid");
+    const named = text(a, "port");
+    const port = named !== "" ? named : secure ? "465" : "25";
+    const place = host.includes(":") && !host.startsWith("[") ? "[" + host + "]" : host;
+    return object([pair("url", quote((secure ? "smtps://" : "smtp://") + place + ":" + port)), pair("relay", user ? "false" : "true")]);
+}
+
+export function mailLetter(a: Map<string, string>): string {
+    return object([pair("from", quote("Blasto Pulse <" + mailSender(text(a, "from")) + ">")), pair("to", raw(a, "to")),
+        pair("subject", raw(a, "subject")), pair("body", raw(a, "text"))]);
+}
+
+// A reason never holds an address, a password or the message.
+export function sendMail(a: Map<string, string>): string {
+    if (yes(a, "relay")) {
+        if (const sent = send(mailLetter(a), { relay: true })) {
+            return quote("sent");
+        } else (const reason) {
+            return object([pair("error", quote(reason))]);
+        }
+    }
+    if (const sent = send(mailLetter(a))) {
+        return quote("sent");
+    } else (const reason) {
+        return object([pair("error", quote(reason))]);
+    }
+}
+
+export function mailOps(op: string, a: Map<string, string>): string {
+    return match (op) {
+        "mail.server" => mailServer(a),
+        "mail.send" => sendMail(a),
+        _ => ""
+    };
+}

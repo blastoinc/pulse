@@ -9,6 +9,8 @@ import "./adapter.js";
 
 const { memory, postgres, postgresSslMode, sqlite } = await import("../src/adapters/storage.ts");
 const { disk, s3 } = await import("../src/adapters/object-storage.ts");
+const { connect } = await import("../generated/blasto/node.mjs");
+const { useConnect } = await import("../generated/blasto/host.mjs");
 const { smtp } = await import("../src/adapters/email.ts");
 const { runtime } = await import("../src/runtime.ts");
 const { verify } = await import("../src/licensing.ts");
@@ -61,8 +63,9 @@ test("disk keys stay inside the root and S3 signs escaped paths", async t => {
   assert.deepEqual(methods, ["PUT", "GET", "DELETE"]);
 });
 
-test("SMTP handles multiline replies and dot stuffing", async t => {
-  let message = "";
+test("SMTP sends through a private relay without signing in", async t => {
+  useConnect(connect);
+  let message = "", signed = false;
   const server = createServer(socket => {
     socket.write("220 test\r\n");
     let buffer = "", data = false;
@@ -73,6 +76,7 @@ test("SMTP handles multiline replies and dot stuffing", async t => {
         buffer = buffer.slice(line.length + 2);
         if (data && line !== ".") { message += line; continue; }
         if (line === "QUIT") return socket.end();
+        if (line.startsWith("AUTH")) signed = true;
         data = line === "DATA";
         socket.write(data ? "354 send\r\n" : "250-test\r\n250 OK\r\n");
       }
@@ -81,8 +85,14 @@ test("SMTP handles multiline replies and dot stuffing", async t => {
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.close(); });
   const send = smtp({ SMTP_HOST: "127.0.0.1", SMTP_PORT: String(server.address().port) });
-  await send("a@example.org", "b@example.org", "Subject: test\n\n.body");
-  assert.match(message, /\.\.body/);
+  const mail = { from: "a@example.org", to: "b@example.org", subject: "Investigación lista", text: "Hola.\n.fin" };
+  await send(mail);
+  assert.match(message, /From: "Blasto Pulse" <a@example\.org>/);
+  assert.match(message, /Subject: =\?UTF-8\?B\?/);
+  assert.ok(message.endsWith(Buffer.from("Hola.\n.fin").toString("base64")));
+  assert.equal(signed, false);
+  await assert.rejects(send({ ...mail, to: "b@example.org\r\nBcc: c@example.org" }), /^Error: SMTP: /);
+  assert.throws(() => smtp({ SMTP_HOST: "mail.example.org", SMTP_USER: "pulse" }), /^Error: SMTP config$/);
 });
 
 test("cookie relaxation needs both HTTP loopback and local mode", async () => {

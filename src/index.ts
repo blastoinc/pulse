@@ -1,4 +1,4 @@
-import { discovery } from "./blasto-runtime.ts";
+import { ask, discovery, object, str } from "./blasto-runtime.ts";
 import { DurableObject } from "cloudflare:workers";
 import { EmailMessage } from "cloudflare:email";
 import { cloudflare, r2 } from "./adapters/cloudflare.ts";
@@ -18,8 +18,9 @@ export class PulseDO extends DurableObject<Env> {
       ...this.env,
       STORAGE_BACKEND: backend,
       objects: this.env.R2_BUCKET && r2(this.env.R2_BUCKET),
-      MAIL: this.env.EMAIL && (async (from, to, raw) => {
-        await this.env.EMAIL!.send(new EmailMessage(from, to, raw));
+      MAIL: this.env.EMAIL && (async mail => {
+        const { from, raw } = ask("client.mail", mail, object({ from: str, raw: str }));
+        await this.env.EMAIL!.send(new EmailMessage(from, mail.to, raw));
       }),
     };
     return backend === "cloudflare"
