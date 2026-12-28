@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, delimiter, join } from "node:path";
 
 const compiler = process.env.BLASTO_BIN || "blasto";
 const entry = "blasto/main.blasto";
 const target = ["--target", "wasm32-wasip1"];
-const output = "generated/blasto/program.wasm";
+// The compiled rules and the host that sends their requests to other services.
+const outputs = ["host.d.mts", "host.mjs", "program.wasm"].map(name => "generated/blasto/" + name);
 process.env.PATH = join(homedir(), ".cargo/bin") + delimiter + process.env.PATH;
 
 function run(...args) {
@@ -28,7 +29,7 @@ async function checkContext() {
 const manifest = "generated/blasto/SHA256SUMS";
 function checksums() {
   const sources = readdirSync("blasto").filter(name => name.endsWith(".blasto")).sort();
-  return [...sources.map(name => "blasto/" + name), output].map(file =>
+  return [...sources.map(name => "blasto/" + name), ...outputs].map(file =>
     createHash("sha256").update(readFileSync(file)).digest("hex") + "  " + file + "\n"
   ).join("");
 }
@@ -42,8 +43,16 @@ if (process.argv.includes("--check")) {
   run("test", entry, ...target);
 } else {
   mkdirSync("generated/blasto", { recursive: true });
-  run("build", entry, ...target, "--release", "-o", output);
-  chmodSync(output, 0o644);
+  const scratch = mkdtempSync(join(tmpdir(), "pulse-blasto-"));
+  try {
+    run("build", entry, "--emit=worker-module", "--release", "-o", join(scratch, "built"));
+    for (const output of outputs) {
+      copyFileSync(join(scratch, "built", basename(output)), output);
+      chmodSync(output, 0o644);
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
   await checkContext();
   writeFileSync(manifest, checksums());
 }

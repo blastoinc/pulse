@@ -76,22 +76,24 @@
       "blasto/text.blasto": "Trimming, length limits, lists, cookies, URI encoding, numbers and dates that match API v1.",
       "blasto/theme.blasto": "Theme values, the shared cookie and the Core session for src/theme.ts.",
       "blasto/trust.blasto": "Guardrail discovery, operation planning, lease checks, reply validation and credential removal for src/trust.ts.",
-      "blasto/turnstile.blasto": "When a bot check is required, its request, its result and the page Content-Security-Policy for src/turnstile.ts.",
+      "blasto/turnstile.blasto": "When a bot check is required, the request to Cloudflare, its result and the page Content-Security-Policy. src/turnstile.ts only passes the facts.",
       "blasto/validation.blasto": "Language tags and Accept-Language and hostname labels. entitled remains available for Access checks. switcherApps lists the six canonical app IDs and siblingEnv the shared environment suffix for a Blasto host, defaulting localhost and other hosts to production.",
       "blasto/workspace.blasto": "Project access, list filters, shares, email settings, SSO origin binding and the setup checklist for src/app.ts."
     },
     "target": "wasm32-wasip1",
+    "compiler": "blastoinc/blasto at commit 91b6967b or newer. Rules use blasto:http, which is not in Blasto 0.8.0.",
     "artifact": "generated/blasto/program.wasm",
-    "checksums": "scripts/build-blasto.mjs records SHA-256 hashes of every source and the WASI module in generated/blasto/SHA256SUMS.",
+    "requests": "generated/blasto/host.mjs, written by the compiler, sends the requests of rules that use blasto:http.",
+    "checksums": "scripts/build-blasto.mjs records SHA-256 hashes of every source, the generated host and the WASI module in generated/blasto/SHA256SUMS.",
     "loaders": {
       "worker": "src/blasto-program.ts imports the module typed by src/wasm.d.ts",
       "node": "src/blasto-node.mjs reads the module from disk",
       "pulse-bundle": "src/blasto-bundle.mjs loads the embedded module in the Dockerfile build"
     },
-    "bridge": "In src/blasto-runtime.ts, invoke runs isolated WASI Preview 1 commands with operation and input arguments, an empty environment and a 4194304 byte output limit. ask sends packed facts to one rule and validates the exact shape of its answer. discovery supplies the service name to src/index.ts and API version and capabilities to PulseApp.",
+    "bridge": "In src/blasto-runtime.ts, invoke runs isolated WASI Preview 1 commands with operation and input arguments, an empty environment and a 4194304 byte output limit. ask sends packed facts to one rule and validates the exact shape of its answer. call does the same for a rule that contacts another service itself. invoke gives no way to make such a request. discovery supplies the service name to src/index.ts and API version and capabilities to PulseApp.",
     "refusals": "A rule refuses with !status message, which ask throws as Failure. The host localizes the message from the locale catalogs.",
     "fail_closed": "A trap, missing output, invalid JSON or unexpected answer shape is a RulesFailure. Requests return 503 with the localized rulesUnavailable message. License checks return 402 LICENSE_SUSPENDED. Answers that grant access or skip a check use their own words or an explicit null, so a missing field or a bare true never passes. Error answers must carry a 4xx or 5xx status. Neither fallback needs the module.",
-    "host": "TypeScript keeps WebCrypto, fetch, multipart and ZIP transport, URL and date parsing, Unicode case folding, storage reads and writes, database migrations and adapters, locale catalogs and the UI templates.",
+    "host": "TypeScript keeps WebCrypto, fetch for services that have not moved to Blasto yet, multipart and ZIP transport, URL and date parsing, Unicode case folding, storage reads and writes, database migrations and adapters, locale catalogs and the UI templates.",
     "verification": ["npm run test:blasto", "npm run build:blasto", "node scripts/build-blasto.mjs --check", "test/blasto.test.js", "test/rules.test.js", "test/blasto-worker.test.js", "test/system-context.test.js", "test/memory-import.test.js", "test/memory-ui.test.js", "test/memory-redaction.test.js", "test/memory-research.test.js"]
   },
   "distribution": {
@@ -184,6 +186,7 @@
     "enforced": "When both keys are set, or TURNSTILE_REQUIRED is true, browser auth and waitlist posts require a valid cf-turnstile-response. Partial configuration fails closed",
     "siteverify": "https://challenges.cloudflare.com/turnstile/v0/siteverify",
     "checks": ["success === true", "hostname", "action"],
+    "unavailable": "A failed or redirected call, a status outside 200 to 299 or an unreadable reply refuses the request with 403",
     "actions": ["setup", "register", "login", "forgot-password", "reset-password", "waitlist"],
     "errors": { "400": "Complete the bot check", "403": "Bot check failed" },
     "excluded": ["OIDC/PKCE callback", "bearer-authenticated API calls", "logout"]

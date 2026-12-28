@@ -1,4 +1,5 @@
-import { failed, fault, isText, object, pair, quote, raw, text, textOf, yes } from "./json.blasto";
+import { postForm } from "blasto:http";
+import { compactJson, crowded, failed, fault, isText, members, object, pair, quote, raw, text, textOf } from "./json.blasto";
 import { clean, longer } from "./text.blasto";
 
 export function botRefused(): string {
@@ -13,12 +14,13 @@ export function pageCsp(site: string): string {
         + "frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 }
 
+// The form for Cloudflare, a refusal, or nothing when no check is needed.
 // Enforce when either key is set or TURNSTILE_REQUIRED is true. Only signing out is exempt.
 export function botPlan(a: Map<string, string>): string {
-    if (text(a, "action") === "logout") return `{"check":false}`;
+    if (text(a, "action") === "logout") return "";
     const site = clean(text(a, "site"));
     const secret = clean(text(a, "secret"));
-    if (text(a, "required") !== "true" && site === "" && secret === "") return `{"check":false}`;
+    if (text(a, "required") !== "true" && site === "" && secret === "") return "";
     if (site === "" || secret === "") return botRefused();
     const token = textOf(raw(a, "token"));
     if (clean(token) === "" || longer(token, 2048)) return fault(400, "Complete the bot check");
@@ -28,22 +30,27 @@ export function botPlan(a: Map<string, string>): string {
         const end = forwarded.indexOf(",") ?? forwarded.length;
         ip = clean(forwarded.slice(0, i64(end)));
     }
-    return object([pair("check", "true"),
-        pair("url", quote("https://challenges.cloudflare.com/turnstile/v0/siteverify")),
-        pair("fields", object([pair("secret", quote(secret)), pair("response", quote(token)),
-            pair("remoteip", ip === "" ? "" : quote(ip))]))]);
+    return object([pair("secret", quote(secret)), pair("response", quote(token)),
+        pair("remoteip", ip === "" ? "" : quote(ip))]);
 }
 
-export function botReply(a: Map<string, string>): string {
-    const accepted = yes(a, "ok") && yes(a, "success") && raw(a, "action") === raw(a, "expected")
-        && isText(raw(a, "hostname")) && text(a, "hostname").toLowerCase() === text(a, "host").toLowerCase();
-    return accepted ? "true" : botRefused();
+// Accept only a success for this form on this site. Cloudflare's reply is short.
+export function botReply(reply: string, action: string, host: string): boolean {
+    if (longer(reply, 65536) || crowded(reply, 100)) return false;
+    const found = members(compactJson(reply));
+    return raw(found, "success") === "true" && isText(raw(found, "action")) && text(found, "action") === action
+        && isText(raw(found, "hostname")) && text(found, "hostname").toLowerCase() === host.toLowerCase();
+}
+
+// Ask Cloudflare about the token. A failed call, like a failed check, refuses the request.
+export function botCheck(a: Map<string, string>): string {
+    const form = botPlan(a);
+    if (form === "") return quote("skipped");
+    if (failed(form)) return form;
+    const reply = postForm("https://challenges.cloudflare.com/turnstile/v0/siteverify", form, { timeoutMs: 10000 }) ?? "";
+    return botReply(reply, text(a, "action"), text(a, "host")) ? quote("passed") : botRefused();
 }
 
 export function turnstileOps(op: string, a: Map<string, string>): string {
-    return match (op) {
-        "turnstile.plan" => botPlan(a),
-        "turnstile.reply" => botReply(a),
-        _ => ""
-    };
+    return op === "turnstile.check" ? botCheck(a) : "";
 }

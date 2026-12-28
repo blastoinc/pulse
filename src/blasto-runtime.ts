@@ -1,4 +1,5 @@
 import program from "#blasto-program";
+import { run } from "../generated/blasto/host.mjs";
 import { Failure, RulesFailure } from "./failure.ts";
 
 // Implement the WASI Preview 1 imports used by generated programs. Give each
@@ -48,6 +49,10 @@ export function invoke(op: string, input = "") {
         const ms = clock === 1 ? performance.now() : Date.now();
         memory().setBigUint64(ptr, BigInt(Math.floor(ms)) * 1000000n, true);
         return 0;
+      },
+      // Replies from other services arrive here. Only call() lets a rule ask for one.
+      fd_read() {
+        return 8; // EBADF
       },
       fd_write(fd: number, vectors: number, count: number, written: number) {
         if (fd !== 1) return 8; // EBADF
@@ -194,13 +199,7 @@ export function urlFacts(input: unknown) {
   }
 }
 
-function answer(op: string, facts: object): unknown {
-  let text: string;
-  try {
-    text = invoke(op, JSON.stringify(pack(facts)));
-  } catch {
-    throw new RulesFailure();
-  }
+function read(text: string): unknown {
   // A refused request reads "!status message", which no JSON value starts with.
   const refusal = /^!(4\d\d|50[23]) (.+)$/s.exec(text);
   if (refusal) throw refusal[2] === "rulesUnavailable" ? new RulesFailure() : new Failure(Number(refusal[1]), refusal[2]);
@@ -211,15 +210,39 @@ function answer(op: string, facts: object): unknown {
   }
 }
 
-/** Ask one Blasto rule and check its answer. Throws Failure when the rule refuses. */
-export function ask<T>(op: string, facts: object, shape: Shape<T>): T {
-  const found = answer(op, facts);
+function answer(op: string, facts: object): unknown {
+  let text: string;
+  try {
+    text = invoke(op, JSON.stringify(pack(facts)));
+  } catch {
+    throw new RulesFailure();
+  }
+  return read(text);
+}
+
+function checked<T>(found: unknown, shape: Shape<T>): T {
   try {
     return shape(found);
   } catch {
     // Any failure to read an answer counts, including one nested too deeply to check.
     throw new RulesFailure();
   }
+}
+
+/** Ask one Blasto rule and check its answer. Throws Failure when the rule refuses. */
+export function ask<T>(op: string, facts: object, shape: Shape<T>): T {
+  return checked(answer(op, facts), shape);
+}
+
+/** Ask a rule that contacts another service itself. The generated host sends its requests. */
+export async function call<T>(op: string, facts: object, shape: Shape<T>): Promise<T> {
+  let text: string;
+  try {
+    text = await run(program, [op, JSON.stringify(pack(facts))]);
+  } catch {
+    throw new RulesFailure();
+  }
+  return checked(read(text), shape);
 }
 
 const constants = new Map<string, unknown>();

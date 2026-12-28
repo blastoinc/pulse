@@ -1387,6 +1387,34 @@ test("Turnstile accepts a valid token and rejects missing or invalid tokens", as
   await call("auth/login", { ...owner, "cf-turnstile-response": "ok" }, null, 403);
 });
 
+test("Turnstile refuses the request when Cloudflare gives no usable answer", async (t) => {
+  let answer;
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(String(url), siteverify);
+    sent.push(init);
+    return answer();
+  });
+  const { call } = fixture(turnstileKeys);
+  const good = { success: true, action: "login", hostname: "pulse.blasto.dev" };
+  for (answer of [
+    () => { throw new TypeError("offline"); },
+    () => Response.json(good, { status: 500 }),
+    () => new Response(null, { status: 302, headers: { Location: "https://example.com/" } }),
+    () => new Response("not JSON"),
+    () => Response.json([good]),
+    () => Response.json({ ...good, success: "true" }),
+    () => Response.json({ success: true }),
+  ]) await call("auth/login", { ...owner, "cf-turnstile-response": "a+b &c" }, null, 403);
+  assert.equal(sent.length, 7);
+  for (const { method, headers, body, redirect } of sent) {
+    assert.deepEqual([method, redirect], ["POST", "manual"]);
+    assert.equal(new Headers(headers).get("Content-Type"), "application/x-www-form-urlencoded");
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(new TextDecoder().decode(
+      typeof body === "string" ? new TextEncoder().encode(body) : body))), { secret: "secret-key", response: "a+b &c" });
+  }
+});
+
 test("Turnstile protects waitlist posts and fails closed when partially configured", async (t) => {
   mockTurnstile(t, { action: "waitlist" });
   const enabled = fixture({ ...turnstileKeys, BLASTO_INVITE_SERVICE_SECRET: "fixture-secret" });
