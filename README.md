@@ -18,7 +18,7 @@ When Pulse is ready, open its address and create the owner account with your ema
 
 Pulse runs the same Blasto program on Workers and Node 22.18+. The repository includes `generated/blasto/program.wasm` so a checkout can run tests, Wrangler and Docker without a compiler. `generated/blasto/host.mjs` comes from the same build and sends the requests that a rule asks for. Wrangler imports the compiled module. The Docker build embeds its bytes in `pulse.mjs`.
 
-To change the rules in `blasto/`, use Rust with the WASI Preview 1 target and Blasto built from commit `c2159d6e` of [blastoinc/blasto](https://github.com/blastoinc/blasto) or newer. Blasto 0.8.0 cannot build it, because rules now send their own web requests and that feature is not in a release yet. Set `BLASTO_BIN` to the compiler executable if it is outside your PATH.
+To change the rules in `blasto/`, use Rust with the WASI Preview 1 target and Blasto built from commit `eb9ca74d` of [blastoinc/blasto](https://github.com/blastoinc/blasto) or newer. Blasto 0.8.0 cannot build it, because rules now send their own web requests and that feature is not in a release yet. Set `BLASTO_BIN` to the compiler executable if it is outside your PATH.
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"

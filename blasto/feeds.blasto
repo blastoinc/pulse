@@ -1,3 +1,4 @@
+import { getFull } from "blasto:http";
 import {
     Items, array, compactJson, copy, either, fault, flag, isText, members, nullish, object, packed, pair, parts,
     quote, raw, text, textOf, whole
@@ -80,13 +81,11 @@ export function allowedHost(host: string): boolean {
         "api.stackexchange.com", "www.federalregister.gov"].includes(host);
 }
 
-export function allowedUrl(url: string, host: string, protocol: string): boolean {
-    return protocol === "https:" && allowedHost(host) && url.startsWith("https://" + host + "/");
-}
-
-export function feedAllow(a: Map<string, string>): string {
-    const parsed = packed(raw(a, "parsed"));
-    return flag(allowedUrl(text(a, "url"), text(parsed, "hostname"), text(parsed, "protocol")));
+// Only these sites, over https and at their usual address.
+export function allowedUrl(url: string): boolean {
+    if (!url.startsWith("https://")) return false;
+    const rest = url.slice(8, i64(url.length));
+    return allowedHost(rest.slice(0, i64(rest.indexOf("/") ?? 0)));
 }
 
 export function clip(value: string, limit: u32): string {
@@ -117,14 +116,7 @@ export function queryText(a: Map<string, string>): string {
 }
 
 export function requestItem(source: string, url: string): string {
-    return object([
-        pair("source", quote(source)), pair("url", quote(url)), pair("timeout", "5000"),
-        pair("max_bytes", "262144"),
-        pair("headers", object([
-            pair("Accept", quote("application/json")),
-            pair("User-Agent", quote("BlastoPulse/1.0 (+https://pulse.blasto.dev)"))
-        ]))
-    ]);
+    return object([pair("source", quote(source)), pair("url", quote(url))]);
 }
 
 export function feedPlan(a: Map<string, string>): string {
@@ -255,13 +247,50 @@ export function storeIds(body: string): Items {
     return { all: ids };
 }
 
-export function feedReviews(a: Map<string, string>): string {
+// The App Store search only names apps. Their reviews are on other pages.
+export function reviewRequests(body: string): Items {
     const requests: string[] = [];
-    for (const id of storeIds(compactJson(text(a, "body"))).all) {
+    for (const id of storeIds(compactJson(body)).all) {
         requests.push(requestItem("app_store",
             "https://itunes.apple.com/us/rss/customerreviews/id=" + id + "/sortBy=mostRecent/json"));
     }
-    return object([pair("fetch", flag(requests.length > 0)), pair("requests", array(requests))]);
+    return { all: requests };
+}
+
+// Read one public page. A slow, broken or very long reply skips that source.
+export function feedRead(a: Map<string, string>): string {
+    const source = text(a, "source");
+    const url = text(a, "url");
+    if (!allowedUrl(url)) return feedResult(source, "0", "failed", "");
+    if (const page = getFull(url, {
+        timeoutMs: 5000,
+        maxBytes: 262144,
+        headers: { Accept: "application/json", "User-Agent": "BlastoPulse/1.0 (+https://pulse.blasto.dev)" },
+    })) {
+        const reply = members(page);
+        const status = raw(reply, "status");
+        const body = text(reply, "body");
+        if (!url.startsWith("https://itunes.apple.com/search?") || status !== "200") return feedResult(source, status, "", body);
+        const reviews = reviewRequests(body).all;
+        if (reviews.length === 0) return feedResult(source, status, "", "{\"feed\":{}}");
+        return object([pair("items", "[]"), pair("note", "null"), pair("requests", array(reviews))]);
+    } else (const reason) {
+        return feedResult(source, "0", feedError(reason), "");
+    }
+}
+
+export function feedError(reason: string): string {
+    if (reason === "request timed out") return "timeout";
+    return reason.startsWith("the reply exceeds") ? "too_large" : "failed";
+}
+
+export function feedResult(source: string, status: string, error: string, body: string): string {
+    const reply = new Map<string, string>();
+    reply.set("source", quote(source));
+    reply.set("status", status);
+    reply.set("error", quote(error));
+    reply.set("body", quote(body));
+    return feedParse(reply);
 }
 
 export function labelOf(row: Map<string, string>, name: string): string {
@@ -438,9 +467,8 @@ export function feedsOps(op: string, a: Map<string, string>): string {
     return match (op) {
         "feeds.prefs" => feedPrefs(a),
         "feeds.gate" => object([pair("fetch", "true"), pair("sources", textsOn())]),
-        "feeds.allow" => feedAllow(a),
+        "feeds.read" => feedRead(a),
         "feeds.plan" => feedPlan(a),
-        "feeds.reviews" => feedReviews(a),
         "feeds.parse" => feedParse(a),
         "feeds.collect" => feedCollect(a),
         "feeds.citations" => citationList(either(raw(a, "citations"), "[]")),
