@@ -17,7 +17,7 @@ import { crowded, members } from "./json.blasto";
 import { iso } from "./text.blasto";
 import { themeOps } from "./theme.blasto";
 import { credentialName, trustOps } from "./trust.blasto";
-import { turnstileOps } from "./turnstile.blasto";
+import { botReply, turnstileOps } from "./turnstile.blasto";
 import { workspaceOps } from "./workspace.blasto";
 import { profiles, score, verdict, completion, rank, artifact } from "./scoring.blasto";
 
@@ -216,9 +216,15 @@ test(answer("trust.plan", "{\"method\":\"\\\"GET\\\"\",\"path\":\"\\\"/api/trust
 test(answer("trust.plan", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/api/trust/dry-run\\\"\",\"flags\":\"{\\\"scoped_leases\\\":\\\"true\\\",\\\"dry_run\\\":\\\"true\\\",\\\"secret_redaction\\\":\\\"true\\\",\\\"kill_switch\\\":\\\"true\\\",\\\"risk_tiers\\\":\\\"true\\\"}\",\"b\":\"{\\\"action\\\":\\\"\\\\\\\"mail.send\\\\\\\"\\\",\\\"lease_token\\\":\\\"\\\\\\\"t\\\\\\\"\\\"}\"}") === "{\"error\":{\"status\":400,\"code\":\"invalid_request\"}}");
 test(answer("trust.plan", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/api/trust/kill-switch/resume\\\"\",\"flags\":\"{\\\"scoped_leases\\\":\\\"true\\\",\\\"dry_run\\\":\\\"true\\\",\\\"secret_redaction\\\":\\\"true\\\",\\\"kill_switch\\\":\\\"true\\\",\\\"risk_tiers\\\":\\\"true\\\"}\",\"b\":\"{\\\"scope\\\":\\\"\\\\\\\"user\\\\\\\"\\\"}\"}") === "{\"error\":{\"status\":400,\"code\":\"invalid_request\"}}");
 test(answer("trust.reply", "{\"status\":\"200\",\"api_version\":\"\\\"v1\\\"\",\"ok\":\"true\",\"rule\":\"\\\"valid\\\"\"}") === "{\"error\":{\"status\":403,\"code\":\"invalid_lease\"}}");
-test(answer("turnstile.plan", "{\"action\":\"\\\"login\\\"\",\"site\":\"\\\"s\\\"\"}") === "!403 Bot check failed");
-test(answer("turnstile.plan", "{\"action\":\"\\\"login\\\"\"}") === "{\"check\":false}");
-test(answer("turnstile.reply", "{\"ok\":\"true\",\"success\":\"true\",\"action\":\"\\\"login\\\"\",\"expected\":\"\\\"setup\\\"\",\"hostname\":\"\\\"a\\\"\",\"host\":\"\\\"a\\\"\"}") === "!403 Bot check failed");
+test(answer("turnstile.check", "{\"action\":\"\\\"login\\\"\",\"site\":\"\\\"s\\\"\"}") === "!403 Bot check failed");
+test(answer("turnstile.check", "{\"action\":\"\\\"login\\\"\"}") === "\"skipped\"");
+test(botReply("{\"success\": true, \"action\": \"login\", \"hostname\": \"Pulse.test\"}", "login", "pulse.test") === true);
+test(botReply("{\"success\": true, \"action\": \"login\", \"hostname\": \"Pulse.test\"}", "setup", "pulse.test") === false);
+test(botReply("{\"success\": \"true\", \"action\": \"login\", \"hostname\": \"Pulse.test\"}", "login", "pulse.test") === false);
+test(botReply("{\"success\": true, \"action\": \"login\", \"hostname\": \"evil.test\"}", "login", "pulse.test") === false);
+test(botReply("{\"success\":true}", "", "pulse.test") === false);
+test(botReply("", "login", "pulse.test") === false);
+test(botReply("[true]", "login", "pulse.test") === false);
 test(answer("workspace.access", "{\"need\":\"\\\"read\\\"\",\"workspace\":\"\\\"w\\\"\",\"owner\":\"\\\"o\\\"\"}") === "!404 Not found");
 test(answer("workspace.access", "{\"need\":\"\\\"edit\\\"\",\"workspace\":\"\\\"w\\\"\",\"owner\":\"\\\"o\\\"\",\"role\":\"\\\"viewer\\\"\"}") === "!403 Access denied");
 test(answer("workspace.access", "{\"need\":\"\\\"own\\\"\",\"workspace\":\"\\\"w\\\"\",\"owner\":\"\\\"o\\\"\",\"role\":\"\\\"editor\\\"\"}") === "!403 Access denied");
@@ -240,8 +246,8 @@ test(answer("license.config", "{\"url\":\"\\\"nonsense\\\"\",\"parsed\":\"null\"
 test(answer("route.gate", "{\"action\":\"\\\"opps.create\\\"\",\"kind\":\"\\\"standard\\\"\",\"user\":\"{\\\"id\\\":\\\"\\\\\\\"u\\\\\\\"\\\",\\\"role\\\":\\\"\\\\\\\"guest\\\\\\\"\\\"}\"}") === "!403 readOnly");
 test(answer("route.recovery_status", "{}") === "\"safe_mode\"");
 test(answer("route.migration_status", "{}") === "\"checksum_mismatch\"");
-test(answer("turnstile.plan", "{\"action\":\"\\\"new\\\"\",\"site\":\"\\\"s\\\"\"}") === "!403 Bot check failed");
-test(answer("turnstile.plan", "{\"action\":\"\\\"logout\\\"\",\"site\":\"\\\"s\\\"\"}") === "{\"check\":false}");
+test(answer("turnstile.check", "{\"action\":\"\\\"new\\\"\",\"site\":\"\\\"s\\\"\"}") === "!403 Bot check failed");
+test(answer("turnstile.check", "{\"action\":\"\\\"logout\\\"\",\"site\":\"\\\"s\\\"\"}") === "\"skipped\"");
 test(answer("origin.admin", "{\"use\":\"\\\"signup\\\"\"}").endsWith("admin.blasto.dev\"") === true);
 test(answer("origin.admin", "{\"use\":\"\\\"status\\\"\"}") === "\"\"");
 test(answer("origin.admin", "{\"use\":\"\\\"status\\\"\",\"admin\":\"\\\"b\\\"\",\"legacy\":\"\\\"c\\\"\"}") === "\"b\"");
