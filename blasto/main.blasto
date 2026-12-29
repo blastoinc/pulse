@@ -8,6 +8,7 @@ import { clientOps } from "./client.blasto";
 import { deliveryOps } from "./delivery.blasto";
 import { helpOps } from "./help.blasto";
 import { grantBinding, judge, licenseOps, openLicense, withinGrant } from "./licensing.blasto";
+import { mysqlOps, saveProblem, saveStatements, sqlGroups } from "./mysql.blasto";
 import { originOps } from "./origins.blasto";
 import { allowedUrl, feedError, feedsOps, reviewRequests } from "./feeds.blasto";
 import { ideaTheme, researchOps } from "./research.blasto";
@@ -465,6 +466,7 @@ function answer(op: string, input: string): string {
             "research" => researchOps(op, a),
             "route" => routeOps(op, a),
             "sso" => ssoOps(op, a),
+            "mysql" => mysqlOps(op, a),
             "switcher" => switcherOps(op, a),
             "theme" => themeOps(op, a),
             "trust" => trustOps(op, a),
@@ -506,3 +508,14 @@ function main(op: string, input: string): void {
         if (result !== "") console.log(result);
     }
 }
+
+// One save checks the revision first, then writes groups of rows.
+test(saveStatements(members("{\"revision\":7,\"parts\":0,\"puts\":[],\"deletes\":[]}")) === "[{\"sql\":\"UPDATE pulse_meta SET revision = revision + 1 WHERE id = 1 AND revision = ?\",\"params\":[7],\"changes\":1}]");
+test(saveStatements(members("{\"revision\":7,\"parts\":0,\"puts\":[\"a\",\"1\",\"b\",\"2\"],\"deletes\":[\"c\",\"d\"]}")) === "[{\"sql\":\"UPDATE pulse_meta SET revision = revision + 1 WHERE id = 1 AND revision = ?\",\"params\":[7],\"changes\":1},{\"sql\":\"REPLACE INTO pulse_kv(k, v) VALUES (?,?),(?,?)\",\"params\":[\"a\",\"1\",\"b\",\"2\"]},{\"sql\":\"DELETE FROM pulse_kv WHERE k IN (?,?)\",\"params\":[\"c\",\"d\"]}]");
+test(saveStatements(members("{\"revision\":7,\"batch\":\"x\",\"parts\":3,\"puts\":[],\"deletes\":[]}")).includes("\"params\":[\"x\",2]") === true);
+test(saveStatements(members("{\"revision\":7,\"batch\":\"x\",\"parts\":3,\"puts\":[],\"deletes\":[]}")).includes("\"params\":[\"x\",3]") === false);
+test(saveStatements(members("{\"revision\":7,\"batch\":\"x\",\"parts\":3,\"puts\":[],\"deletes\":[]}")).endsWith("{\"sql\":\"DELETE FROM pulse_stage WHERE batch = ?\",\"params\":[\"x\"]}]") === true);
+test(sqlGroups("V ", "(?)", ";", 1, 2, ["1", "2", "3"]) === "{\"sql\":\"V (?),(?);\",\"params\":[1,2]},{\"sql\":\"V (?);\",\"params\":[3]}");
+test(saveProblem("statement 1: changed 0 rows instead of 1") === "\"conflict\"");
+test(saveProblem("statement 2: changed 0 rows instead of 1") === "{\"error\":\"statement 2: changed 0 rows instead of 1\"}");
+test(saveProblem("could not connect to the database") === "{\"error\":\"could not connect to the database\"}");

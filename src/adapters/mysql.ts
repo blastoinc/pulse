@@ -1,77 +1,133 @@
-import { chunks, StorageConflict, StorageFailure, type Database } from "./database.ts";
-import { createConnection, type Options } from "./mysql2.js";
+import { call, either, list, num, object, oneOf, recordOf, str, type Shape } from "../blasto-runtime.ts";
+import { StorageConflict, StorageFailure, type Database, type Row } from "./database.ts";
 
-type Query = (sql: string, values?: unknown[]) => Promise<unknown>;
+// The SQL and the calls are in blasto/mysql.blasto. One Blasto call holds at most
+// 1 MiB, so this module splits a large copy into pages and pieces.
 
-/** Options for a direct connection. TLS with full verification is the default. */
-export function mysqlUrl(input: string): Options {
+/** What blasto:mysql needs to reach the database: one of the two. */
+export interface Access { MYSQL_URL?: string; HYPERDRIVE?: Hyperdrive }
+
+/** A direct connection. TLS with full verification is the default. */
+export function mysqlUrl(input: string): Access {
   if (!/^mysql:\/\//.test(input)) throw new StorageFailure("DATABASE_URL must start with mysql://");
   const url = new URL(input);
-  const database = decodeURIComponent(url.pathname.slice(1));
+  const modes: Record<string, string> = { disable: "DISABLED", require: "REQUIRED", "verify-full": "VERIFY_IDENTITY" };
   const mode = url.searchParams.get("sslmode") || "verify-full";
-  if (!url.hostname || !database || !["disable", "require", "verify-full"].includes(mode))
+  if (!url.hostname || !decodeURIComponent(url.pathname.slice(1)) || !Object.hasOwn(modes, mode))
     throw new StorageFailure("DATABASE_URL needs a host, a database and a supported sslmode");
-  const verify = mode === "verify-full";
-  return {
-    host: url.hostname.replace(/^\[|\]$/g, ""), port: Number(url.port || 3306),
-    user: decodeURIComponent(url.username), password: decodeURIComponent(url.password), database,
-    ...(mode === "disable"
-      ? { allowPublicKeyRetrieval: true }
-      : { ssl: { rejectUnauthorized: verify, verifyIdentity: verify } }),
-  };
+  url.search = "?ssl-mode=" + modes[mode];
+  return { MYSQL_URL: url.href };
 }
 
 /** Hyperdrive terminates TLS to the origin. The Worker reaches it over an internal socket. */
-export function hyperdriveOptions(binding: Hyperdrive): Options {
+export function hyperdrive(binding: Hyperdrive): Access {
   if (/^postgres/.test(binding.connectionString))
     throw new StorageFailure("The HYPERDRIVE binding must point to a MySQL database");
-  const { host, port, user, password, database } = binding;
-  return { host, port, user, password, database, allowPublicKeyRetrieval: true };
+  return { HYPERDRIVE: binding };
 }
 
-export function mysql(options: Options): Database {
-  async function connected<T>(work: (query: Query) => Promise<T>) {
-    // Workers forbid eval, which the driver otherwise uses to build row parsers.
-    const connection = await createConnection({ ...options, connectTimeout: 10000, disableEval: true });
-    connection.on("error", () => {});
-    try {
-      // Hyperdrive has no protocol-level prepared statements, so use the text protocol.
-      const result = await work(async (sql, values) =>
-        (await connection.query({ sql, timeout: 30000 }, values))[0]);
-      await connection.end().catch(() => {});
-      return result;
-    } catch (error) {
-      // Dropping the connection rolls back an open transaction.
-      connection.destroy();
-      throw error;
+const problem = object({ error: str });
+const pageRows = list(recordOf({ k: str, v: str, size: num }));
+/** Characters of a value in one reply. The queries in blasto/mysql.blasto use the same number. */
+const replySize = 150000;
+/** UTF-16 units of a value in one call. */
+const pieceSize = 75000;
+/** Bytes of facts in one call. Quoting them again for the database must stay below 1 MiB. */
+const callSize = 400000;
+/** Rows in one call. A Blasto list holds 1,024 items and a staged row uses four. */
+const callRows = 250;
+/** Rows in one page. The rule passes the reply on without reading it. */
+const pageLimit = 500;
+
+const encoder = new TextEncoder();
+// Facts are JSON inside JSON.
+const weigh = (value: unknown) => encoder.encode(JSON.stringify(JSON.stringify(value))).length;
+
+/** Cut a value without splitting a character in two. */
+function pieces(value: string) {
+  const all: string[] = [];
+  for (let at = 0; at < value.length;) {
+    let end = Math.min(at + pieceSize, value.length);
+    if (end < value.length && /[\ud800-\udbff]/.test(value[end - 1])) end--;
+    all.push(value.slice(at, end));
+    at = end;
+  }
+  return all;
+}
+
+/** Groups of items that each fit one call. */
+function batches<T>(items: T[]) {
+  const all: T[][] = [];
+  let size = Infinity;
+  for (const item of items) {
+    const weight = weigh(item);
+    if (size + weight > callSize || all.at(-1)!.length === callRows) {
+      all.push([]);
+      size = 0;
     }
+    all.at(-1)!.push(item);
+    size += weight;
+  }
+  return all;
+}
+
+export function mysql(access: Access): Database {
+  async function ask<T>(op: string, facts: object, shape: Shape<T>): Promise<T> {
+    const answer = await call(op, facts, either(problem, shape), access);
+    if (answer && typeof answer === "object" && "error" in answer)
+      throw new StorageFailure("MySQL: " + (answer as { error: string }).error);
+    return answer as T;
+  }
+  const revisionNow = async () => (await ask("mysql.open", {}, object({ revision: num }))).revision;
+
+  async function read() {
+    const revision = await revisionNow();
+    const rows: Row[] = [];
+    for (let after = "", limit = pageLimit; ;) {
+      const found = await ask("mysql.page", { after, limit }, pageRows);
+      if (!found.length) break;
+      for (const { k, v, size } of found) {
+        let value = v;
+        for (let start = replySize + 1; start <= size; start += replySize)
+          value += (await ask("mysql.piece", { key: k, start }, object({ v: str }))).v;
+        rows.push([k, value]);
+      }
+      after = found.at(-1)!.k;
+      // Long records come in smaller pages. Do not start from a full page each time.
+      limit = Math.min(pageLimit, Math.max(20, found.length * 2));
+    }
+    // Pages are separate queries, so reject a copy that spans another writer's commit.
+    return await revisionNow() === revision ? { revision, rows } : undefined;
   }
   return {
-    load: () => connected(async query => {
-      await query("CREATE TABLE IF NOT EXISTS pulse_meta(id INT PRIMARY KEY, revision BIGINT NOT NULL) ENGINE=InnoDB");
-      await query("CREATE TABLE IF NOT EXISTS pulse_kv(k VARCHAR(512) PRIMARY KEY, v LONGTEXT NOT NULL) " +
-        "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
-      await query("INSERT IGNORE INTO pulse_meta(id,revision) VALUES(1,0)");
-      await query("START TRANSACTION");
-      // The lock keeps revision and rows consistent. NOW() keeps Hyperdrive from serving a cached copy.
-      const [meta] = await query(
-        "SELECT revision, NOW() AS fresh FROM pulse_meta WHERE id=1 FOR UPDATE") as { revision: number }[];
-      const rows = await query("SELECT k, v, NOW() AS fresh FROM pulse_kv") as { k: string; v: string }[];
-      await query("COMMIT");
-      return { revision: Number(meta.revision), rows: rows.map(({ k, v }) => [k, v]) };
-    }),
-    save: (revision, puts, deletes) => connected(async query => {
-      await query("START TRANSACTION");
-      const { affectedRows } = await query(
-        "UPDATE pulse_meta SET revision=revision+1 WHERE id=1 AND revision=?", [revision]) as { affectedRows: number };
-      if (affectedRows !== 1) {
-        await query("ROLLBACK");
-        throw new StorageConflict("MySQL write conflict");
+    async load() {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const found = await read();
+        if (found) return found;
       }
-      // Small groups keep snapshot chunks well below max_allowed_packet.
-      for (const rows of chunks(puts, 20)) await query("REPLACE INTO pulse_kv(k,v) VALUES ?", [rows]);
-      for (const keys of chunks(deletes, 100)) await query("DELETE FROM pulse_kv WHERE k IN (?)", [keys]);
-      await query("COMMIT");
-    }),
+      throw new StorageConflict("MySQL changed while loading");
+    },
+    async save(revision, puts, deletes) {
+      let batch: string | undefined, parts = 0;
+      if (puts.length + deletes.length > callRows || weigh([puts, deletes]) > callSize) {
+        // Too much for one call. Put it aside first, then apply all of it in one transaction.
+        batch = crypto.randomUUID();
+        const staged = [
+          ...puts.flatMap(([key, value]) => pieces(value).map((piece, part) => {
+            parts = Math.max(parts, part + 1);
+            return [batch, key, part, piece];
+          })),
+          // Part -1 marks a record to delete.
+          ...deletes.map(key => [batch, key, -1, ""]),
+        ];
+        for (const [i, group] of batches(staged).entries())
+          await ask("mysql.stage", { first: i === 0, pieces: group.flat() }, oneOf("staged"));
+        puts = [], deletes = [];
+      }
+      const answer = await ask("mysql.save", {
+        revision, batch, parts, puts: puts.flat(), deletes,
+      }, oneOf("saved", "conflict"));
+      if (answer === "conflict") throw new StorageConflict("MySQL write conflict");
+    },
   };
 }

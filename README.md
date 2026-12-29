@@ -16,7 +16,7 @@ When Pulse is ready, open its address and create the owner account with your ema
 
 ## Develop the Blasto program
 
-Pulse runs the same Blasto program on Workers and Node 22.18+. The repository includes `generated/blasto/program.wasm` so a checkout can run tests, Wrangler and Docker without a compiler. `generated/blasto/host.mjs` comes from the same build and sends the requests that a rule asks for. Wrangler imports the compiled module. The Docker build embeds its bytes in `pulse.mjs`.
+Pulse runs the same Blasto program on Workers and Node 22.18+. The repository includes `generated/blasto/program.wasm` so a checkout can run tests, Wrangler and Docker without a compiler. `generated/blasto/host.mjs` comes from the same build and sends the requests that a rule asks for. `generated/blasto/node.mjs` opens its database connections on Node. Wrangler imports the compiled module. The Docker build embeds its bytes in `pulse.mjs`.
 
 To change the rules in `blasto/`, use Rust with the WASI Preview 1 target and Blasto built from commit `eb9ca74d` of [blastoinc/blasto](https://github.com/blastoinc/blasto) or newer. Blasto 0.8.0 cannot build it, because rules now send their own web requests and that feature is not in a release yet. Set `BLASTO_BIN` to the compiler executable if it is outside your PATH.
 
@@ -39,7 +39,7 @@ This section is for Blasto developers working in this repository.
 
 See [self-hosting](docs/self-hosting.md) for Docker, MySQL, PostgreSQL and localhost HTTP. Configure a signed commercial license before starting any runtime.
 
-Use Node 22 and npm. The development and deployment scripts invoke Wrangler through npx. The default Worker has no runtime packages. Only the Hyperdrive entry point and direct MySQL connections load `mysql2`.
+Use Node 22 and npm. The development and deployment scripts invoke Wrangler through npx. Pulse has no runtime packages. Blasto talks to MySQL itself, through Hyperdrive on Workers and directly from Node.
 
 ```sh
 npm ci

@@ -65,6 +65,7 @@
       "blasto/licensing.blasto": "renew asks Admin about the license itself, falls back to a saved grant when Admin is silent and checks the Ed25519 signature for src/licensing.ts. licenseConfig, judge, validManifest and grant decide the signed license, its offline grace, cache invalidation and the next check. grantBinding ties a saved grant to the Admin address and license key and keeps the form of grants saved earlier. exempt keeps public icons and Sign out reachable during a suspension. suspended selects a safe signed renewal link and shapes the 402 lock screen or the retryable 503 response.",
       "blasto/memory.blasto": "systemContextRoute, globalContextAdmin, contextEntry, contextTopic and contextNewer govern routing, authorization, input validation and merging for src/system-context.ts. The rules control filtering, settings, peer access, approval, export, the two import routes and scoped clearing.",
       "blasto/memory_research.blasto": "Relevance, prompt budgets, ranking, prefill, learning and Vibe handoff selection for research.",
+      "blasto/mysql.blasto": "Every MySQL statement and call for src/adapters/mysql.ts: create the tables, read the revision, read records by page and long values by piece, put a large save aside in pulse_stage and save all changes or none when the revision still matches.",
       "blasto/redaction.blasto": "Screen context for credentials and sensitive data before import previews, import commits, company writes, research, Vibe handoff and export.",
       "blasto/origins.blasto": "Loopback, public origin, local CORS, cookie attributes, allowed service origins and which origin may receive a deployment token and the identity of the sender, and which returned Vibe page Pulse may open, for src/local.ts and src/core_client.ts.",
       "blasto/feeds.blasto": "Always-on public sources matched to the research topic. feedRead requests one allowlisted public address and stops after 5 seconds or 256 KiB. It also has compact JSON parsers, citation shape, fair 24-item collection across the sources used, Core citation filter and fallback and partial-failure notes for src/feeds.ts and src/core_client.ts.",
@@ -81,10 +82,10 @@
       "blasto/workspace.blasto": "Project access, list filters, shares, email settings, SSO origin binding and the setup checklist for src/app.ts."
     },
     "target": "wasm32-wasip1",
-    "compiler": "blastoinc/blasto at commit eb9ca74d or newer. Rules use blasto:http and blasto:crypto features that are not in Blasto 0.8.0.",
+    "compiler": "blastoinc/blasto at commit eb9ca74d or newer. Rules use blasto:http, blasto:crypto and blasto:mysql features that are not in Blasto 0.8.0.",
     "artifact": "generated/blasto/program.wasm",
-    "requests": "generated/blasto/host.mjs, written by the compiler, sends the requests of rules that use blasto:http.",
-    "checksums": "scripts/build-blasto.mjs records SHA-256 hashes of every source, the generated host and the WASI module in generated/blasto/SHA256SUMS.",
+    "requests": "generated/blasto/host.mjs, written by the compiler, sends the requests of rules that use blasto:http and opens the connections of rules that use blasto:mysql. generated/blasto/node.mjs opens those connections on Node.",
+    "checksums": "scripts/build-blasto.mjs records SHA-256 hashes of every source, the generated host files and the WASI module in generated/blasto/SHA256SUMS.",
     "loaders": {
       "worker": "src/blasto-program.ts imports the module typed by src/wasm.d.ts",
       "node": "src/blasto-node.mjs reads the module from disk",
@@ -127,6 +128,7 @@
       },
       "self_hosted": { "mysql": { "url": "DATABASE_URL", "sslmode": ["verify-full", "require", "disable"] } }
     },
+    "mysql_tables": { "pulse_meta": "revision", "pulse_kv": "records", "pulse_stage": "parts of a save that is too large for one call, dropped after the save or after a day" },
     "errors": { "409": "STORAGE_CONFLICT", "503": "STORAGE_UNAVAILABLE" },
     "objects": ["r2", "local", "s3"]
   },

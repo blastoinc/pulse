@@ -7,8 +7,9 @@ import { basename, delimiter, join } from "node:path";
 const compiler = process.env.BLASTO_BIN || "blasto";
 const entry = "blasto/main.blasto";
 const target = ["--target", "wasm32-wasip1"];
-// The compiled rules and the host that sends their requests to other services.
-const outputs = ["host.d.mts", "host.mjs", "program.wasm"].map(name => "generated/blasto/" + name);
+// The compiled rules, the host that sends their requests to other services and the
+// connections that Node.js opens for them.
+const outputs = ["host.d.mts", "host.mjs", "node.d.mts", "node.mjs", "program.wasm"].map(name => "generated/blasto/" + name);
 process.env.PATH = join(homedir(), ".cargo/bin") + delimiter + process.env.PATH;
 
 function run(...args) {

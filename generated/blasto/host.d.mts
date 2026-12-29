@@ -23,3 +23,12 @@ export function stream(
   env?: object,
   options?: RunOptions,
 ): ReadableStream<Uint8Array>
+
+/** Opens a connection the way connect from cloudflare:sockets does. */
+export type Connect = (
+  address: { hostname: string; port: number },
+  options?: { secureTransport?: 'off' | 'on' | 'starttls'; allowHalfOpen?: boolean },
+) => unknown
+
+/** Use this to open connections. A server outside Cloudflare passes connect from node.mjs. */
+export declare function useConnect(connect: Connect): void

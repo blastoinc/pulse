@@ -1,6 +1,6 @@
 # Blasto Pulse development
 
-Keep the default Worker dependency-free at runtime. The opt-in Hyperdrive entry point uses mysql2. Use type-only imports for models. Keep Cloudflare runtime imports out of the Node application path. Exercise PulseApp using a synchronous KV adapter.
+Keep the default Worker dependency-free at runtime. The opt-in Hyperdrive entry point adds no packages. Use type-only imports for models. Keep Cloudflare runtime imports out of the Node application path. Exercise PulseApp using a synchronous KV adapter.
 
 Maintain JSON API version 1 and update spec/service.blastospec when adding routes. Test workspace boundaries including shared resources. Preserve explicit offline provenance and keep credentials out of API responses and source control.
 
@@ -24,7 +24,7 @@ Ship customers only compiled, minified bundles through the Docker image and Clou
 
 ## Database
 
-Offer D1 and Hyperdrive with MySQL at setup and recommend Hyperdrive with MySQL. Keep the option IDs, bindings and settings in src/storage_options.ts, scripts/setup.js and spec/service.blastospec aligned. Network databases go through hosted() in src/runtime.ts, which stores changes before responding. Import mysql2 only through src/adapters/mysql2.js so the default Worker stays dependency-free. Do not use prepared statements with Hyperdrive. Keep unset STORAGE_BACKEND on existing storage. Cover adapters with test/database_contract.js. Keep commands, keys and setting names out of in-app setup copy. Technical setup belongs to blastoinc/stack-installer and the manual sections of docs.
+Offer D1 and Hyperdrive with MySQL at setup and recommend Hyperdrive with MySQL. Keep the option IDs, bindings and settings in src/storage_options.ts, scripts/setup.js and spec/service.blastospec aligned. Network databases go through hosted() in src/runtime.ts, which stores changes before responding. Keep SQL for MySQL in blasto/mysql.blasto and send it through blasto:mysql, which needs no package and uses no prepared statements. Keep each call within its limits: 1 MiB, 20 calls and 1,024 list items. Keep unset STORAGE_BACKEND on existing storage. Cover adapters with test/database_contract.js. Keep commands, keys and setting names out of in-app setup copy. Technical setup belongs to blastoinc/stack-installer and the manual sections of docs.
 
 ## Trust and Guardrails
 
