@@ -1,8 +1,9 @@
 import { delete as r2Delete, getBytes as r2Get, put as r2Put } from "blasto:r2";
-import { delete as s3Delete, getBytes as s3Get, put as s3Put } from "blasto:s3";
-import { object, pair, quote, text, yes } from "./json.blasto";
+import { delete as s3Delete, link } from "blasto:s3";
+import { object, pair, quote, raw, text, yes } from "./json.blasto";
 
-// Files in Cloudflare R2 or an S3 server. They travel as base64 text.
+// Files in Cloudflare R2 or an S3 server. A file in R2 travels as base64 text. For S3, a rule signs
+// a link that works for one file and one minute, and the host sends or reads the file with it.
 
 export function fileProblem(reason: string): string {
     return reason === "no object is saved under this key" ? quote("missing") : object([pair("error", quote(reason))]);
@@ -15,14 +16,7 @@ export function fileFound(file: string): string {
 
 export function readFile(a: Map<string, string>): string {
     const key = text(a, "key");
-    if (yes(a, "r2")) {
-        if (const file = r2Get(key)) {
-            return fileFound(file);
-        } else (const reason) {
-            return fileProblem(reason);
-        }
-    }
-    if (const file = s3Get(text(a, "bucket"), key, { timeoutMs: 60000, allowHttp: true })) {
+    if (const file = r2Get(key)) {
         return fileFound(file);
     } else (const reason) {
         return fileProblem(reason);
@@ -30,19 +24,51 @@ export function readFile(a: Map<string, string>): string {
 }
 
 export function writeFile(a: Map<string, string>, file: string): string {
-    const key = text(a, "key");
-    if (yes(a, "r2")) {
-        if (const done = r2Put(key, file, { headers: { "Content-Type": "application/octet-stream;base64" } })) {
-            return quote("saved");
-        } else (const reason) {
-            return fileProblem(reason);
-        }
-    }
-    if (const done = s3Put(text(a, "bucket"), key, file, { headers: { "Content-Type": "application/octet-stream;base64" }, timeoutMs: 60000, allowHttp: true })) {
+    if (const done = r2Put(text(a, "key"), file, { headers: { "Content-Type": "application/octet-stream;base64" } })) {
         return quote("saved");
     } else (const reason) {
         return fileProblem(reason);
     }
+}
+
+export function signed(address: string): string { return object([pair("link", quote(address))]); }
+
+// Making a link sends nothing. Anyone who has it can use it, so the host never logs it.
+export function linkFile(a: Map<string, string>): string {
+    const bucket = text(a, "bucket");
+    const key = text(a, "key");
+    if (yes(a, "save")) {
+        if (const save = link("PUT", bucket, key, { seconds: 60, allowHttp: true })) {
+            return signed(save);
+        } else (const reason) {
+            return fileProblem(reason);
+        }
+    }
+    if (const read = link("GET", bucket, key, { seconds: 60, allowHttp: true })) {
+        return signed(read);
+    } else (const reason) {
+        return fileProblem(reason);
+    }
+}
+
+// The short code that S3 puts in a refusal, such as AccessDenied. The rest of the reply is never shown.
+export function fileCode(reply: string): string {
+    const parts = reply.split("<Code>");
+    if (parts.length < 2) return "";
+    const code = parts[1].split("</Code>")[0];
+    if (code.length > 64) return "";
+    for (const b of Bytes.fromString(code)) {
+        if (!((b >= 65 && b <= 90) || (b >= 97 && b <= 122))) return "";
+    }
+    return code;
+}
+
+// What the answer to a link means. Only a missing file is not a failure.
+export function linkReply(status: string, reply: string): string {
+    if (status === "200" || status === "201" || status === "204") return quote("done");
+    const code = fileCode(reply);
+    if (status === "404" && code === "NoSuchKey") return quote("missing");
+    return fileProblem(("the server answered with HTTP " + status + " " + code).trim());
 }
 
 export function removeFile(a: Map<string, string>): string {
@@ -65,6 +91,8 @@ export function fileOps(op: string, a: Map<string, string>): string {
     return match (op) {
         "files.get" => readFile(a),
         "files.delete" => removeFile(a),
+        "files.link" => linkFile(a),
+        "files.reply" => linkReply(raw(a, "status"), text(a, "reply")),
         _ => ""
     };
 }

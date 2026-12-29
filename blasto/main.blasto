@@ -9,7 +9,7 @@ import { deliveryOps } from "./delivery.blasto";
 import { helpOps } from "./help.blasto";
 import { grantBinding, judge, licenseOps, openLicense, withinGrant } from "./licensing.blasto";
 import { d1Ops, d1Problem, d1Statements } from "./d1.blasto";
-import { fileFound, fileOps, fileProblem, writeFile } from "./files.blasto";
+import { fileCode, fileFound, fileOps, fileProblem, linkReply, writeFile } from "./files.blasto";
 import { mailLetter, mailOps, mailServer } from "./mail.blasto";
 import { mysqlOps, saveProblem, saveStatements, sqlGroups } from "./mysql.blasto";
 import { originOps } from "./origins.blasto";
@@ -542,6 +542,12 @@ test(mailLetter(members("{\"to\":\"sam@mail.test\",\"subject\":\"Hi\",\"text\":\
 test(fileFound("//4A") === "//4A");
 test(fileFound("") === "\"empty\"");
 test(fileProblem("no object is saved under this key") === "\"missing\"");
+test(linkReply("200", "") === "\"done\"");
+test(linkReply("404", "<Error><Code>NoSuchKey</Code></Error>") === "\"missing\"");
+test(linkReply("404", "<Error><Code>NoSuchBucket</Code></Error>") === "{\"error\":\"the server answered with HTTP 404 NoSuchBucket\"}");
+test(linkReply("302", "") === "{\"error\":\"the server answered with HTTP 302\"}");
+test(linkReply("", "") === "{\"error\":\"the server answered with HTTP\"}");
+test(fileCode("<Error><Code>Access Denied for key</Code></Error>") === "");
 test(fileProblem("the bucket is in another region") === "{\"error\":\"the bucket is in another region\"}");
 
 // The same records in Cloudflare D1.

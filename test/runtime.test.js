@@ -53,21 +53,28 @@ test("disk keys stay inside the root and S3 signs escaped paths", async t => {
     const bucket = s3({ S3_ENDPOINT: origin + "/", S3_ACCESS_KEY: "test", S3_SECRET_KEY: "example", S3_BUCKET: "files" });
     const saved = new Map(), methods = [];
     t.mock.method(globalThis, "fetch", async (input, init) => {
-      const request = new Request(input, init), { method, url, headers } = request;
+      const request = new Request(input, init), { method, headers } = request;
+      const { origin: host, pathname, searchParams } = new URL(request.url), url = host + pathname;
       assert.equal(url, origin + "/files/a/b%20c");
-      assert.match(headers.get("Authorization"), /^AWS4-HMAC-SHA256 Credential=test\/\d{8}\/us-east-1\/s3\/aws4_request, .*Signature=[a-f0-9]{64}$/);
+      if (method === "DELETE") assert.match(headers.get("Authorization"), /^AWS4-HMAC-SHA256 Credential=test\/\d{8}\/us-east-1\/s3\/aws4_request, .*Signature=[a-f0-9]{64}$/);
+      else {
+        // A link works for one minute and holds no secret.
+        assert.equal(searchParams.get("X-Amz-Expires"), "60");
+        assert.match(searchParams.get("X-Amz-Credential"), /^test\/\d{8}\/us-east-1\/s3\/aws4_request$/);
+        assert.match(searchParams.get("X-Amz-Signature"), /^[a-f0-9]{64}$/);
+        assert.doesNotMatch(request.url, /example$|secret/);
+      }
       methods.push(method);
       if (method === "PUT") saved.set(url, new Uint8Array(await request.arrayBuffer()));
       if (method === "DELETE") return saved.delete(url), new Response(null, { status: 204 });
       return saved.has(url) ? new Response(method === "GET" ? saved.get(url) : null)
         : new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 });
     });
-    const large = new Uint8Array(3 * 1024 * 1024 - 64).map((_, i) => i * 7);
+    const large = new Uint8Array(17 * 1024 * 1024).map((_, i) => i * 7);
     for (const body of [data, new Uint8Array(), large]) {
       await bucket.put("a/b c", body);
       assert.ok(Buffer.from(body).equals(await bucket.get("a/b c")), body.length + " bytes");
     }
-    await assert.rejects(bucket.put("a/b c", new Uint8Array(large.length + 1)), /too large/);
     await bucket.delete("a/b c");
     assert.equal(await bucket.get("a/b c"), undefined);
     assert.deepEqual(methods, ["PUT", "GET", "PUT", "GET", "PUT", "GET", "DELETE", "GET"]);
@@ -75,7 +82,30 @@ test("disk keys stay inside the root and S3 signs escaped paths", async t => {
   }
   t.mock.method(globalThis, "fetch", async () => new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 }));
   const refused = s3({ S3_ENDPOINT: "https://store.example", S3_ACCESS_KEY: "test", S3_SECRET_KEY: "example", S3_BUCKET: "files" });
-  await assert.rejects(refused.get("a"), error => /^Object storage: /.test(error.message) && !/example/.test(error.message));
+  await assert.rejects(refused.get("a"), /^Error: Object storage: the server answered with HTTP 403 AccessDenied$/);
+  await assert.rejects(refused.put("a", data), /AccessDenied/);
+  // A link works like a password, so no error shows it.
+  t.mock.method(globalThis, "fetch", async link => { throw new TypeError("cannot reach " + link); });
+  await assert.rejects(refused.get("a"), error => error.message === "Object storage: the transfer failed" && !error.cause);
+  // A server that stops answering ends the transfer after 60 seconds, or later for a large file.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let waited = 0;
+  const stall = signal => new Promise((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason));
+    queueMicrotask(() => { while (!signal.aborted && waited < 1000) { t.mock.timers.tick(1000); waited++; } });
+  });
+  t.mock.method(globalThis, "fetch", (_, { signal }) => stall(signal));
+  await assert.rejects(refused.get("a"), /the transfer failed/);
+  assert.equal(waited, 60);
+  waited = 0;
+  await assert.rejects(refused.put("a", new Uint8Array(1_000_000)), /the transfer failed/);
+  assert.equal(waited, 70);
+  waited = 0;
+  t.mock.method(globalThis, "fetch", async (_, { signal }) =>
+    ({ status: 200, headers: new Headers({ "Content-Length": "2000000" }), arrayBuffer: () => stall(signal) }));
+  await assert.rejects(refused.get("a"), /the transfer failed/);
+  assert.equal(waited, 80);
+  t.mock.timers.reset();
 });
 
 test("R2 keeps files through its binding", async () => {
@@ -85,6 +115,7 @@ test("R2 keeps files through its binding", async () => {
     async put(key, body) { saved.set(key, new Uint8Array(await new Response(body).arrayBuffer())); },
     async delete(key) { saved.delete(key); },
   });
+  await assert.rejects(files.put("a", new Uint8Array(3 * 1024 * 1024)), /too large/);
   await files.put("a/b c", new Uint8Array([0, 255, 1]));
   assert.deepEqual([...saved.get("a/b c")], [0, 255, 1]);
   assert.deepEqual([...await files.get("a/b c")], [0, 255, 1]);

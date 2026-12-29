@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "pulse",
   "repo": "blastoinc/pulse",
-  "revision": 1,
+  "revision": 2,
   "purpose": "Blasto Pulse finds software ideas worth building. It researches customer problems, scores opportunities, keeps worksheets and a memory for each person and company, and sends chosen ideas to Blasto Vibe. Blasto Inc runs it at https://pulse.blasto.dev, and customers can host it themselves.",
   "runtime": ["cloudflare-worker", "node"],
   "compatibility": {
@@ -52,7 +52,7 @@
     },
     {
       "id": "blasto-compiler",
-      "rule": "blastoinc/blasto at commit b3ffc729 or newer. Rules use blasto:http, blasto:crypto, blasto:mysql, blasto:sql, blasto:smtp, blasto:s3 and blasto:r2 features that are not in Blasto 0.8.0.",
+      "rule": "blastoinc/blasto at commit 0d6d8374 or newer. Rules use blasto:http, blasto:crypto, blasto:mysql, blasto:sql, blasto:smtp, blasto:s3 and blasto:r2 features that are not in Blasto 0.8.0.",
       "severity": "must"
     },
     {
@@ -167,7 +167,7 @@
     },
     {
       "id": "blasto/files.blasto",
-      "rule": "Read, save and delete one file in Cloudflare R2 or on an S3 server, for src/adapters/object-storage.ts. A file travels as base64 beside the facts and can have up to 3 MiB. No feature stores files yet.",
+      "rule": "Read, save and delete one file in Cloudflare R2 or on an S3 server, for src/adapters/object-storage.ts. A file in R2 travels as base64 beside the facts and can have up to 3 MiB. For S3, files.link signs a link for one file and 60 seconds, the host sends or reads the file with it and files.reply decides what the answer means. The host never logs a link or shows it in an error. Sending and reading each stop after 60 seconds plus 1 second for every 100 KB. No feature stores files yet.",
       "severity": "must"
     },
     {
