@@ -464,6 +464,23 @@ async function host_sign(sign, env) {
   }
   const url = new URL(base.replace(/\/+$/, '') + path)
   const time = new Date().toISOString().replace(/[:-]|\.\d{3}/g, '')
+  const scope = `${time.slice(0, 8)}/${region}/${service}/aws4_request`
+  const signature = async (text) => {
+    let signer = encoder.encode('AWS4' + secret)
+    for (const part of scope.split('/')) signer = await hmac(signer, part)
+    return hex(await hmac(signer, `AWS4-HMAC-SHA256\n${time}\n${scope}\n${await hash(encoder.encode(text))}`))
+  }
+  if (request.action === 'link') {
+    // Put the signature in the address, so another program can send the file.
+    const encode = (text) => encodeURIComponent(text).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())
+    const query = [
+      'X-Amz-Algorithm=AWS4-HMAC-SHA256', `X-Amz-Credential=${encode(`${id}/${scope}`)}`,
+      `X-Amz-Date=${time}`, url.search.slice(1),
+      ...(token ? [`X-Amz-Security-Token=${encode(token)}`] : []), 'X-Amz-SignedHeaders=host',
+    ].join('&')
+    const text = [request.method, url.pathname, query, `host:${url.host}\n`, 'host', 'UNSIGNED-PAYLOAD'].join('\n')
+    return `=${url.origin}${url.pathname}?${query}&X-Amz-Signature=${await signature(text)}`
+  }
   const sent = blastoRestSent(request.body)
   const body = await hash(typeof sent === 'string' ? encoder.encode(sent) : sent)
   const added = [['X-Amz-Date', time], ['X-Amz-Content-Sha256', body]]
@@ -483,13 +500,9 @@ async function host_sign(sign, env) {
     ? url.pathname
     : url.pathname.split('/').map(encodeURIComponent).join('/')
   const text = [request.method, folder, url.search.slice(1), lines, names.join(';'), body].join('\n')
-  const scope = `${time.slice(0, 8)}/${region}/${service}/aws4_request`
-  let signer = encoder.encode('AWS4' + secret)
-  for (const part of scope.split('/')) signer = await hmac(signer, part)
-  const signature = hex(await hmac(signer, `AWS4-HMAC-SHA256\n${time}\n${scope}\n${await hash(encoder.encode(text))}`))
   added.push([
     'Authorization',
-    `AWS4-HMAC-SHA256 Credential=${id}/${scope}, SignedHeaders=${names.join(';')}, Signature=${signature}`,
+    `AWS4-HMAC-SHA256 Credential=${id}/${scope}, SignedHeaders=${names.join(';')}, Signature=${await signature(text)}`,
   ])
   return host_rest({ ...request, path, defaultBase: base, baseEnv: '', extra: [...request.extra, ...added] }, env)
 }
@@ -519,7 +532,7 @@ async function host_smtp(request, env) {
 }
 
 async function smtpRun(request, env, opened, sending) {
-  const { sign, relay } = request
+  const { sign, relay, startTls } = request
   // A connected account brings its own token and address.
   const byToken = Boolean(sign.token || request.token)
   const [url, user, password] = [
@@ -547,8 +560,8 @@ async function smtpRun(request, env, opened, sending) {
   if ((await line.read()).code !== 220) throw 'the mail server is not ready'
   let offers = await line.hello()
   // Send to a relay as the address says. A private server often has a
-  // certificate that nobody can check.
-  if (!secure && !relay) {
+  // certificate that nobody can check. startTls asks for one that Blasto can.
+  if (!secure && (!relay || startTls)) {
     if (offers.includes('STARTTLS')) {
       // Anything sent before the safe connection could be forged.
       if ((await line.ask('STARTTLS\r\n')).code !== 220 || line.held()) {
@@ -559,7 +572,7 @@ async function smtpRun(request, env, opened, sending) {
       opened(socket)
       line = smtpLine(socket)
       offers = await line.hello()
-    } else if (!local) {
+    } else if (!local || startTls) {
       throw 'the mail server does not offer a safe connection, so nothing was sent'
     }
   }
@@ -694,16 +707,27 @@ async function host_http(request, env, run) {
     secrets.push(['Authorization', 'Basic ' + btoa(secret)])
   }
   let bodyText = request.body || ''
+  // Bytes that are not text can only be a form here. The fields go in front.
+  let bytes = request.bodyBase64 ? Uint8Array.from(atob(request.bodyBase64), c => c.charCodeAt(0)) : null
   if (request.jsonEnv?.length) {
-    let data
-    try { data = bodyText ? JSON.parse(bodyText) : {} } catch { return '!write the body as JSON text' }
-    if (!data || typeof data !== 'object' || Array.isArray(data)) return '!write the body as a JSON object'
+    // The program checked the body. It is a form or a JSON object.
+    const fields = []
     for (const [name, key] of request.jsonEnv) {
       const secret = env?.[key]
       if (typeof secret !== 'string' || !secret) return `!missing environment variable ${key}`
-      data[name] = secret
+      fields.push(request.form
+        ? String(new URLSearchParams([[name, secret]]))
+        : `${JSON.stringify(name)}:${JSON.stringify(secret)}`)
     }
-    bodyText = JSON.stringify(data)
+    if (bytes) {
+      const first = new TextEncoder().encode(fields.join('&') + '&')
+      const all = new Uint8Array(first.length + bytes.length)
+      all.set(first)
+      all.set(bytes, first.length)
+      bytes = all
+    }
+    else if (request.form) bodyText = [...fields, ...bodyText ? [bodyText] : []].join('&')
+    else bodyText = `{${fields}${bodyText === '{}' ? '' : ','}${bodyText.slice(1)}`
   }
   let address = request.url
   if (request.queryEnv?.length) {
@@ -715,9 +739,7 @@ async function host_http(request, env, run) {
     }
     address = url.href
   }
-  const sent = request.bodyBase64
-    ? Uint8Array.from(atob(request.bodyBase64), c => c.charCodeAt(0))
-    : bodyText || undefined
+  const sent = bytes ?? (bodyText || undefined)
   // One limit covers every try, redirect and wait.
   const end = Date.now() + request.timeoutMs
   // A stream may take longer than one limit. Its limit covers the start and
