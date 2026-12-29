@@ -1,7 +1,7 @@
 // Blasto Core as the OpenID Connect provider. Matches cloudflare/src/idp.ts in blastoinc/core.
-// The rules are in blasto/sso.blasto. This module does the requests, cryptography and storage.
+// The rules, the requests to Core and the token checks are in blasto/sso.blasto. This module does cookies and storage.
 import {
-  ask, bool, either, errorStatus, flags, list, mapOf, maybe, nullable, num, object, oneOf, pack, str, yes, type Answer,
+  ask, bool, call, either, errorStatus, flags, list, maybe, nullable, num, object, oneOf, pack, str, yes, type Answer, type Shape,
 } from "./blasto-runtime.ts";
 import { passwordSize } from "./auth.ts";
 import { endpoint } from "./core_client.ts";
@@ -22,102 +22,44 @@ export const STATE_COOKIE = "blasto_sso_state";
 export const SKIP_COOKIE = "blasto_sso_skip";
 const DAY_SECONDS = 86400;
 
-const access = object({
+const accessShape = object({
   sub: str, sid: str, email: str, permissions: list(str), product_scopes: maybe(list(str)),
   tenant_id: maybe(str), app_role: str, exp: num,
 });
-type Access = Answer<typeof access>;
+type Access = Answer<typeof accessShape>;
 const session = object({
   email: str, expires: num, revision: num, core_sid: str, checked_at: num, permissions: list(str),
   product_scopes: maybe(list(str)), tenant_id: maybe(str), app_role: str,
 });
 
 const revokedKey = (sid: string) => "revoked_sid:" + sid;
-const failed = () => new Failure(400, "ssoFailed");
 
 /** The configured Core origin, or an empty string in standalone mode. */
 export const coreOrigin = (env: Config) => endpoint(env.CORE_SSO_URL?.trim());
 
-// Encoding
-
-const base64url = (data: Uint8Array) =>
-  btoa(String.fromCharCode(...data)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const decode = (text: string) =>
-  Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-const parse = (part: string) => JSON.parse(new TextDecoder().decode(decode(part)));
-const random = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
-
 // Core requests
 
-interface Step { token?: string; code?: string; verifier?: string; origin?: string; username?: string; mfa_code?: string }
-async function call(env: Config, step: string, facts: Step = {}, password?: string) {
-  const { path, fields } = ask("sso.fields", { step, client: env.CORE_SSO_CLIENT_ID, ...facts },
-    object({ path: str, fields: maybe(mapOf(str)) }));
-  const url = coreOrigin(env) + path;
-  const secret = env.CORE_SSO_CLIENT_SECRET;
-  const init: RequestInit = {
-    method: fields ? "POST" : "GET",
-    redirect: "manual",
-    signal: AbortSignal.timeout(5000),
-    body: fields && new URLSearchParams({
-      ...fields, ...(password ? { password } : {}), ...(secret ? { client_secret: secret } : {}),
-    }),
-  };
-  try {
-    const response = env.CORE ? await env.CORE.fetch(new Request(url, init)) : await fetch(url, init);
-    const body: unknown = await response.json();
-    if (pack(body)) return { status: response.status, body: body as Body };
-  } catch { /* unreachable */ }
-  throw new Failure(503, "ssoUnavailable");
+const lowercase = (access: Access | null) =>
+  // Lowercase here because Blasto changes only ASCII letters.
+  access && { ...access, email: access.email.toLowerCase() };
+let jwks: { origin: string; expires: number; keys: string } | undefined;
+
+/** Ask a rule that contacts Core. The rules send the client secret only to Core and never return it. */
+async function core<T>(env: Config, op: string, facts: object, shape: Shape<T>) {
+  const origin = coreOrigin(env), now = Date.now();
+  return call(op, {
+    ...facts, core: origin, now, client: env.CORE_SSO_CLIENT_ID, secret: env.CORE_SSO_CLIENT_SECRET, bound: !!env.CORE,
+    keys: jwks?.origin === origin && jwks.expires > now ? jwks.keys : undefined,
+  }, shape, { CORE: env.CORE });
+}
+/** Keep Core's signing keys for 5 minutes. */
+function keep(env: Config, keys?: string) {
+  if (keys) jwks = { origin: coreOrigin(env), expires: Date.now() + 300000, keys };
 }
 
 /** What a Core session or access token may do in Pulse now, or null without access. */
-async function introspect(env: Config, token: string) {
-  const { status, body } = await call(env, "introspect", { token });
-  // Lowercase here because Blasto changes only ASCII letters.
-  if (typeof body.email === "string") body.email = body.email.toLowerCase();
-  return ask("sso.access", { status, body: pack(body) }, nullable(access));
-}
-
-let jwks: { origin: string; expires: number; keys: unknown[] } | undefined;
-async function signingKey(env: Config, kid: unknown) {
-  const origin = coreOrigin(env);
-  const find = () => {
-    if (jwks?.origin !== origin || jwks.expires <= Date.now()) return;
-    const index = ask("sso.key", {
-      kid, keys: jwks.keys.map(key => { const { kid, kty } = Object(key); return pack({ kid, kty }); }),
-    }, num);
-    return jwks.keys[index];
-  };
-  if (!find()) {
-    const { status, body } = await call(env, "keys");
-    ask("sso.exchange", { status: status === 200 && Array.isArray(body.keys) ? 200 : 503 }, yes);
-    jwks = { origin, expires: Date.now() + 300000, keys: body.keys as unknown[] };
-  }
-  const key = find();
-  if (!key) throw failed();
-  return key as JsonWebKey;
-}
-
-/** The claims of a current token that Core signed for this client. */
-async function verify(env: Config, token: string, typ: string) {
-  try {
-    const parts = token.split(".");
-    const header = parse(parts[0]), claims = parse(parts[1]);
-    ask("sso.claims", {
-      header: pack(header), claims: pack(claims), parts: parts.length, typ,
-      issuer: coreOrigin(env), client: env.CORE_SSO_CLIENT_ID, now: Date.now(),
-    }, yes);
-    const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
-    const key = await crypto.subtle.importKey(
-      "jwk", await signingKey(env, header.kid), algorithm, false, ["verify"]);
-    if (!await crypto.subtle.verify(algorithm, key, decode(parts[2]),
-      new TextEncoder().encode(parts[0] + "." + parts[1]))) throw failed();
-    return claims as Body;
-  } catch (error) {
-    throw error instanceof Failure && error.status === 503 ? error : failed();
-  }
-}
+const introspect = async (env: Config, token: string) =>
+  lowercase(await core(env, "sso.introspect", { token }, nullable(accessShape)));
 
 // Accounts and sessions. Every storage update below is synchronous after the last await.
 
@@ -170,10 +112,9 @@ function saveSession(db: SyncKvStorage, key: string, access: Access | null, expi
 }
 
 /** Start a Pulse session for a live Core session. */
-async function openSession(db: SyncKvStorage, env: Config, sid: string) {
+async function openSession(db: SyncKvStorage, access: Access | null) {
   const token = id() + id(), key = "session:" + (await digest(token));
-  const access = await introspect(env, sid);
-  return { token, user: saveSession(db, key, access, Date.now() + DAY_SECONDS * 1000) };
+  return { token, user: saveSession(db, key, lowercase(access), Date.now() + DAY_SECONDS * 1000) };
 }
 
 // Views load several parts side by side. Requests for one session that wait for Core at the same time share its answer.
@@ -218,12 +159,7 @@ export async function validateSession(db: SyncKvStorage, key: string, env: Confi
 
 /** Accept a Core access token issued to a Pulse client and keep its result as a session. */
 export async function acceptBearer(db: SyncKvStorage, key: string, token: string, env: Config) {
-  const parts = token.split(".");
-  let claims: unknown;
-  try { claims = parse(parts[1]); } catch { /* not a token from Core */ }
-  // Tokens for other apps must not work here. Core verifies the signature.
-  if (!ask("sso.audience", { parts: parts.length, claims: pack(claims) }, bool)) return false;
-  const access = await introspect(env, token);
+  const access = lowercase(await core(env, "sso.token", { token }, nullable(accessShape)));
   const until = ask("sso.bearer", {
     access: pack(access), now: Date.now(), revoked: !!access && !!db.get(revokedKey(access.sid)),
   }, nullable(num));
@@ -241,19 +177,11 @@ export function silentWait(req: Request, env: Config, outcome: "signed_out" | "s
 }
 
 export async function startLogin(req: Request, env: Config, silent = false) {
-  const state = random(), nonce = random(), verifier = random();
-  const challenge = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
   const prompt = silent ? "none" : new URL(req.url).searchParams.get("prompt") ?? "";
-  const { path, fields, silent: quiet } = ask("sso.authorize", {
-    client: env.CORE_SSO_CLIENT_ID, origin: publicOrigin(req), state, nonce, prompt,
-    challenge: base64url(new Uint8Array(challenge)),
-  }, object({ path: str, fields: mapOf(str), silent: bool }));
-  const headers = new Headers({
-    Location: coreOrigin(env) + path + "?" + new URLSearchParams(fields),
-    "Cache-Control": "no-store",
-  });
-  headers.append("Set-Cookie", sessionCookie(req, env, STATE_COOKIE,
-    [state, nonce, verifier, ...(quiet ? ["none"] : [])].join("."), 300, true));
+  const { location, saved } = await core(env, "sso.start", { origin: publicOrigin(req), prompt },
+    object({ location: str, saved: str }));
+  const headers = new Headers({ Location: location, "Cache-Control": "no-store" });
+  headers.append("Set-Cookie", sessionCookie(req, env, STATE_COOKIE, saved, 300, true));
   return new Response(null, { status: 302, headers });
 }
 
@@ -276,10 +204,11 @@ export async function handleCallback(req: Request, db: SyncKvStorage, env: Confi
     return new Response(null, { status: 302, headers });
   }
   if (plan.step === "refuse") throw new Failure(plan.status, plan.error);
-  const { status, body } = await call(env, "code", { code: code!, verifier: plan.verifier!, origin: publicOrigin(req) });
-  ask("sso.exchange", { status }, yes);
-  const claims = await verify(env, String(body.id_token), "JWT");
-  const { token } = await openSession(db, env, ask("sso.identity", { claims: pack(claims), nonce: plan.nonce }, str));
+  const { access, keys } = await core(env, "sso.redeem", {
+    code, verifier: plan.verifier, nonce: plan.nonce, origin: publicOrigin(req),
+  }, object({ access: nullable(accessShape), keys: maybe(str) }));
+  keep(env, keys);
+  const { token } = await openSession(db, access);
   const headers = new Headers({ Location: "/", "Cache-Control": "no-store" });
   headers.append("Set-Cookie", sessionCookie(req, env, "pulse", token, DAY_SECONDS, true));
   headers.append("Set-Cookie", sessionCookie(req, env, STATE_COOKIE, "", 0, true));
@@ -292,16 +221,15 @@ export async function passwordLogin(db: SyncKvStorage, env: Config, b: Body) {
   const { email, username, mfa_code } = b;
   const plan = ask("sso.password", { password_size: passwordSize(b), b: pack({ email, username, mfa_code }) },
     object({ username: str, mfa_code: maybe(str) }));
-  const { status, body } = await call(env, "password", plan, b.password as string);
-  const { error, sid } = body;
-  return openSession(db, env, ask("sso.signin", { status, body: pack({ error, sid }) }, str));
+  return openSession(db, await core(env, "sso.signin", { ...plan, password: b.password }, nullable(accessShape)));
 }
 
 export async function handleBackchannelLogout(req: Request, db: SyncKvStorage, env: Config) {
   const raw = await req.text();
   ask("route.body", { length: raw.length, valid: true }, yes);
-  const claims = await verify(env, new URLSearchParams(raw).get("logout_token") ?? "", "logout+jwt");
-  const sid = ask("sso.event", { claims: pack(claims) }, str);
+  const { sid, keys } = await core(env, "sso.ended",
+    { token: new URLSearchParams(raw).get("logout_token") ?? "" }, object({ sid: str, keys: maybe(str) }));
+  keep(env, keys);
   // Pulse sessions last a day at most, so the marker outlives them.
   db.put(revokedKey(sid), ask("sso.marker", { now: Date.now() }, num));
   return { ok: true };
@@ -313,7 +241,7 @@ export async function revokeAndLogout(db: SyncKvStorage, key: string, env: Confi
   if (key) db.delete(key);
   if (sid) {
     db.put(revokedKey(sid), ask("sso.marker", { now: Date.now() }, num));
-    await call(env, "revoke", { token: sid }).catch(() => console.error("Core session revocation failed"));
+    await core(env, "sso.revoke", { token: sid }, yes).catch(() => console.error("Core session revocation failed"));
   }
   return {
     ok: true,

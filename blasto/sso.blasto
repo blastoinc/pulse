@@ -1,3 +1,6 @@
+import { base64UrlDecode, randomBytes, sha256, verifyJwt } from "blasto:crypto";
+import { getFull, requestFull } from "blasto:http";
+import { minify } from "blasto:json";
 import {
     Items, clock, either, failed, fault, flag, isText, list, merge, members, nullish, object, packed, pair, parts, quote, raw, text, textOf, texts,
     whole, yes
@@ -22,20 +25,58 @@ export function clientId(a: Map<string, string>): string {
     return id === "" ? "pulse" : id;
 }
 
-// The form fields for each Core request. The host adds a password or client secret last.
-export function ssoFields(a: Map<string, string>): string {
-    const step = text(a, "step");
+// The form fields for each Core request. coreForm adds a password and the client secret.
+export function ssoFields(a: Map<string, string>, step: string, token: string): string {
     const client = pair("client_id", quote(clientId(a)));
-    if (step === "keys") return `{"path":"/.well-known/jwks.json"}`;
     if (step === "revoke") return object([pair("path", quote("/revoke")),
-        pair("fields", object([pair("token", raw(a, "token")), client]))]);
+        pair("fields", object([pair("token", quote(token)), client]))]);
     if (step === "introspect") return object([pair("path", quote("/introspect")),
-        pair("fields", object([pair("token", raw(a, "token")), pair("app", quote("pulse")), client]))]);
+        pair("fields", object([pair("token", quote(token)), pair("app", quote("pulse")), client]))]);
     const code = step === "code" ? [pair("grant_type", quote("authorization_code")), pair("code", raw(a, "code")),
         pair("code_verifier", raw(a, "verifier")), pair("redirect_uri", quote(text(a, "origin") + "/api/auth/sso/callback")), client]
         : [pair("grant_type", quote("password")), pair("username", raw(a, "username")),
             pair("scope", quote("openid profile email")), pair("mfa_code", raw(a, "mfa_code")), client];
     return object([pair("path", quote("/token")), pair("fields", object(code))]);
+}
+
+// The fields as a web form. Only a password sign-in sends the password.
+export function coreForm(a: Map<string, string>, fields: string): string {
+    const form: string[] = [];
+    const sent = members(fields);
+    if (text(sent, "grant_type") === "password") sent.set("password", raw(a, "password"));
+    sent.set("client_secret", raw(a, "secret"));
+    for (const [name, value] of sent) {
+        const plain = textOf(value);
+        if (plain !== "") form.push(uriText(name) + "=" + uriText(plain));
+    }
+    return form.join("&");
+}
+
+// Ask Core, privately over its service binding when there is one. The answer holds
+// the status and the JSON object that Core sent. An empty answer means an outage.
+export function askCore(a: Map<string, string>, path: string, form: string): string {
+    const url = text(a, "core") + path;
+    const bound = yes(a, "bound");
+    let reply = "";
+    if (form === "") {
+        reply = bound ? getFull(url, { timeoutMs: 5000, serviceBinding: "CORE" }) ?? "" : getFull(url, { timeoutMs: 5000 }) ?? "";
+    } else if (bound) {
+        reply = requestFull("POST", url, form, {
+            timeoutMs: 5000, serviceBinding: "CORE", headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        }) ?? "";
+    } else {
+        reply = requestFull("POST", url, form, {
+            timeoutMs: 5000, headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        }) ?? "";
+    }
+    const full = members(reply);
+    const body = minify(text(full, "body")) ?? "";
+    return body.startsWith("{") ? object([pair("status", raw(full, "status")), pair("body", body)]) : "";
+}
+
+export function askStep(a: Map<string, string>, step: string, token: string): string {
+    const call = members(ssoFields(a, step, token));
+    return askCore(a, text(call, "path"), coreForm(a, raw(call, "fields")));
 }
 
 export function textItems(raw: string): Items {
@@ -44,9 +85,10 @@ export function textItems(raw: string): Items {
 }
 
 // What a Core session or access token may do in Pulse now, or null without access.
-export function accessView(a: Map<string, string>): string {
-    const body = packed(raw(a, "body"));
-    if (whole(a, "status") !== 200) return ssoUnavailable();
+export function accessView(reply: string): string {
+    const answer = members(reply);
+    const body = members(raw(answer, "body"));
+    if (whole(answer, "status") !== 200) return ssoUnavailable();
     if (raw(body, "active") !== "true") return "null";
     if (text(body, "sub") === "" || text(body, "sid") === "") return ssoUnavailable();
     const permissions = textItems(raw(body, "permissions"));
@@ -63,27 +105,88 @@ export function accessView(a: Map<string, string>): string {
         pair("exp", `${number(raw(body, "exp"), 0.0)}`)]);
 }
 
-// The claims of a token that Core issued to this client. The host then checks the signature.
-export function tokenClaims(a: Map<string, string>): string {
-    const header = packed(raw(a, "header"));
-    const claims = packed(raw(a, "claims"));
-    const now = float(clock(a)) / 1000.0;
-    const valid = whole(a, "parts") === 3 && text(header, "alg") === "RS256" && raw(header, "typ") === raw(a, "typ")
-        && !header.has("crit") && text(claims, "iss") !== "" && raw(claims, "iss") === raw(a, "issuer")
-        && text(claims, "aud") === clientId(a) && number(raw(claims, "exp"), 0.0) > now
-        && number(raw(claims, "iat"), now + 61.0) <= now + 60.0;
-    return valid ? "true" : ssoFailed();
+// Ask Core what a session or access token may do in Pulse now.
+export function introspect(a: Map<string, string>, token: string): string {
+    return accessView(askStep(a, "introspect", token));
 }
 
-export function signingKey(a: Map<string, string>): string {
-    const keys = parts(raw(a, "keys"));
-    let i = 0;
-    for (const entry of keys.all) {
-        const key = packed(entry);
-        if (raw(key, "kid") === raw(a, "kid") && text(key, "kty") === "RSA") return `${i}`;
-        i++;
+export function sameText(one: string, other: string): boolean {
+    return isText(one) && textOf(one) !== "" && textOf(one) === textOf(other);
+}
+
+// Whether a token says that Core issued it to this client and it is current. The signature still needs checking.
+export function currentClaims(a: Map<string, string>, header: Map<string, string>, claims: Map<string, string>, typ: string): boolean {
+    const now = float(clock(a)) / 1000.0;
+    return text(header, "alg") === "RS256" && text(header, "typ") === typ
+        && !header.has("crit") && sameText(raw(claims, "iss"), raw(a, "core"))
+        && text(claims, "aud") === clientId(a) && number(raw(claims, "exp"), 0.0) > now
+        && number(raw(claims, "iat"), now + 61.0) <= now + 60.0;
+}
+
+export function hasKey(keys: string, kid: string): boolean {
+    return parts(raw(members(keys), "keys")).all.some(entry => sameText(raw(members(entry), "kid"), kid)
+        && text(members(entry), "kty") === "RSA");
+}
+
+// The claims of a token that Core signed for this client, and Core's keys if they had to be read again.
+export function openToken(a: Map<string, string>, token: string, typ: string): string {
+    if (const pieces: string[] = token.split(".")) {
+        if (pieces.length !== 3) return ssoFailed();
+        const header = members(minify(base64UrlDecode(pieces[0]) ?? "") ?? "");
+        const claims = members(minify(base64UrlDecode(pieces[1]) ?? "") ?? "");
+        // Check these first, so that a made-up token cannot make Pulse ask Core for keys.
+        if (!currentClaims(a, header, claims, typ)) return ssoFailed();
+        let keys = text(a, "keys");
+        let fresh = "";
+        if (!hasKey(keys, raw(header, "kid"))) {
+            const reply = members(askCore(a, "/.well-known/jwks.json", ""));
+            keys = raw(reply, "body");
+            if (raw(reply, "status") !== "200" || !raw(members(keys), "keys").startsWith("[")) return ssoUnavailable();
+            if (!hasKey(keys, raw(header, "kid"))) return ssoFailed();
+            fresh = quote(keys);
+        }
+        const signed = minify(verifyJwt(token, keys, text(a, "core"), clientId(a)) ?? "") ?? "";
+        return signed.startsWith("{") ? object([pair("claims", signed), pair("keys", fresh)]) : ssoFailed();
+    } else {
+        return ssoFailed();
     }
-    return "-1";
+}
+
+// Exchange the code from a sign-in, check the identity token and ask Core what the person may do.
+export function redeem(a: Map<string, string>): string {
+    const reply = members(askStep(a, "code", ""));
+    const accepted = exchangeReply(whole(reply, "status"));
+    if (failed(accepted)) return accepted;
+    const opened = openToken(a, text(members(raw(reply, "body")), "id_token"), "JWT");
+    if (failed(opened)) return opened;
+    const token = members(opened);
+    const sid = identity(members(raw(token, "claims")), raw(a, "nonce"));
+    if (failed(sid)) return sid;
+    const access = introspect(a, textOf(sid));
+    return failed(access) ? access : object([pair("access", access), pair("keys", raw(token, "keys"))]);
+}
+
+// Core checks the password. The session it starts then says what the person may do.
+export function passwordSignIn(a: Map<string, string>): string {
+    const sid = passwordReply(askStep(a, "password", ""));
+    return failed(sid) ? sid : introspect(a, textOf(sid));
+}
+
+// Tokens for other apps must not work here. Core checks the signature.
+export function forPulse(token: string): boolean {
+    if (const pieces: string[] = token.split(".")) {
+        return pieces.length === 3 && text(members(minify(base64UrlDecode(pieces[1]) ?? "") ?? ""), "app") === "pulse";
+    } else {
+        return false;
+    }
+}
+
+// The session that Core ended. Only a logout token from Core counts.
+export function endedSession(a: Map<string, string>): string {
+    const opened = openToken(a, text(a, "token"), "logout+jwt");
+    if (failed(opened)) return opened;
+    const sid = logoutEvent(members(raw(members(opened), "claims")));
+    return failed(sid) ? sid : object([pair("sid", sid), pair("keys", raw(members(opened), "keys"))]);
 }
 
 // admin maps to owner, analyst to member and viewer to viewer, including custom grants and denials.
@@ -178,17 +281,45 @@ export function silentWait(outcome: string): string {
     };
 }
 
-export function authorizeUrl(a: Map<string, string>): string {
+// Bytes written as hex, in the URL-safe base64 that PKCE uses.
+export function urlBase64(hex: string): string {
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let out = "";
+    let held: i64 = 0;
+    let bits: i64 = 0;
+    for (let i: i64 = 0; i < i64(hex.length); i++) {
+        held = held * 16 + i64("0123456789abcdef".indexOf(hex.slice(i, i + 1)) ?? 0);
+        bits += 4;
+        if (bits >= 6) {
+            const rest: i64 = bits === 8 ? 4 : 1;
+            out += letters.slice(held / rest, held / rest + 1);
+            held = held % rest;
+            bits -= 6;
+        }
+    }
+    if (bits === 0) return out;
+    const last = held * (bits === 2 ? 16 : 4);
+    return out + letters.slice(last, last + 1);
+}
+
+// The address of Core's sign-in page, and what the callback must bring back.
+export function startLogin(a: Map<string, string>): string {
     const prompt = loginPrompt(a);
-    if (prompt.startsWith("!")) return prompt;
-    let fields = [
-        pair("response_type", quote("code")), pair("client_id", quote(clientId(a))),
-        pair("redirect_uri", quote(text(a, "origin") + "/api/auth/sso/callback")),
-        pair("scope", quote("openid profile email")), pair("state", raw(a, "state")), pair("nonce", raw(a, "nonce")),
-        pair("code_challenge", raw(a, "challenge")), pair("code_challenge_method", quote("S256"))];
-    if (textOf(prompt) === "none") fields.push(pair("prompt", quote("none")));
-    return object([pair("path", quote("/authorize")), pair("fields", object(fields)),
-        pair("silent", flag(textOf(prompt) === "none"))]);
+    if (failed(prompt)) return prompt;
+    const state = randomBytes(32) ?? "";
+    const nonce = randomBytes(32) ?? "";
+    const verifier = randomBytes(32) ?? "";
+    const challenge = urlBase64(sha256(verifier) ?? "");
+    if (state === "" || nonce === "" || verifier === "" || challenge === "") return ssoUnavailable();
+    const silent = textOf(prompt) === "none";
+    return object([pair("location", quote(authorizeUrl(a, state, nonce, challenge, silent))),
+        pair("saved", quote([state, nonce, verifier].join(".") + (silent ? ".none" : "")))]);
+}
+
+export function authorizeUrl(a: Map<string, string>, state: string, nonce: string, challenge: string, silent: boolean): string {
+    return text(a, "core") + "/authorize?response_type=code&client_id=" + uriText(clientId(a))
+        + "&redirect_uri=" + uriText(text(a, "origin") + "/api/auth/sso/callback") + "&scope=openid%20profile%20email&state=" + state
+        + "&nonce=" + nonce + "&code_challenge=" + challenge + "&code_challenge_method=S256" + (silent ? "&prompt=none" : "");
 }
 
 export function callbackState(a: Map<string, string>): string {
@@ -219,10 +350,9 @@ export function exchangeReply(status: i64): string {
     return status === 400 ? ssoFailed() : status === 200 ? "true" : ssoUnavailable();
 }
 
-export function identity(a: Map<string, string>): string {
-    const claims = packed(raw(a, "claims"));
+export function identity(claims: Map<string, string>, nonce: string): string {
     const valid = text(claims, "token_use") === "id" && text(claims, "nonce") !== ""
-        && raw(claims, "nonce") === raw(a, "nonce") && text(claims, "sid") !== "";
+        && sameText(raw(claims, "nonce"), nonce) && text(claims, "sid") !== "";
     return valid ? raw(claims, "sid") : ssoFailed();
 }
 
@@ -236,13 +366,14 @@ export function passwordPlan(a: Map<string, string>): string {
     return failed(code) ? code : object([pair("username", username), pair("mfa_code", code)]);
 }
 
-export function passwordReply(a: Map<string, string>): string {
-    const body = packed(raw(a, "body"));
+export function passwordReply(reply: string): string {
+    const answer = members(reply);
+    const body = members(raw(answer, "body"));
     const error = text(body, "error");
     if (error === "invalid_grant") return fault(401, "Invalid credentials");
     if (error === "access_denied") return ssoRefused();
     if (error === "mfa_required") return fault(403, "ssoMfa");
-    return whole(a, "status") === 200 && isText(raw(body, "sid")) ? raw(body, "sid") : ssoUnavailable();
+    return whole(answer, "status") === 200 && isText(raw(body, "sid")) ? raw(body, "sid") : ssoUnavailable();
 }
 
 export function logoutEvent(claims: Map<string, string>): string {
@@ -264,26 +395,22 @@ export function expired(a: Map<string, string>): string {
 
 export function ssoOps(op: string, a: Map<string, string>): string {
     return match (op) {
-        "sso.fields" => ssoFields(a),
-        "sso.access" => accessView(a),
-        "sso.claims" => tokenClaims(a),
-        "sso.key" => signingKey(a),
+        "sso.start" => startLogin(a),
+        "sso.redeem" => redeem(a),
+        "sso.signin" => passwordSignIn(a),
+        "sso.introspect" => introspect(a, text(a, "token")),
+        "sso.token" => forPulse(text(a, "token")) ? introspect(a, text(a, "token")) : "null",
+        "sso.ended" => endedSession(a),
+        "sso.revoke" => askStep(a, "revoke", text(a, "token")) === "" ? ssoUnavailable() : "true",
         "sso.account" => syncAccount(a),
         "sso.session" => sharedSession(a),
         "sso.state" => sharedState(a),
         "sso.bearer" => bearerState(a),
         "sso.open" => yes(a, "revoked") || !yes(a, "access") ? ssoRefused() : "true",
-        "sso.audience" => flag(whole(a, "parts") === 3 && text(packed(raw(a, "claims")), "app") === "pulse"),
-        "sso.prompt" => loginPrompt(a),
         "sso.enter" => enterApp(a),
         "sso.wait" => silentWait(text(a, "outcome")),
-        "sso.authorize" => authorizeUrl(a),
         "sso.callback" => callbackState(a),
-        "sso.exchange" => exchangeReply(whole(a, "status")),
-        "sso.identity" => identity(a),
         "sso.password" => passwordPlan(a),
-        "sso.signin" => passwordReply(a),
-        "sso.event" => logoutEvent(packed(raw(a, "claims"))),
         "sso.expired" => expired(a),
         "sso.marker" => `${clock(a) + day()}`,
         "sso.logout" => quote(text(a, "core") + "/logout?post_logout_redirect_uri=" + uriText(text(a, "origin") + "/")),

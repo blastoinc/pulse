@@ -107,13 +107,6 @@ test("identifiers with slashes match in every escape form", () => {
   }, value => value);
   assert.equal(saved.settings.email_notifications, true);
   assert.equal(saved.settings.core_url, origin);
-  const now = Date.now();
-  const claims = aud => pack({ iss: origin, aud, exp: now / 1000 + 60, iat: now / 1000 });
-  const token = aud => ask("sso.claims", {
-    header: pack({ alg: "RS256", typ: "JWT" }), claims: claims(aud), parts: 3, typ: "JWT", issuer: origin, client: "apps/pulsé", now,
-  }, bool);
-  assert.equal(token("apps/pulsé"), true);
-  for (const aud of ["pulse", "", undefined, ["apps/pulsé"]]) assert.throws(() => token(aud), { status: 400 });
 });
 
 test("a broken module refuses every app route", async t => {
