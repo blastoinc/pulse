@@ -14,6 +14,8 @@ Each check is `off`, `warn` or `required`. A `warn` check prints its findings an
 
 This repository requires `coverage_check` and `require_spec`, so a pull request that adds a route must also list it in `spec/service.blastospec`. The other checks are set to `warn`.
 
+`spec/service.blastospec` is a version 5 service spec. The same workflow checks its shape with `node scripts/contracts.mjs check spec/service.blastospec`. That file is an unchanged copy of `spec/contracts.mjs` in blastoinc/blasto. Add 1 to `revision` whenever the spec changes. Write a rule as an entry in `invariants`, and list each route once under `provides`.
+
 The scan does not see record actions that the code matches one path segment at a time, such as `/api/worksheets/:id/export` or `/api/trust/audit/:id/undo`. It also compares paths, not methods. Check both by hand when you change them.
 
 `python3 scripts/test_blastospec_coverage.py` tests the scanner. The BlastoSpec coverage workflow runs it before the check.

@@ -807,8 +807,10 @@ test("frozen articles have bilingual parity and ranked accent-insensitive matche
   const { articles, retrieve, tokens, appVersion } = await import("../src/help.ts");
   const { readFileSync } = await import("node:fs");
   const spec = JSON.parse(readFileSync("spec/service.blastospec", "utf8"));
-  assert.equal(spec.endpoints.find(e => e.path === "/api/help/docs").app_version, appVersion);
-  assert.deepEqual(spec.i18n, JSON.parse(readFileSync("spec/i18n.blastospec", "utf8")));
+  const docs = spec.provides.find(p => p.id === "pulse.api.v1").endpoints.find(e => e.path === "/api/help/docs");
+  assert.equal(docs.notes.match(/App version: (\S+)\.(?: |$)/)[1], appVersion);
+  assert.match(spec.invariants.find(i => i.id === "language").rule, /^spec\/i18n\.blastospec /);
+  assert.equal(JSON.parse(readFileSync("spec/i18n.blastospec", "utf8")).service, "blasto-pulse");
   const en = articles("en"), es = articles("es");
   assert.equal(new Set(en.map(d => d.id)).size, 6);
   assert.deepEqual(en.map(d => d.id), es.map(d => d.id));
