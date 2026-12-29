@@ -281,6 +281,13 @@ function compareFields(old, next, at, breaking, additive) {
   for (const field of Object.keys(response)) {
     if (!Object.hasOwn(oldResponse, field)) additive.push({ kind: "added-response-field", ...at, field });
   }
+  // Apps that were not updated still send the old field with the old type.
+  for (const [field, { type }] of Object.entries(oldRequest)) {
+    if (!Object.hasOwn(request, field)) breaking.push({ kind: "removed-request-field", ...at, field });
+    else if (request[field].type !== type) {
+      breaking.push({ kind: "retyped-request-field", ...at, field, from: type, to: request[field].type });
+    }
+  }
   for (const [field, details] of Object.entries(request)) {
     const existed = Object.hasOwn(oldRequest, field);
     // An optional field that becomes required breaks old callers just like a new one.
