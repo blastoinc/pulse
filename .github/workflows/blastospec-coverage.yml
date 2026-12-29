@@ -27,6 +27,8 @@ jobs:
           python-version: "3.12"
       - name: Test the BlastoSpec coverage check
         run: python3 scripts/test_blastospec_coverage.py
+      - name: Check the service spec
+        run: node scripts/contracts.mjs check spec/service.blastospec
       - name: Check BlastoSpec coverage
         env:
           BLASTOSPEC_COVERAGE_CHECK: ${{ vars.BLASTOSPEC_COVERAGE_CHECK }}

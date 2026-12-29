@@ -51,8 +51,10 @@ async function fixture() {
 
 test("context is private, same-origin and versioned independently of the original Pulse API", async () => {
   const { app, owner } = await fixture();
-  const routes = endpoints => endpoints.map(e => e.method + " " + e.path.replace(":id", "{id}")).sort();
-  assert.deepEqual(routes(spec.endpoints.filter(e => e.interface === contract.id)), routes(contract.endpoints));
+  // Each context route belongs to this contract alone.
+  const others = spec.provides.filter(p => p !== contract).flatMap(p => p.endpoints);
+  assert.deepEqual(others.filter(e => e.path.startsWith("/api/context/")), []);
+  assert.equal(contract.endpoints.length, 12);
   assert.equal(contract.api_version, version);
   const visitor = client(app);
   await visitor("", "GET", undefined, 401);
@@ -171,8 +173,9 @@ test("all documented services round trip, bad entries reject the entire batch", 
     "command-center", "pulse-mobile", "pulse-app", "command-center-mobile", "command-center-app", "core-desktop",
     "vibe-desktop", "bots-desktop", "pulse-desktop", "command-center-desktop"];
   const categories = ["background", "interest", "preference", "convention", "project_learning", "goal"];
-  assert.deepEqual(spec.system_context.entry.source_service, services);
-  assert.deepEqual(spec.system_context.entry.category, categories);
+  const accepted = id => spec.invariants.find(i => i.id === id).rule.match(/values: (.+)\.$/)[1].split(", ");
+  assert.deepEqual(accepted("context-entry-source-service"), services);
+  assert.deepEqual(accepted("context-entry-category"), categories);
   const entries = services.map((source_service, i) => ({
     source_service, category: categories[i % categories.length], content: "Service " + source_service,
   }));

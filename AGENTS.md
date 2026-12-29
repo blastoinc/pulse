@@ -46,4 +46,4 @@ All Cloudflare Worker business logic in this repository must stay written in the
 
 TypeScript and JavaScript are limited to thin host shims (WebCrypto, `fetch`, URL and date parsing, Unicode case folding, storage adapters and migrations), UI templates, locale catalogs, the WASI bridge in `src/blasto-runtime.ts` and build or test tooling. Call rules through `ask` with an exact answer shape. A trap, invalid JSON or unexpected answer must refuse the request: 503 for app routes and 402 for license checks. Never add a fallback that allows it.
 
-After changing a rule, run `npm run build:blasto` and `npm run test:blasto`, commit every changed file in `generated/blasto/` with the source, and keep the `blasto` section of `spec/service.blastospec` current. `test/rules.test.js` covers the fail-closed behavior.
+After changing a rule, run `npm run build:blasto` and `npm run test:blasto`, commit every changed file in `generated/blasto/` with the source, and keep the rules named after `blasto` in `spec/service.blastospec` current. `test/rules.test.js` covers the fail-closed behavior.
