@@ -8,6 +8,7 @@ import { clientOps } from "./client.blasto";
 import { deliveryOps } from "./delivery.blasto";
 import { helpOps } from "./help.blasto";
 import { grantBinding, judge, licenseOps, openLicense, withinGrant } from "./licensing.blasto";
+import { mailLetter, mailOps, mailServer } from "./mail.blasto";
 import { mysqlOps, saveProblem, saveStatements, sqlGroups } from "./mysql.blasto";
 import { originOps } from "./origins.blasto";
 import { allowedUrl, feedError, feedsOps, reviewRequests } from "./feeds.blasto";
@@ -466,6 +467,7 @@ function answer(op: string, input: string): string {
             "research" => researchOps(op, a),
             "route" => routeOps(op, a),
             "sso" => ssoOps(op, a),
+            "mail" => mailOps(op, a),
             "mysql" => mysqlOps(op, a),
             "switcher" => switcherOps(op, a),
             "theme" => themeOps(op, a),
@@ -519,3 +521,11 @@ test(sqlGroups("V ", "(?)", ";", 1, 2, ["1", "2", "3"]) === "{\"sql\":\"V (?),(?
 test(saveProblem("statement 1: changed 0 rows instead of 1") === "\"conflict\"");
 test(saveProblem("statement 2: changed 0 rows instead of 1") === "{\"error\":\"statement 2: changed 0 rows instead of 1\"}");
 test(saveProblem("could not connect to the database") === "{\"error\":\"could not connect to the database\"}");
+
+// Mail from a self-hosted server.
+test(mailServer(members("{\"host\":\"mail.test\",\"secure\":\"true\",\"user\":true}")) === "{\"url\":\"smtps:\\/\\/mail.test:465\",\"relay\":false}");
+test(mailServer(members("{\"host\":\"mail.test\"}")) === "{\"url\":\"smtp:\\/\\/mail.test:25\",\"relay\":true}");
+test(mailServer(members("{\"host\":\"::1\",\"port\":\"2525\",\"secure\":\"false\"}")) === "{\"url\":\"smtp:\\/\\/[::1]:2525\",\"relay\":true}");
+test(mailServer(members("{\"host\":\"mail.test\",\"user\":true}")) === "\"invalid\"");
+test(mailServer(members("{\"secure\":\"true\",\"user\":true}")) === "\"invalid\"");
+test(mailLetter(members("{\"to\":\"sam@mail.test\",\"subject\":\"Hi\",\"text\":\"Ready\"}")) === "{\"from\":\"Blasto Pulse <pulse@blasto.dev>\",\"to\":\"sam@mail.test\",\"subject\":\"Hi\",\"body\":\"Ready\"}");

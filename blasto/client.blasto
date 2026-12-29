@@ -2,6 +2,7 @@ import {
     clock, copy, copyWith, either, failed, fault, firstFault, isText, members, merge, object, packed, pair, quote, raw, text, textOf, whole, yes
 } from "./json.blasto";
 import { address, signupError } from "./auth.blasto";
+import { mailSender } from "./mail.blasto";
 import { clean, digits, iso, oneLine, required, value } from "./text.blasto";
 import { locale } from "./validation.blasto";
 
@@ -109,7 +110,7 @@ export function licenseView(a: Map<string, string>): string {
 }
 
 export function mailText(a: Map<string, string>): string {
-    const from = raw(a, "from") === "" ? "pulse@blasto.dev" : text(a, "from");
+    const from = mailSender(text(a, "from"));
     const lines = ["From: Blasto Pulse <" + from + ">", "To: " + text(a, "to"), "Subject: " + text(a, "subject"),
         "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "", text(a, "text")];
     return object([pair("from", quote(from)), pair("raw", quote(lines.join("\r\n")))]);

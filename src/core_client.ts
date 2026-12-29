@@ -241,7 +241,6 @@ export class Client {
       if (this.outbox.length > 100) this.outbox.shift();
       return;
     }
-    const { from, raw } = ask("client.mail", { from: this.env.EMAIL_FROM, ...n }, object({ from: str, raw: str }));
-    await this.env.MAIL(from, n.to, raw);
+    await this.env.MAIL({ from: this.env.EMAIL_FROM, ...n });
   }
 }
