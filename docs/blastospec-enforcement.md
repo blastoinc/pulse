@@ -16,6 +16,22 @@ This repository requires `coverage_check` and `require_spec`, so a pull request 
 
 `spec/service.blastospec` is a version 5 service spec. The same workflow checks its shape with `node scripts/contracts.mjs check spec/service.blastospec`. That file is an unchanged copy of `spec/contracts.mjs` in blastoinc/blasto. Add 1 to `revision` whenever the spec changes. Write a rule as an entry in `invariants`, and list each route once under `provides`.
 
+On a pull request, the workflow also compares the spec with the one on the base branch. It fails when a change can break an app that was not updated:
+
+- A route, interface, capability, request field or response field was removed.
+- A field changed its type, or an API version changed.
+- A new request field is required, or an optional one became required.
+- `additive_only` or `supports_unupdated_clients` changed from true to false.
+
+New routes, new response fields and new optional request fields pass. When the check fails, keep the old route or field and add the new one next to it. There is no setting that turns the comparison off, because Pulse promises never to remove or rename them. It does not compare sign-in rules or envelopes, so review those by hand. A run started by hand skips the comparison.
+
+To run it yourself on an up-to-date branch:
+
+```bash
+git show origin/main:spec/service.blastospec > /tmp/base.blastospec
+node scripts/contracts.mjs check spec/service.blastospec --against /tmp/base.blastospec
+```
+
 The scan does not see record actions that the code matches one path segment at a time, such as `/api/worksheets/:id/export` or `/api/trust/audit/:id/undo`. It also compares paths, not methods. Check both by hand when you change them.
 
 `python3 scripts/test_blastospec_coverage.py` tests the scanner. The BlastoSpec coverage workflow runs it before the check.
