@@ -1,8 +1,9 @@
 import { ask, discovery, object, str } from "./blasto-runtime.ts";
 import { DurableObject } from "cloudflare:workers";
 import { EmailMessage } from "cloudflare:email";
-import { cloudflare, r2 } from "./adapters/cloudflare.ts";
+import { cloudflare } from "./adapters/cloudflare.ts";
 import { d1 } from "./adapters/d1.ts";
+import { r2 } from "./adapters/object-storage.ts";
 import { remote, StorageFailure, type RemoteStorage } from "./adapters/database.ts";
 import { hosted, runtime } from "./runtime.ts";
 import type { Env } from "./types.ts";

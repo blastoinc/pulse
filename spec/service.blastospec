@@ -65,6 +65,7 @@
       "blasto/licensing.blasto": "renew asks Admin about the license itself, falls back to a saved grant when Admin is silent and checks the Ed25519 signature for src/licensing.ts. licenseConfig, judge, validManifest and grant decide the signed license, its offline grace, cache invalidation and the next check. grantBinding ties a saved grant to the Admin address and license key and keeps the form of grants saved earlier. exempt keeps public icons and Sign out reachable during a suspension. suspended selects a safe signed renewal link and shapes the 402 lock screen or the retryable 503 response.",
       "blasto/memory.blasto": "systemContextRoute, globalContextAdmin, contextEntry, contextTopic and contextNewer govern routing, authorization, input validation and merging for src/system-context.ts. The rules control filtering, settings, peer access, approval, export, the two import routes and scoped clearing.",
       "blasto/memory_research.blasto": "Relevance, prompt budgets, ranking, prefill, learning and Vibe handoff selection for research.",
+      "blasto/files.blasto": "Read, save and delete one file in Cloudflare R2 or on an S3 server, for src/adapters/object-storage.ts. A file travels as base64 beside the facts and can have up to 3 MiB. No feature stores files yet.",
       "blasto/mail.blasto": "The mail server address from the SMTP settings and each message a self-hosted server sends, for src/adapters/email.ts. A user name needs SMTP_SECURE=true. Without one, the server is a private relay. Workers send the text from client.mail through the EMAIL binding instead.",
       "blasto/mysql.blasto": "Every MySQL statement and call for src/adapters/mysql.ts: create the tables, read the revision, read records by page and long values by piece, put a large save aside in pulse_stage and save all changes or none when the revision still matches.",
       "blasto/redaction.blasto": "Screen context for credentials and sensitive data before import previews, import commits, company writes, research, Vibe handoff and export.",
@@ -83,7 +84,7 @@
       "blasto/workspace.blasto": "Project access, list filters, shares, email settings, SSO origin binding and the setup checklist for src/app.ts."
     },
     "target": "wasm32-wasip1",
-    "compiler": "blastoinc/blasto at commit 4e8559f6 or newer. Rules use blasto:http, blasto:crypto, blasto:mysql and blasto:smtp features that are not in Blasto 0.8.0.",
+    "compiler": "blastoinc/blasto at commit b3ffc729 or newer. Rules use blasto:http, blasto:crypto, blasto:mysql, blasto:smtp, blasto:s3 and blasto:r2 features that are not in Blasto 0.8.0.",
     "artifact": "generated/blasto/program.wasm",
     "requests": "generated/blasto/host.mjs, written by the compiler, sends the requests of rules that use blasto:http and opens the connections of rules that use blasto:mysql or blasto:smtp. generated/blasto/node.mjs opens those connections on Node.",
     "checksums": "scripts/build-blasto.mjs records SHA-256 hashes of every source, the generated host files and the WASI module in generated/blasto/SHA256SUMS.",

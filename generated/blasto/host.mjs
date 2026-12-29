@@ -97,6 +97,403 @@ function invoke(program, values, maxBytes, variables, clock) {
   return output.slice(0, -1)
 }
 
+// Send one checked REST request with Workers fetch. A reply starts with "="
+// for text or "!" for a reason. Reasons never repeat a path or a key.
+function blastoRestBaseOk(url, open = false) {
+  if (typeof url !== 'string' || url.length > 2048 || /[^\x21-\x7e]/.test(url) || url.includes('@')) {
+    return false
+  }
+  if (url.startsWith('https://') && url.length > 8) return true
+  // Plain http may also reach a server on the same private network.
+  if (open && /^http:\/\/[^/?#]/.test(url)) return true
+  const local = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/
+  return local.test(url)
+}
+
+// Read the address, the key and the project of a Sentry DSN, such as
+// https://key@cafe.ingest.sentry.io/42.
+function blastoRestDsn(dsn) {
+  const match = /^(https?):\/\/([A-Za-z0-9]+)(?::[^@/]*)?@([^@]+)\/([A-Za-z0-9]+)$/.exec(dsn)
+  if (!match || !blastoRestBaseOk(`${match[1]}://${match[3]}`)) return null
+  return { base: `${match[1]}://${match[3]}`, key: match[2], project: match[4] }
+}
+
+function blastoRestB64(text) {
+  return btoa(text)
+}
+
+// Find the short code of a refusal in a header, in XML or in JSON. A code is
+// safe to show. The message beside it can quote names and values.
+async function blastoRestCode(response) {
+  let text = ''
+  try {
+    const decoder = new TextDecoder()
+    for await (const chunk of response.body ?? []) {
+      text += decoder.decode(chunk, { stream: true })
+      if (text.length > 65536) break
+    }
+  } catch {}
+  // Google puts a number in "code" and the word in "status".
+  const found = response.headers.get('x-amzn-errortype')
+    ?? response.headers.get('x-ms-error-code')
+    ?? /<Code>([^<]*)</.exec(text)?.[1]
+    ?? /"__type"\s*:\s*"([^"]*)"/.exec(text)?.[1]
+    ?? /"code"\s*:\s*"([^"]*)"/.exec(text)?.[1]
+    ?? /"status"\s*:\s*"([A-Z_]*)"/.exec(text)?.[1]
+    ?? ''
+  const code = found.split('#').pop().split(':')[0]
+  return /^[A-Za-z0-9._]{1,64}$/.test(code) ? code : ''
+}
+
+// AWS also says that it is busy with HTTP 400 and one of these codes.
+const blastoRestSlow = /^(BandwidthLimitExceeded|EC2ThrottledException|PriorRequestNotComplete|ProvisionedThroughputExceededException|RequestLimitExceeded|RequestThrottled(Exception)?|SlowDown|ThrottledException|Throttling(Exception)?)$/
+
+// The bytes of a file arrive as base64 text behind a mark.
+function blastoRestSent(body) {
+  if (!body.startsWith('\0base64,')) return body
+  return Uint8Array.from(atob(body.slice(8)), (c) => c.charCodeAt(0))
+}
+
+// Read up to 16 MiB as base64. Return null for more.
+async function blastoRestBase64(parts) {
+  let size = 0
+  let binary = ''
+  for await (const part of parts ?? []) {
+    size += part.byteLength
+    if (size > 16 * 1024 * 1024) return null
+    for (let i = 0; i < part.length; i += 8192) binary += String.fromCharCode(...part.subarray(i, i + 8192))
+  }
+  return btoa(binary)
+}
+
+// An R2 binding takes options where a signed request has headers.
+async function blastoRestStore(bucket, key, body, headers) {
+  const httpMetadata = new Headers()
+  const customMetadata = {}
+  const onlyIf = new Headers()
+  const options = { httpMetadata, customMetadata }
+  for (const [given, value] of headers) {
+    const name = given.toLowerCase()
+    if (/^(content-(type|language|disposition|encoding)|cache-control|expires)$/.test(name)) httpMetadata.set(name, value)
+    else if (name.startsWith('x-amz-meta-')) customMetadata[name.slice(11)] = value
+    else if (/^if-(none-)?match$|^if-(un)?modified-since$/.test(name)) onlyIf.set(name, value)
+    else if (name === 'x-amz-storage-class' && ['STANDARD', 'STANDARD_IA'].includes(value)) options.storageClass = value === 'STANDARD' ? 'Standard' : 'InfrequentAccess'
+    else if (name === 'content-md5' && /^[A-Za-z0-9+/]{22}==$/.test(value)) options.md5 = blastoRestSent('\0base64,' + value)
+    else return `!an R2 binding cannot use the ${given} header`
+  }
+  if ([...onlyIf].length) options.onlyIf = onlyIf
+  return await bucket.put(key, blastoRestSent(body), options) === null ? '!HTTP 412 PreconditionFailed' : '=OK'
+}
+
+// The status, the headers and the body, even if the service refused.
+function blastoRestWhole(response, binary) {
+  const headers = new Map()
+  for (const [name, value] of response.headers) {
+    headers.set(name, headers.has(name) ? `${headers.get(name)}, ${value}` : value)
+  }
+  let text = null
+  try {
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0))
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {}
+  if (text?.includes('\0')) text = null
+  return JSON.stringify({
+    status: response.status,
+    headers: Object.fromEntries(headers),
+    body: text ?? '',
+    bodyBase64: text === null ? btoa(binary) : '',
+  })
+}
+
+async function host_rest(request, env) {
+  // A message of 1 MiB can take several times the room as JSON.
+  const maxMiB = request.bytes || request.full || request.action === 'receive' ? 16 : 1
+  const maxBytes = maxMiB * 1024 * 1024
+  const read = (name) => (typeof env?.[name] === 'string' ? env[name] : '')
+  const token = read(request.tokenEnv)
+  if (!token && !['none', 'signed', 'signed-open'].includes(request.auth)) return `!missing environment variable ${request.tokenEnv}`
+  if (!/^[\t -~]*$/.test(token)) {
+    return `!environment variable ${request.tokenEnv} is not a valid header value`
+  }
+  const dsn = request.auth === 'dsn' ? blastoRestDsn(token) : null
+  if (request.auth === 'dsn' && !dsn) return `!environment variable ${request.tokenEnv} is not a usable DSN`
+  let base = dsn?.base ?? read(request.baseEnv)
+  // Auth0 shows its domain without https.
+  if (request.auth === 'domain' && base && !base.includes('://')) base = `https://${base}`
+  if (!base) {
+    if (!request.defaultBase) return `!missing environment variable ${request.baseEnv}`
+    base = request.defaultBase
+  } else if (!blastoRestBaseOk(base, request.auth === 'signed-open')) {
+    return `!environment variable ${request.baseEnv} is not a usable web address`
+  }
+  if (!blastoRestBaseOk(base, request.auth === 'signed-open') && base !== request.defaultBase) {
+    return `!environment variable ${request.baseEnv} is not a usable web address`
+  }
+  let path = request.path
+  for (const [before, word] of [
+    ['/Accounts/', 'ACCOUNT'],
+    ['/accounts/', 'ACCOUNT'],
+    ['marketplaceIds=', 'MARKETPLACE'],
+  ]) {
+    if (!request.userEnv || !path.includes(before + word)) continue
+    const id = read(request.userEnv)
+    if (!id) return `!missing environment variable ${request.userEnv}`
+    if (!/^[A-Za-z0-9_.:@+=!-]{1,256}$/.test(id)) {
+      return `!environment variable ${request.userEnv} is not a usable id`
+    }
+    path = path.replace(before + word, () => before + encodeURIComponent(id))
+  }
+  const [folder] = path.split('?')
+  // Datadog takes in logs and new events at addresses of their own.
+  if (request.auth === 'datadog' && request.method === 'POST') {
+    if (folder === '/api/v2/logs') base = base.replace(/^https:\/\/api\./, 'https://http-intake.logs.')
+    if (folder === '/api/v2/events') base = base.replace(/^https:\/\/api\./, 'https://event-management-intake.')
+  }
+  // The Firebase database takes an ID token or a database secret in the address.
+  // A Google access token goes in a header.
+  const inAddress = request.auth === 'firebase' && folder.endsWith('.json') && /^(eyJ.*|[A-Za-z0-9]{40})$/.test(token)
+  if (inAddress) path += `${path.includes('?') ? '&' : '?'}auth=${encodeURIComponent(token)}`
+  if (dsn) path = path.replace('PROJECT', dsn.project)
+  // PagerDuty reads the key of an alert from the body.
+  const body = request.auth === 'routing'
+    ? request.body.replace('{', () => `{"routing_key":${JSON.stringify(token)},`)
+    : blastoRestSent(request.body)
+  const address = `${base.replace(/\/+$/, '')}${path}`
+  const headers = new Headers({ 'User-Agent': 'blasto' })
+  if (request.contentType) headers.set('Content-Type', request.contentType)
+  for (const [name, value] of request.extra ?? []) headers.set(name, value)
+  if (request.auth === 'basic') {
+    const user = read(request.userEnv)
+    if (!user) return `!missing environment variable ${request.userEnv}`
+    headers.set('Authorization', `Basic ${blastoRestB64(`${user}:${token}`)}`)
+  } else if (['routing', 'none', 'signed', 'signed-open'].includes(request.auth) || inAddress) {
+    // The key is already in its place, or this path takes none.
+  } else if (dsn) {
+    headers.set(request.authHeader, `Sentry sentry_version=7, sentry_client=blasto/1.0, sentry_key=${dsn.key}`)
+  } else if (request.auth === 'pagerduty') {
+    headers.set(request.authHeader, `Token token=${token}`)
+  } else if (['bearer', 'domain', 'firebase'].includes(request.auth)) {
+    // Some people save a token with this word already in front.
+    headers.set(request.authHeader, `Bearer ${token.replace(/^Bearer /, '')}`)
+  } else if (request.auth === 'amqp') {
+    // Read the user name and password in the address of a RabbitMQ server.
+    const [, sign = 'guest:guest'] = /^[^:]*:\/\/(?:([^@/?]*)@)?/.exec(token) ?? [null, null]
+    let pair
+    try {
+      const cut = sign.indexOf(':')
+      pair = (cut < 0 ? [sign, ''] : [sign.slice(0, cut), sign.slice(cut + 1)]).map(decodeURIComponent)
+    } catch {}
+    if (!pair || pair[0].includes(':')) return `!write ${request.tokenEnv} as amqps://user:password@host/area`
+    headers.set(request.authHeader, `Basic ${blastoRestB64(String.fromCharCode(...new TextEncoder().encode(pair.join(':'))))}`)
+  } else if (request.auth === 'pair') {
+    headers.set(request.authHeader, `Basic ${blastoRestB64(token)}`)
+  } else if (request.auth === 'oauth') {
+    const key = read(request.userEnv)
+    if (!key) return `!missing environment variable ${request.userEnv}`
+    if (!/^[!#-~]+$/.test(key) || token.includes('"')) return '!the Trello sign-in is not a valid header value'
+    headers.set(request.authHeader, `OAuth oauth_consumer_key="${key}", oauth_token="${token}"`)
+  } else if (request.auth === 'personal' && !token.startsWith('pk_')) {
+    headers.set(request.authHeader, `Bearer ${token}`)
+  } else if (request.auth === 'bot') {
+    headers.set(request.authHeader, `Bot ${token}`)
+  } else {
+    headers.set(request.authHeader, token)
+  }
+  const more = request.userEnv ? read(request.userEnv) : ''
+  if (['supabase', 'datadog'].includes(request.auth) && !/^[\t -~]*$/.test(more)) {
+    return `!environment variable ${request.userEnv} is not a valid header value`
+  }
+  if (request.auth === 'supabase') {
+    // Only the older keys are tokens too. The token of a person comes first.
+    if (token.startsWith('eyJ') && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`)
+    if (more) headers.set(request.method === 'GET' ? 'Accept-Profile' : 'Content-Profile', more)
+  } else if (request.auth === 'datadog' && more) {
+    headers.set('DD-APPLICATION-KEY', more)
+  }
+  const retries = request.retries ?? 2
+  const end = Date.now() + (request.timeoutMs ?? 30000)
+  for (let attempt = 0; ; attempt++) {
+    try {
+      let response = await fetch(address, {
+        method: request.method,
+        headers,
+        body: body || undefined,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(Math.max(1, end - Date.now())),
+      })
+      // A service can keep a file at another address. AWS redirects only when
+      // the bucket is in another region.
+      const file = request.method === 'GET' && (request.bytes || request.action === 'download')
+      const moved = () => file && [301, 302, 303, 307, 308].includes(response.status)
+      const follows = ['gcp', 'azure'].includes(request.module) && moved()
+      const refused = !request.full && request.auth.startsWith('signed') && !response.ok && !follows
+      let code = refused ? await blastoRestCode(response) : ''
+      // A caller who wants the whole reply still needs its text after this.
+      if (request.full && request.auth.startsWith('signed') && !response.ok && response.status !== 304) {
+        const { status, headers } = response
+        const chunks = []
+        let size = 0
+        for await (const chunk of response.body ?? []) {
+          size += chunk.byteLength
+          if (size > maxBytes) return `!the reply exceeds ${maxMiB} MiB`
+          chunks.push(chunk)
+        }
+        const body = new Blob(chunks)
+        code = await blastoRestCode(new Response(body, { headers }))
+        response = new Response(body, { status, headers })
+      }
+      const again = response.status === 429 || response.status >= 500 || blastoRestSlow.test(code)
+      if (again && attempt < retries && Date.now() + 500 * 2 ** attempt < end) {
+        if (!refused) await response.body?.cancel()
+        await new Promise((resolve) => setTimeout(resolve, Math.min(500 * 2 ** attempt, 30000)))
+        continue
+      }
+      if (refused) return `!HTTP ${response.status} ${code}`
+      // Ask at the other address without the token.
+      let at = new URL(address)
+      for (let hop = 0; moved(); hop++) {
+        const next = URL.parse(response.headers.get('location') ?? '', at)
+        await response.body?.cancel()
+        if (hop === 3) return '!the file moved too many times'
+        if (!next || (next.protocol !== 'https:' && next.origin !== new URL(address).origin)) {
+          return '!the service sent an address that is not usable'
+        }
+        at = next
+        response = await fetch(at, {
+          headers: { 'User-Agent': 'blasto' },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(Math.max(1, end - Date.now())),
+        })
+      }
+      if (!response.ok && !request.full) {
+        await response.body?.cancel()
+        return `!HTTP ${response.status}`
+      }
+      const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+      let size = 0
+      let text = ''
+      let binary = ''
+      for await (const chunk of response.body ?? []) {
+        size += chunk.byteLength
+        if (size > maxBytes) return `!the reply exceeds ${maxMiB} MiB`
+        if (request.bytes || request.full) {
+          for (let i = 0; i < chunk.length; i += 8192) {
+            binary += String.fromCharCode(...chunk.subarray(i, i + 8192))
+          }
+          continue
+        }
+        try {
+          text += decoder.decode(chunk, { stream: true })
+        } catch {
+          return '!the reply is not UTF-8 text'
+        }
+      }
+      if (request.bytes) return '=' + btoa(binary)
+      if (request.full) return '=' + blastoRestWhole(response, binary)
+      try {
+        text += decoder.decode()
+      } catch {
+        return '!the reply is not UTF-8 text'
+      }
+      // LinkedIn names a new post in a header and leaves the reply empty.
+      const id = response.headers.get('x-restli-id')
+      if (!text && id) return '=' + JSON.stringify({ id })
+      return text.includes('\0') ? '!the reply is not UTF-8 text' : '=' + text
+    } catch (error) {
+      const late = error?.name === 'TimeoutError'
+      if (!late && attempt < retries && Date.now() + 500 * 2 ** attempt < end) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(500 * 2 ** attempt, 30000)))
+        continue
+      }
+      return late ? '!the service took too long to answer' : '!the service call failed'
+    }
+  }
+}
+
+// Sign one checked request the way AWS wants it, with Web Crypto, and send it.
+// Reasons never repeat a name, a key or a value.
+async function host_sign(sign, env) {
+  const { request, service } = sign
+  const read = (name) => (typeof env?.[name] === 'string' ? env[name] : '')
+  const missing = (name) => `!missing environment variable ${name}`
+  const id = read(sign.idEnv)
+  const secret = read(sign.secretEnv)
+  if (!id) return missing(sign.idEnv)
+  if (!secret) return missing(sign.secretEnv)
+  const token = read(sign.sessionEnv)
+  if (!/^[ -~]*$/.test(id + token)) return '!the access key is not a valid header value'
+  let region = sign.region || read(sign.regionEnv)
+  if (!region && sign.regionEnv === 'AWS_REGION') region = read('AWS_DEFAULT_REGION')
+  if (!region) return missing(sign.regionEnv)
+  // The region becomes part of the address that receives the signed request.
+  if (!/^[a-z0-9-]{1,63}$/.test(region)) {
+    const example = sign.regionEnv.startsWith('DO_') ? 'nyc3' : 'us-east-1'
+    return `!environment variable ${sign.regionEnv} must hold a region such as ${example}`
+  }
+  let base = read(request.baseEnv)
+  if (!base) {
+    // Two groups of regions have a site of their own.
+    const site = region.startsWith('cn-') ? '.amazonaws.com.cn' : region.startsWith('eusc-') ? '.amazonaws.eu' : '.amazonaws.com'
+    base = request.defaultBase.replaceAll('REGION', region).replace(/\.amazonaws\.com$/, site)
+  }
+  if (base.includes('ACCOUNT') && sign.accountEnv) {
+    const account = read(sign.accountEnv)
+    if (!account) return missing(sign.accountEnv)
+    if (!/^[A-Za-z0-9_.-]{1,128}$/.test(account)) return `!environment variable ${sign.accountEnv} is not a usable id`
+    base = base.replaceAll('ACCOUNT', account)
+  }
+  if (!blastoRestBaseOk(base, request.auth === 'signed-open')) return `!environment variable ${request.baseEnv} is not a usable web address`
+  let path = request.path
+  if (sign.bucketEnv && /^\/BUCKET($|[/?])/.test(path)) {
+    const bucket = read(sign.bucketEnv)
+    if (!bucket) return missing(sign.bucketEnv)
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{1,61}[A-Za-z0-9]$/.test(bucket)) {
+      return `!environment variable ${sign.bucketEnv} is not a usable bucket name`
+    }
+    path = `/${bucket}${path.slice(7)}`
+    // The dashboard shows an address that already ends with the bucket.
+    base = base.replace(/\/+$/, '')
+    if (base.endsWith(`/${bucket}`)) base = base.slice(0, -bucket.length - 1)
+  }
+  const encoder = new TextEncoder()
+  const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('')
+  const hash = async (data) => hex(await crypto.subtle.digest('SHA-256', data))
+  const hmac = async (key, text) => {
+    const signer = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+    return crypto.subtle.sign('HMAC', signer, encoder.encode(text))
+  }
+  const url = new URL(base.replace(/\/+$/, '') + path)
+  const time = new Date().toISOString().replace(/[:-]|\.\d{3}/g, '')
+  const sent = blastoRestSent(request.body)
+  const body = await hash(typeof sent === 'string' ? encoder.encode(sent) : sent)
+  const added = [['X-Amz-Date', time], ['X-Amz-Content-Sha256', body]]
+  if (token) added.push(['X-Amz-Security-Token', token])
+  const signed = new Map([['host', url.host]])
+  if (request.contentType) signed.set('content-type', request.contentType)
+  for (const [name, value] of [...request.extra, ...added]) {
+    const lower = name.toLowerCase()
+    if (lower.startsWith('x-amz-') || ['content-type', 'content-md5'].includes(lower)) {
+      signed.set(lower, value.trim().replace(/[ \t]+/g, ' '))
+    }
+  }
+  const names = [...signed.keys()].sort()
+  const lines = names.map((name) => `${name}:${signed.get(name)}\n`).join('')
+  // S3 signs a path as it is sent. Every other service encodes it once more.
+  const folder = service.startsWith('s3')
+    ? url.pathname
+    : url.pathname.split('/').map(encodeURIComponent).join('/')
+  const text = [request.method, folder, url.search.slice(1), lines, names.join(';'), body].join('\n')
+  const scope = `${time.slice(0, 8)}/${region}/${service}/aws4_request`
+  let signer = encoder.encode('AWS4' + secret)
+  for (const part of scope.split('/')) signer = await hmac(signer, part)
+  const signature = hex(await hmac(signer, `AWS4-HMAC-SHA256\n${time}\n${scope}\n${await hash(encoder.encode(text))}`))
+  added.push([
+    'Authorization',
+    `AWS4-HMAC-SHA256 Credential=${id}/${scope}, SignedHeaders=${names.join(';')}, Signature=${signature}`,
+  ])
+  return host_rest({ ...request, path, defaultBase: base, baseEnv: '', extra: [...request.extra, ...added] }, env)
+}
+
 // Send one message through a mail server. The program already checked and wrote
 // the message. Reasons never repeat an address, a password or a server's text.
 async function host_smtp(request, env) {
@@ -798,6 +1195,36 @@ async function host_crypto(request, env) {
   return '!the crypto call failed'
 }
 
+// Use the R2 binding of a Worker when it has one. If not, sign a request.
+async function host_r2(call, env) {
+  const own = env?.[call.binding]
+  const bucket = typeof own === 'object' ? own : env?.R2
+  if (typeof bucket?.get !== 'function') return host_sign(call.sign, env)
+  try {
+    if (call.action === 'put') {
+      const { body, contentType, extra } = call.sign.request
+      return await blastoRestStore(bucket, call.key, body, contentType ? [...extra, ['Content-Type', contentType]] : extra)
+    }
+    if (call.action === 'delete') {
+      await bucket.delete(call.key)
+      return '=OK'
+    }
+    const object = await bucket.get(call.key)
+    if (!object) return '!no object is saved under this key'
+    if (call.sign.request.bytes) {
+      const file = await blastoRestBase64(object.body)
+      return file === null ? '!the reply exceeds 16 MiB' : '=' + file
+    }
+    if (object.size > 1048576) {
+      await object.body?.cancel()
+      return '!the reply exceeds 1 MiB'
+    }
+    return '=' + (await object.text())
+  } catch {
+    return '!the R2 call failed'
+  }
+}
+
 // Talk to MySQL through a Hyperdrive binding, at its own address, or to a REST
 // gateway when that is set. A reply starts with "=" for text or "!" for a reason.
 // Reasons never repeat SQL, a value or a message from the database.
@@ -1306,7 +1733,7 @@ async function blastoConnect() {
 export function useConnect(connect) {
   blastoOwn = connect
 }
-const hosts = { smtp: host_smtp, http: host_http, crypto: host_crypto, mysql: host_mysql, json: host_json }
+const hosts = { rest: host_rest, sign: host_sign, smtp: host_smtp, http: host_http, crypto: host_crypto, r2: host_r2, mysql: host_mysql, json: host_json }
 const maxCalls = 20
 const maxVisitCalls = 1000 // For one visitor who stays for a while.
 const maxParts = 10000 // Parts of open replies, which are not new calls.

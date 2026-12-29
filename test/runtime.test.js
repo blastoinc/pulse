@@ -8,7 +8,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import "./adapter.js";
 
 const { memory, postgres, postgresSslMode, sqlite } = await import("../src/adapters/storage.ts");
-const { disk, s3 } = await import("../src/adapters/object-storage.ts");
+const { disk, r2, s3 } = await import("../src/adapters/object-storage.ts");
 const { connect } = await import("../generated/blasto/node.mjs");
 const { useConnect } = await import("../generated/blasto/host.mjs");
 const { smtp } = await import("../src/adapters/email.ts");
@@ -48,19 +48,48 @@ test("disk keys stay inside the root and S3 signs escaped paths", async t => {
   assert.deepEqual([...(await local.get("../example"))], [1, 2]);
   await local.delete("../example");
   assert.equal(await local.get("../example"), undefined);
-  const bucket = s3({ S3_ENDPOINT: "https://store.example", S3_ACCESS_KEY: "test",
-    S3_SECRET_KEY: "example", S3_BUCKET: "files" });
-  const methods = [];
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    assert.equal(url, "https://store.example/files/a/b%20c");
-    assert.match(init.headers.Authorization, /^AWS4-HMAC-SHA256 .*Signature=[a-f0-9]{64}$/);
-    methods.push(init.method);
-    return new Response(data);
+  // A private server may only offer plain http.
+  for (const origin of ["https://store.example", "http://storage:9000"]) {
+    const bucket = s3({ S3_ENDPOINT: origin + "/", S3_ACCESS_KEY: "test", S3_SECRET_KEY: "example", S3_BUCKET: "files" });
+    const saved = new Map(), methods = [];
+    t.mock.method(globalThis, "fetch", async (input, init) => {
+      const request = new Request(input, init), { method, url, headers } = request;
+      assert.equal(url, origin + "/files/a/b%20c");
+      assert.match(headers.get("Authorization"), /^AWS4-HMAC-SHA256 Credential=test\/\d{8}\/us-east-1\/s3\/aws4_request, .*Signature=[a-f0-9]{64}$/);
+      methods.push(method);
+      if (method === "PUT") saved.set(url, new Uint8Array(await request.arrayBuffer()));
+      if (method === "DELETE") return saved.delete(url), new Response(null, { status: 204 });
+      return saved.has(url) ? new Response(method === "GET" ? saved.get(url) : null)
+        : new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 });
+    });
+    const large = new Uint8Array(3 * 1024 * 1024 - 64).map((_, i) => i * 7);
+    for (const body of [data, new Uint8Array(), large]) {
+      await bucket.put("a/b c", body);
+      assert.ok(Buffer.from(body).equals(await bucket.get("a/b c")), body.length + " bytes");
+    }
+    await assert.rejects(bucket.put("a/b c", new Uint8Array(large.length + 1)), /too large/);
+    await bucket.delete("a/b c");
+    assert.equal(await bucket.get("a/b c"), undefined);
+    assert.deepEqual(methods, ["PUT", "GET", "PUT", "GET", "PUT", "GET", "DELETE", "GET"]);
+    await assert.rejects(bucket.get("a/../b"), /^Error: Object storage: /);
+  }
+  t.mock.method(globalThis, "fetch", async () => new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 }));
+  const refused = s3({ S3_ENDPOINT: "https://store.example", S3_ACCESS_KEY: "test", S3_SECRET_KEY: "example", S3_BUCKET: "files" });
+  await assert.rejects(refused.get("a"), error => /^Object storage: /.test(error.message) && !/example/.test(error.message));
+});
+
+test("R2 keeps files through its binding", async () => {
+  const saved = new Map();
+  const files = r2({
+    async get(key) { const body = saved.get(key); return body ? new Response(body) : null; },
+    async put(key, body) { saved.set(key, new Uint8Array(await new Response(body).arrayBuffer())); },
+    async delete(key) { saved.delete(key); },
   });
-  await bucket.put("a/b c", data);
-  assert.deepEqual(await bucket.get("a/b c"), data);
-  await bucket.delete("a/b c");
-  assert.deepEqual(methods, ["PUT", "GET", "DELETE"]);
+  await files.put("a/b c", new Uint8Array([0, 255, 1]));
+  assert.deepEqual([...saved.get("a/b c")], [0, 255, 1]);
+  assert.deepEqual([...await files.get("a/b c")], [0, 255, 1]);
+  await files.delete("a/b c");
+  assert.equal(await files.get("a/b c"), undefined);
 });
 
 test("SMTP sends through a private relay without signing in", async t => {
