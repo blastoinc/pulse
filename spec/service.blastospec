@@ -85,7 +85,7 @@
       "blasto/workspace.blasto": "Project access, list filters, shares, email settings, SSO origin binding and the setup checklist for src/app.ts."
     },
     "target": "wasm32-wasip1",
-    "compiler": "blastoinc/blasto at commit b3ffc729 or newer. Rules use blasto:http, blasto:crypto, blasto:mysql, blasto:sql, blasto:smtp, blasto:s3 and blasto:r2 features that are not in Blasto 0.8.0.",
+    "compiler": "blastoinc/blasto at commit 0d6d8374 or newer. Rules use blasto:http, blasto:crypto, blasto:mysql, blasto:sql, blasto:smtp, blasto:s3 and blasto:r2 features that are not in Blasto 0.8.0.",
     "artifact": "generated/blasto/program.wasm",
     "requests": "generated/blasto/host.mjs, written by the compiler, sends the requests of rules that use blasto:http, reaches the bindings of rules that use blasto:sql or blasto:r2 and opens the connections of rules that use blasto:mysql or blasto:smtp. generated/blasto/node.mjs opens those connections on Node.",
     "checksums": "scripts/build-blasto.mjs records SHA-256 hashes of every source, the generated host files and the WASI module in generated/blasto/SHA256SUMS.",
