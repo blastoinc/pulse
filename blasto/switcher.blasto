@@ -21,27 +21,18 @@ export function appIds(): string {
     return JSON.stringify(apps.all.map(app => app.id));
 }
 
-export function cloudOrigin(host: string, subdomain: string, signed: string): string {
-    const customer = host.stripSuffix(".pulse.blasto.dev");
-    const url = "https://" + customer + "." + subdomain + ".blasto.dev";
-    return subdomain !== "admin" && slug(customer) && signed === url ? url : "";
-}
-
 // The written addresses of each app in order of preference: the signed manifest,
 // the settings, then the sibling host on the same Blasto environment.
 // Localhost and other hosts fall back to the production sibling origins.
 export function appAddresses(a: Map<string, string>): string {
     const signed = packed(raw(a, "signed"));
     const env = packed(raw(a, "env"));
-    const host = text(packed(raw(a, "url")), "hostname");
-    const suffix = siblingEnv(host);
+    const suffix = siblingEnv(text(packed(raw(a, "url")), "hostname"));
     const all: string[] = [];
     const apps = blastoApps();
     for (const app of apps.all) {
         const setting = app.settings.find(name => text(env, name) !== "") ?? "";
-        const written = host.endsWith(".pulse.blasto.dev")
-            ? [cloudOrigin(host, app.subdomain, text(signed, app.id)), "", ""]
-            : [text(signed, app.id), text(env, setting), suffix === "" ? "" : "https://" + app.subdomain + suffix];
+        const written = [text(signed, app.id), text(env, setting), suffix === "" ? "" : "https://" + app.subdomain + suffix];
         all.push(pair(app.id, texts(written.filter(address => address !== ""))));
     }
     return object(all);

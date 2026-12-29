@@ -3,7 +3,7 @@
   "kind": "service",
   "service": "pulse",
   "repo": "blastoinc/pulse",
-  "revision": 2,
+  "revision": 3,
   "purpose": "Blasto Pulse finds software ideas worth building. It researches customer problems, scores opportunities, keeps worksheets and a memory for each person and company, and sends chosen ideas to Blasto Vibe. Blasto Inc runs it at https://pulse.blasto.dev, and customers can host it themselves.",
   "runtime": ["cloudflare-worker", "node"],
   "compatibility": {
@@ -217,7 +217,7 @@
     },
     {
       "id": "blasto/switcher.blasto",
-      "rule": "App names and settings, signed, configured and sibling addresses in order of preference, safe app origins, signed product filtering, the Admin link outside managed workspaces, the empty list for signed-out visitors and the FNV-1a revision for src/switcher.ts.",
+      "rule": "App names and settings, signed, configured and sibling addresses in order of preference, safe app origins, signed product filtering, the rule that always lists Admin, the empty list for signed-out visitors and the FNV-1a revision for src/switcher.ts.",
       "severity": "must"
     },
     {
@@ -322,17 +322,12 @@
     },
     {
       "id": "app-switcher-authorization",
-      "rule": "The unified top bar lists resolved apps in canonical order. A verified manifest restricts them to entitlements.products unless it includes *. Admin is not a licensed product, so it is listed when its address resolves outside Blasto Cloud. Destination apps enforce their own Access, and a listed link grants none. The runtime returns 402 LICENSE_SUSPENDED before serving suspended requests, except GET /repo-icons/{id}.svg and POST /api/auth/logout so the lock screen can show the header and sign out.",
-      "severity": "must"
-    },
-    {
-      "id": "app-switcher-managed",
-      "rule": "Blasto Cloud only shows signed HTTPS origins with the current customer label and the matching app host. Exclude Admin and other workspaces. Menus and keyboard shortcuts fall back to the current app and its own Core when the signed list is unavailable.",
+      "rule": "The unified top bar lists resolved apps in canonical order. A verified manifest restricts them to entitlements.products unless it includes *. Admin is not a licensed product, so it is always listed when its address resolves. Destination apps enforce their own Access, and a listed link grants none. The runtime returns 402 LICENSE_SUSPENDED before serving suspended requests, except GET /repo-icons/{id}.svg and POST /api/auth/logout so the lock screen can show the header and sign out.",
       "severity": "must"
     },
     {
       "id": "app-switcher-signed-out",
-      "rule": "Outside Blasto Cloud, the page gets an empty entitled_apps list. An empty list, a signed-out visitor, a 401 and a failed refresh without this account's list all show the full six apps from BlastoUI.getDefaultApps. *.dev.blasto.dev pages link only to development and every other host links to production. A failed refresh keeps this account's last list only when it holds two or more apps.",
+      "rule": "The page gets an empty entitled_apps list. An empty list, a signed-out visitor, a 401 and a failed refresh without this account's list all show the full six apps from BlastoUI.getDefaultApps. *.dev.blasto.dev pages link only to development and every other host links to production. A failed refresh keeps this account's last list only when it holds two or more apps.",
       "severity": "must"
     },
     {
