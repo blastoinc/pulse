@@ -87,6 +87,25 @@ test("disk keys stay inside the root and S3 signs escaped paths", async t => {
   // A link works like a password, so no error shows it.
   t.mock.method(globalThis, "fetch", async link => { throw new TypeError("cannot reach " + link); });
   await assert.rejects(refused.get("a"), error => error.message === "Object storage: the transfer failed" && !error.cause);
+  // A server that stops answering ends the transfer after 60 seconds, or later for a large file.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let waited = 0;
+  const stall = signal => new Promise((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason));
+    queueMicrotask(() => { while (!signal.aborted && waited < 1000) { t.mock.timers.tick(1000); waited++; } });
+  });
+  t.mock.method(globalThis, "fetch", (_, { signal }) => stall(signal));
+  await assert.rejects(refused.get("a"), /the transfer failed/);
+  assert.equal(waited, 60);
+  waited = 0;
+  await assert.rejects(refused.put("a", new Uint8Array(1_000_000)), /the transfer failed/);
+  assert.equal(waited, 70);
+  waited = 0;
+  t.mock.method(globalThis, "fetch", async (_, { signal }) =>
+    ({ status: 200, headers: new Headers({ "Content-Length": "2000000" }), arrayBuffer: () => stall(signal) }));
+  await assert.rejects(refused.get("a"), /the transfer failed/);
+  assert.equal(waited, 80);
+  t.mock.timers.reset();
 });
 
 test("R2 keeps files through its binding", async () => {

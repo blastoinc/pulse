@@ -69,13 +69,24 @@ export function s3(env: Record<string, string | undefined>): Objects {
   const send = async (key: string, body?: Uint8Array): Promise<Uint8Array | undefined> => {
     const { link } = await go("files.link", { key, save: body !== undefined }, object({ link: str }));
     let status: number, data: Uint8Array;
+    // A stalled server cannot hold a transfer open. Each part gets 60 seconds and 1 more for every 100 KB.
+    const stop = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const allow = (bytes: number) => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => stop.abort(), Math.min(60_000 + bytes / 100, 2 ** 31 - 1));
+    };
     try {
-      const response = await fetch(link, { method: body ? "PUT" : "GET", body: body?.slice(), redirect: "manual" });
+      allow(body?.length ?? 0);
+      const response = await fetch(link, { method: body ? "PUT" : "GET", body: body?.slice(), redirect: "manual", signal: stop.signal });
+      allow(Number(response.headers.get("Content-Length")) || 0);
       status = response.status;
       data = new Uint8Array(await response.arrayBuffer());
     } catch {
       // The original error can hold the link, which works like a password.
       throw Error("Object storage: the transfer failed");
+    } finally {
+      if (timer) clearTimeout(timer);
     }
     const reply = status === 200 ? "" : new TextDecoder().decode(data.subarray(0, 4096));
     if (await go("files.reply", { status, reply }, oneOf("done", "missing")) === "done") return data;
