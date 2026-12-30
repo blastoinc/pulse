@@ -11,7 +11,6 @@ import {
   type Body,
   type Config,
   type EmailNotice,
-  type LicenseStatus,
   type PublicCitation,
   type ResearchInput,
   type Settings,
@@ -72,13 +71,13 @@ async function reply(task: Promise<Response>): Promise<any> {
 }
 /** Text from a service, bounded so that any reply fits into one question to the rules. */
 const excerpt = (value: unknown) => typeof value === "string" ? value.slice(0, 1000) : undefined;
-let warnedInviteOverride = false;
 
 export class SignupError extends Failure {
   retryAfter?: string;
 }
-const signupError = object({ error: object({ status: errorStatus, code: str, retry: maybe(str) }) });
-function refuse({ error }: { error: { status: number; code: string; retry?: string } }): never {
+/** Why an account cannot be created. The code names the message in the catalogs. */
+export const refusal = object({ status: errorStatus, code: str, retry: maybe(str) });
+export function refuse(error: { status: number; code: string; retry?: string }): never {
   const failure = new SignupError(error.status, error.code);
   failure.retryAfter = error.retry;
   throw failure;
@@ -95,65 +94,11 @@ function researchEnvelope(body?: Body) {
   const { result, opportunities, ...envelope } = body;
   return pack(envelope);
 }
-const done = object({ done: yes });
-const pending = object({ request: object({ id: str, status: oneOf("pending") }) });
-
 export class Client {
   env: Config;
   outbox: EmailNotice[] = [];
   constructor(env: Config) {
     this.env = env;
-    if (env.BLASTO_INVITE_CODES?.trim() && !warnedInviteOverride) {
-      warnedInviteOverride = true;
-      console.warn("BLASTO_INVITE_CODES enables offline/CI override mode. Pulse skips Admin invite redemption.");
-    }
-  }
-  private admin(use: "signup" | "status") {
-    const { ADMIN_API_URL: api, BLASTO_ADMIN_URL: admin, ADMIN_URL: legacy } = this.env;
-    return ask("origin.admin", { use, api, admin, legacy }, str);
-  }
-  /** Post to Admin once. A redemption is never retried because each success consumes a use. */
-  private async signup(path: "invites/redeem" | "waitlist", payload: object, secret?: string) {
-    const headers = new Headers({ "Content-Type": "application/json" });
-    if (secret) headers.set("X-Blasto-Service-Secret", secret);
-    let status = 0;
-    let retry: string | null = null;
-    let body: any;
-    try {
-      const origin = endpoint(this.admin("signup"));
-      const response = await fetch(origin + "/api/v1/" + path, {
-        method: "POST",
-        redirect: "manual",
-        signal: AbortSignal.timeout(10000),
-        headers,
-        body: JSON.stringify(payload),
-      });
-      status = response.status;
-      retry = response.headers.get("Retry-After");
-      body = await response.json();
-    } catch (error) {
-      if (error instanceof RulesFailure) throw error;
-    }
-    return {
-      path, status, retry, body: pack(body), data: pack(body?.data), request: pack(body?.data?.request),
-    };
-  }
-  async redeem(input: unknown, email: string) {
-    const plan = ask("auth.invite", {
-      email, code: typeof input === "string" ? input.toUpperCase() : undefined,
-      override: this.env.BLASTO_INVITE_CODES?.toUpperCase(), secret: this.env.BLASTO_INVITE_SERVICE_SECRET,
-    }, either(done, either(signupError, object({ payload: mapOf(str), secret: str }))));
-    if ("error" in plan) refuse(plan);
-    if ("done" in plan) return;
-    const answer = await this.signup("invites/redeem", plan.payload, plan.secret);
-    const result = ask("client.signup", answer, either(done, signupError));
-    if ("error" in result) refuse(result);
-  }
-  async waitlist(b: Body, lang: Language) {
-    const form = ask("client.waitlist", { b: pack(b), lang }, mapOf(str));
-    const result = ask("client.signup", await this.signup("waitlist", form), either(pending, signupError));
-    if ("error" in result) refuse(result);
-    return result;
   }
   async askHelp(origin: string, token: string, request: HelpRequest) {
     const body = await reply(serviceRequest(origin, "/api/help/ask", token, request));
@@ -221,18 +166,9 @@ export class Client {
     }, nullable(str));
     return { sent: true, bundle, result, ...(open && { open }) };
   }
-  async license(created: number): Promise<LicenseStatus> {
-    if (this.env.licenseStatus) return this.env.licenseStatus();
-    const admin = this.admin("status");
-    const body = admin && await reply(serviceRequest(
-      admin, "/api/license/status?service=blasto-pulse", this.env.ADMIN_API_TOKEN));
-    return ask("client.license", {
-      local: !admin, created, now: Date.now(), license: pack(body?.license ?? body),
-    }, object({ source: oneOf("local", "admin", "unavailable"), status: str, expires_at: nullable(str) }));
-  }
   /** Tell the person who started a research run that it is ready. */
-  async notify(to: string, count: number, lang: Language) {
-    const { subject, text } = ask("client.notice", { count }, object({ subject: copy, text: copy }));
+  async notify(to: string, count: number, lang: Language, origin: string) {
+    const { subject, text } = ask("client.notice", { count, origin }, object({ subject: copy, text: copy }));
     await this.mail({ to, subject: render(lang, subject), text: render(lang, text) });
   }
   async mail(n: EmailNotice) {

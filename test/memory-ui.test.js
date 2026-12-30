@@ -15,7 +15,7 @@ const contains = text => `$("#memoryList")?.innerText.includes(${JSON.stringify(
 
 // Use PulseApp and its real session cookie, including for requests from the dialog.
 async function fixture(t) {
-  const app = new PulseApp(new KV(), { BLASTO_INVITE_CODES: "TEST" });
+  const app = new PulseApp(new KV(), { BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST" });
   async function account(action) {
     const response = await app.fetch(new Request(origin + "/api/auth/" + action, {
       method: "POST",

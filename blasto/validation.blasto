@@ -68,30 +68,6 @@ export function slug(label: string): boolean {
     return true;
 }
 
-export interface Access {
-    active: boolean;
-    sameTenant: boolean;
-    sharedLogin: boolean;
-    permissions: string[];
-    products: string[];
-    scopes: string[];
-}
-
-export function entitled(access: Access): string {
-    if (!access.active || !access.sameTenant) return "[]";
-    const apps = ["command-center", "core", "vibe", "pulse", "bots", "admin"];
-    const admin = access.sharedLogin && access.permissions.some(p =>
-        p === "admin:read" || p === "admin:operate" || p === "admin:admin");
-    return JSON.stringify(apps.filter(id => id === "admin" ? admin :
-        (access.products.includes("*") || access.products.includes(id)) &&
-        (access.scopes.includes("*") || access.scopes.includes(id))));
-}
-
-// Canonical unified top-bar order. Destination apps enforce their own Access.
-export function switcherApps(): string {
-    return JSON.stringify(["command-center", "core", "vibe", "pulse", "bots", "admin"]);
-}
-
 export function endsWith(value: string, suffix: string): boolean {
     if (value.length < suffix.length) return false;
     let i = 0;
@@ -102,19 +78,9 @@ export function endsWith(value: string, suffix: string): boolean {
     return true;
 }
 
-// True when the host looks like Blasto but is not a real hosted environment.
-export function lookalikeBlasto(host: string): boolean {
-    if (!host.includes("blasto.dev")) return false;
-    if (host === "dev.blasto.dev" || endsWith(host, ".dev.blasto.dev")) return false;
-    if (host === "blasto.dev" || endsWith(host, ".blasto.dev")) return false;
-    return true;
-}
-
-// Shared sibling suffix for hosted Blasto environments. Check .dev first.
-// Localhost and other non-Blasto hosts default to production siblings.
+// The suffix that sibling apps share on a hosted Blasto environment. Check .dev first.
+// Every other host, including localhost, names its apps in settings and never falls back to Blasto's own.
 export function siblingEnv(host: string): string {
     if (host === "dev.blasto.dev" || endsWith(host, ".dev.blasto.dev")) return ".dev.blasto.dev";
-    if (host === "blasto.dev" || endsWith(host, ".blasto.dev")) return ".blasto.dev";
-    if (host === "" || lookalikeBlasto(host)) return "";
-    return ".blasto.dev";
+    return host === "blasto.dev" || endsWith(host, ".blasto.dev") ? ".blasto.dev" : "";
 }

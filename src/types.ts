@@ -2,17 +2,12 @@ import { maybe, num, oneOf, recordOf, str } from "./blasto-runtime.ts";
 import type { Language } from "./i18n/languages.ts";
 
 export interface Config {
-  ADMIN_PUBLIC_URL?: string;
   COMMAND_CENTER_URL?: string;
   PULSE_URL?: string;
   BOTS_URL?: string;
-  verifiedManifest?: () => import("./licensing.ts").Manifest | undefined;
-  ADMIN_API_URL?: string;
-  BLASTO_ADMIN_URL?: string;
-  /** @deprecated Use ADMIN_API_URL for license status checks. */
-  ADMIN_URL?: string;
-  ADMIN_API_TOKEN?: string;
-  BLASTO_INVITE_SERVICE_SECRET?: string;
+  /** The operator's own code for creating the first owner. Local mode on this computer needs none. */
+  BLASTO_SETUP_CODE?: string;
+  /** Comma-separated codes that let more people register. Registration is closed without them. */
   BLASTO_INVITE_CODES?: string;
   CORE_URL?: string;
   CORE_API_TOKEN?: string;
@@ -34,8 +29,6 @@ export interface Config {
   /** Set to "true" to fail closed even when the Turnstile keys are missing. */
   TURNSTILE_REQUIRED?: string;
   STORAGE_BACKEND?: string;
-  licenseStatus?: () => LicenseStatus;
-  beforeResearchCommit?: (request: Request) => Promise<Response | undefined>;
   MAIL?: (mail: EmailNotice & { from?: string }) => Promise<void>;
   objects?: import("./adapters/object-storage.ts").Objects;
   EMAIL_FROM?: string;
@@ -43,11 +36,6 @@ export interface Config {
 export interface Env extends Config {
   PULSE: DurableObjectNamespace;
   EMAIL?: SendEmail;
-  ADMIN?: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> };
-  BLASTO_LICENSE_KEY?: string;
-  LICENSE_TENANT_ID?: string;
-  LICENSE_ED25519_PUBLIC_KEY?: string;
-  LICENSE_OFFLINE_GRACE_HOURS?: string;
   R2_BUCKET?: R2Bucket;
   DB?: D1Database;
   HYPERDRIVE?: Hyperdrive;
@@ -183,11 +171,6 @@ export interface ProjectShare {
   project_id: string;
   email: string;
   role: "viewer" | "editor";
-}
-export interface LicenseStatus {
-  status: string;
-  expires_at: string | null;
-  source: "local" | "admin" | "unavailable";
 }
 export interface VibeHandoffBundle {
   api_version: "1";

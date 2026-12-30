@@ -9,7 +9,7 @@ const { translate } = await import("../src/i18n/catalog.ts");
 const base = "https://pulse.example.org";
 const account = { email: "owner@example.org", password: "long-enough-password", invite_code: "TEST" };
 function fixture(env = {}) {
-  const db = new KV(), app = new PulseApp(db, { BLASTO_INVITE_CODES: "TEST", ...env });
+  const db = new KV(), app = new PulseApp(db, { BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST", ...env });
   const call = async (method, path, { token, data, headers } = {}, status = 200) => {
     const response = await app.fetch(new Request(base + "/api/" + path, {
       method,

@@ -17,8 +17,8 @@
   // Shared sign-in with Blasto Core. Add CORE_SSO_URL and CORE_SSO_CLIENT_ID to vars and set the
   // CORE_SSO_CLIENT_SECRET secret. The service binding is optional. Use the name of your Core Worker:
   // ,"services": [{ "binding": "CORE", "service": "<core-worker>" }]
-  // Same-account license check-in through the Admin Worker:
-  // ,"services": [{ "binding": "ADMIN", "service": "blasto-admin" }]
+  // Set the BLASTO_SETUP_CODE secret before you create the owner account. BLASTO_INVITE_CODES is optional and
+  // opens registration for people with one of its codes.
   // Run "npm run setup" to choose a database. It writes one of these sets of values.
   // Hyperdrive with MySQL (recommended). Also set main to src/hyperdrive.ts:
   // ,"vars": { "STORAGE_BACKEND": "hyperdrive" }

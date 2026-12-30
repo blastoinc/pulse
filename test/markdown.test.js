@@ -105,7 +105,7 @@ test("renderMarkdown keeps escaped pipes and list levels", () => {
 
 test("Help chat renders assistant Markdown and keeps user messages plain", async () => {
   const db = new KV();
-  const app = new PulseApp(db, { BLASTO_INVITE_CODES: "TEST" });
+  const app = new PulseApp(db, { BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST" });
   const setup = await app.fetch(new Request("https://pulse.blasto.dev/api/auth/setup", {
     method: "POST",
     headers: { "content-type": "application/json" },

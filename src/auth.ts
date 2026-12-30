@@ -1,5 +1,5 @@
-import { ask, bool, copy, either, maybe, num, object, oneOf, pack, str, yes } from "./blasto-runtime.ts";
-import { sessionCookie } from "./local.ts";
+import { ask, bool, copy, either, maybe, num, object, oneOf, pack, str, urlFacts, yes } from "./blasto-runtime.ts";
+import { homeOrigin, sessionCookie } from "./local.ts";
 import {
   acceptBearer,
   coreOrigin,
@@ -20,7 +20,7 @@ import {
 } from "./types.ts";
 import { render } from "./i18n/catalog.ts";
 import type { Language } from "./i18n/languages.ts";
-import type { Client } from "./core_client.ts";
+import { refusal, refuse, type Client } from "./core_client.ts";
 const encode = (s: string) => new TextEncoder().encode(s);
 async function derive(password: string, salt: string) {
   const key = await crypto.subtle.importKey(
@@ -63,12 +63,17 @@ const start = either(
   object({ step: oneOf("sso.logout", "sso.login", "logout") }),
   either(object({ step: oneOf("reset"), token: str }), object({ step: oneOf("forgot", "login", "create"), email: str })),
 );
+const reset = either(object({ unset: yes }), object({ record: session, subject: copy, text: copy }));
+/** Wrong codes in the current minute. They are kept in memory only, without addresses. */
+interface Guesses { wrong: number; until: number }
+const admitted = either(object({ done: yes }), object({ error: refusal, wrong: maybe(num), until: maybe(num) }));
 // A Request never changes its credentials, so read and hash them once.
 const keys = new WeakMap<Request, Promise<string>>();
 
 export class Auth {
   db: SyncKvStorage;
   client: Client;
+  private guesses: Record<string, Guesses> = {};
   constructor(db: SyncKvStorage, client: Client) {
     this.db = db;
     this.client = client;
@@ -109,6 +114,20 @@ export class Auth {
     if (plan === "validate" && !await validateSession(this.db, key, env)) return;
     if (plan === "bearer" && !await acceptBearer(this.db, key, Auth.token(req), env)) return;
     return Auth.lookup(this.db, req, true);
+  }
+  /** Check the setup code or invite code of a new account, and count wrong guesses. */
+  private admit(action: string, b: Body, req: Request) {
+    const env = this.client.env;
+    const answer = ask("auth.admit", {
+      action, owned: !!this.db.get("owner"), local: env.BLASTO_LOCAL_MODE, url: urlFacts(req.url),
+      setup_code: env.BLASTO_SETUP_CODE, invite_codes: env.BLASTO_INVITE_CODES,
+      code: (action === "setup" && b.setup_code) || b.invite_code || b.inviteCode,
+      now: Date.now(), ...this.guesses[action],
+    }, admitted);
+    if ("done" in answer) return;
+    const { wrong, until } = answer;
+    if (wrong !== undefined && until !== undefined) this.guesses[action] = { wrong, until };
+    refuse(answer.error);
   }
   async action(action: string, b: Body, req: Request, lang: Language) {
     const env = this.client.env, db = this.db;
@@ -156,9 +175,14 @@ export class Auth {
         const user = db.get<User>(account);
         if (user) {
           const token = id() + id();
-          const { record, subject, text } = ask("auth.forgot", {
-            email, token, now: Date.now(), revision: user.revision,
-          }, object({ record: session, subject: copy, text: copy }));
+          const letter = ask("auth.forgot", {
+            email, token, now: Date.now(), revision: user.revision, origin: homeOrigin(req, env),
+          }, reset);
+          if ("unset" in letter) {
+            console.error("Set PULSE_URL to the address of Pulse to send password reset links");
+            return { ok: true };
+          }
+          const { record, subject, text } = letter;
           db.put<Session>("reset:" + (await digest(token)), record);
           const language = user.preferred_language ?? lang;
           await this.client
@@ -176,13 +200,13 @@ export class Auth {
       // The account may have changed while the hash was derived.
       ask("auth.login", { hash, user: pack(user), current: db.get<User>(account)?.revision }, yes);
     } else {
+      this.admit(action, b, req);
       const salt = id(),
         hash = await derive(password, salt);
       const checkAvailable = () => ask("auth.available", {
         action, owned: !!db.get("owner"), taken: !!db.get(account),
       }, yes);
-      checkAvailable();
-      await this.client.redeem(b.invite_code ?? b.inviteCode, email);
+      // Someone else may have set up Pulse while the hash was derived.
       // Everything from here to the last write is synchronous.
       checkAvailable();
       const created = ask("auth.account", {

@@ -9,7 +9,7 @@ const research = { industry: "Healthcare", persona: "Manager", workflow: "Referr
 const context = "context/system";
 const runs = "research/runs";
 async function fixture(env = {}) {
-  const db = new KV(), app = new PulseApp(db, { BLASTO_INVITE_CODES: "TEST", ...env });
+  const db = new KV(), app = new PulseApp(db, { BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST", ...env });
   const token = async (email, action) => {
     const response = await app.fetch(new Request(origin + "/api/auth/" + action, {
       method: "POST", body: JSON.stringify({ invite_code: "TEST", email, password: "local test password" }),

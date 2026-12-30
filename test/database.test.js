@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { generateKeyPairSync, sign } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import ts from "typescript";
 import { runPage } from "./adapter.js";
@@ -87,28 +86,9 @@ test("MySQL connections verify TLS by default and reject other databases", () =>
   assert.throws(() => hyperdrive({ connectionString: "postgresql://localhost/pulse" }), StorageFailure);
 });
 
-function licensed(t) {
-  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  const iso = time => new Date(time).toISOString();
-  t.mock.method(globalThis, "fetch", async () => {
-    const now = Date.now();
-    const payload = Buffer.from(JSON.stringify({
-      license_id: "id", tenant_id: "tenant", entitlements: { products: ["pulse"] }, offlineGraceHours: 72,
-      issuedAt: iso(now), nextCheckInAt: iso(now + 3600000), expires_at: null, access: "active", state: "active",
-    })).toString("base64url");
-    return Response.json({
-      signed: payload + "." + sign(null, Buffer.from(payload), privateKey).toString("base64url"),
-    });
-  });
-  return {
-    LICENSE_ED25519_PUBLIC_KEY: publicKey.export({ format: "der", type: "spki" }).toString("base64url"),
-    BLASTO_LICENSE_KEY: "example", BLASTO_INVITE_CODES: "TEST", STORAGE_BACKEND: "d1",
-  };
-}
-
 test("hosted requests are stored before responding and recover from conflicts and outages", async t => {
   t.mock.method(console, "error", () => {});
-  const env = licensed(t), db = fakeD1();
+  const env = { BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST", STORAGE_BACKEND: "d1" }, db = fakeD1();
   const open = () => remote(d1(db));
   const caller = serve => async (path, { token, body, method = body ? "POST" : "GET", lang = "en" } = {}) => {
     const response = await serve(new Request("https://pulse.example.org" + path, {

@@ -27,7 +27,7 @@ function client(app, token) {
 }
 
 async function fixture() {
-  const db = new KV(), env = { BLASTO_INVITE_CODES: "TEST" };
+  const db = new KV(), env = { BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST" };
   const app = new PulseApp(db, env);
   async function account(role, fields) {
     const email = role + "@example.org";
@@ -543,7 +543,7 @@ test("the review and the memories it saves change together or not at all", async
     return remove.call(this, key);
   };
   console.error = () => {};
-  const app = new PulseApp(db, { BLASTO_INVITE_CODES: "TEST" });
+  const app = new PulseApp(db, { BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST" });
   const failed = await app.fetch(new Request(base + "context/system" + commit, {
     method: "POST", headers: { Authorization: "Bearer " + token }, body: JSON.stringify(body),
   })).catch(() => ({ ok: false }));

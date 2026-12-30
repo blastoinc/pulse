@@ -99,7 +99,7 @@ export function checklist(a: Map<string, string>): string {
     const settings = packed(raw(a, "settings"));
     return object([pair("owner", flag(!nullish(raw(a, "owner")))), pair("core", flag(text(settings, "core_url") !== "")),
         pair("vibe", flag(text(settings, "vibe_url") !== "")), pair("email", raw(a, "mail")),
-        pair("license", flag(["trial", "active"].includes(text(a, "license"))))]);
+        pair("license", "true")]);
 }
 
 export function helpLanguage(a: Map<string, string>): string {

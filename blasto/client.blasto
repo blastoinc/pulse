@@ -1,47 +1,8 @@
 import {
-    clock, copy, copyWith, either, failed, fault, firstFault, isText, members, merge, object, packed, pair, quote, raw, text, textOf, whole, yes
+    copy, copyWith, either, failed, fault, members, merge, object, packed, pair, quote, raw, text, textOf, whole, yes
 } from "./json.blasto";
-import { address, signupError } from "./auth.blasto";
 import { mailSender } from "./mail.blasto";
-import { clean, digits, iso, oneLine, required, value } from "./text.blasto";
-import { locale } from "./validation.blasto";
-
-export function waitlistForm(a: Map<string, string>): string {
-    const b = packed(raw(a, "b"));
-    const fields = [required(raw(b, "name")), address(raw(b, "email")), value(raw(b, "company"), ""), value(raw(b, "use_case"), "")];
-    const source = value(raw(b, "source"), "");
-    const wrong = firstFault(fields);
-    if (wrong !== "") return wrong;
-    if (failed(source)) return source;
-    const language = locale(text(b, "language"));
-    return object([pair("name", fields[0]), pair("email", fields[1]), pair("company", fields[2]), pair("use_case", fields[3]),
-        pair("language", language === "" ? raw(a, "lang") : quote(language)),
-        pair("source", source === "\"\"" ? quote("pulse") : source)]);
-}
-
-// Admin answers for invitations and the waitlist. Unexpected answers count as unavailable.
-export function signupReply(a: Map<string, string>): string {
-    const invite = text(a, "path") === "invites/redeem";
-    const status = whole(a, "status");
-    const body = packed(raw(a, "body"));
-    const unavailable = invite ? signupError(503, "INVITE_SERVICE_UNAVAILABLE", "") : fault(503, "signupUnavailable");
-    if (status === 429) return signupError(429, "RATE_LIMITED", digits(text(a, "retry")) ? text(a, "retry") : "");
-    if (status === 200 && raw(body, "ok") === "true") {
-        const data = packed(raw(a, "data"));
-        if (invite) return raw(data, "redeemed") === "true" ? `{"done":true}` : unavailable;
-        const request = packed(raw(a, "request"));
-        if (text(request, "id") === "" || text(request, "status") !== "pending") return unavailable;
-        return object([pair("request", object([pair("id", raw(request, "id")), pair("status", quote("pending"))]))]);
-    }
-    const code = text(body, "error");
-    const expected: i64 = match (code) {
-        "INVITE_REQUIRED" => 400,
-        "INVITE_INVALID" => 404,
-        "INVITE_REVOKED" | "INVITE_EXPIRED" | "INVITE_EXHAUSTED" => 410,
-        _ => 0
-    };
-    return invite && expected > 0 && expected === status ? signupError(status, code, "") : unavailable;
-}
+import { clean, oneLine, value } from "./text.blasto";
 
 // A Core help answer, or null to use the local excerpts.
 export function helpReply(a: Map<string, string>): string {
@@ -95,20 +56,6 @@ export function researchCall(a: Map<string, string>): string {
         pair("model", raw(data, "model")), pair("input", merge(data, extra)), pair("public_evidence", evidence)]);
 }
 
-export function licenseView(a: Map<string, string>): string {
-    if (yes(a, "local")) {
-        const end = whole(a, "created") + 14 * 86400000;
-        return object([pair("source", quote("local")), pair("status", quote(end > clock(a) ? "trial" : "expired")),
-            pair("expires_at", quote(iso(end)))]);
-    }
-    const license = packed(raw(a, "license"));
-    const expires = value(either(raw(license, "expires_at"), "\"\""), "");
-    if (!isText(raw(license, "status")) || failed(expires))
-        return `{"source":"unavailable","status":"unknown","expires_at":null}`;
-    return object([pair("source", quote("admin")), pair("status", raw(license, "status")),
-        pair("expires_at", expires === "\"\"" ? "null" : expires)]);
-}
-
 export function mailText(a: Map<string, string>): string {
     const from = mailSender(text(a, "from"));
     const lines = ["From: Blasto Pulse <" + from + ">", "To: " + text(a, "to"), "Subject: " + text(a, "subject"),
@@ -134,16 +81,14 @@ export function vibeReply(a: Map<string, string>): string {
 
 export function clientOps(op: string, a: Map<string, string>): string {
     return match (op) {
-        "client.waitlist" => waitlistForm(a),
-        "client.signup" => signupReply(a),
         "client.help" => helpReply(a),
         "client.research" => researchReply(a),
         "client.task" => researchCall(a),
-        "client.license" => licenseView(a),
         "client.mail" => mailText(a),
         "client.vibe" => vibeReply(a),
         "client.notice" => object([pair("subject", copy("readySubject")),
-            pair("text", copyWith("readyBody", [pair("count", raw(a, "count"))]))]),
+            pair("text", text(a, "origin") === "" ? copyWith("readyBodyPlain", [pair("count", raw(a, "count"))])
+                : copyWith("readyBody", [pair("count", raw(a, "count")), pair("url", quote(text(a, "origin") + "/"))]))]),
         _ => ""
     };
 }

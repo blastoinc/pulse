@@ -14,11 +14,11 @@ The authenticated reader and assistant use src/help.ts and the frozen doc.* entr
 
 ## Deployment
 
-Keep both src/index.ts and src/server.ts behind src/runtime.ts before PulseApp construction. Gate any future scheduled work with the same signed authorization. Local mode changes only loopback transport behavior. Keep host imports isolated, preserve the synchronous storage contract and ship minified bundles without maps. See docs/self-hosting.md and test/runtime.test.js.
+Keep both src/index.ts and src/server.ts behind src/runtime.ts before PulseApp construction. Local mode changes only loopback transport behavior. Keep host imports isolated, preserve the synchronous storage contract and ship minified bundles without maps. See docs/self-hosting.md and test/runtime.test.js.
 
 ## Compiled-only distribution
 
-Ship customers only compiled, minified bundles through the Docker image and Cloudflare Worker. Never include src/, TypeScript files or source maps. Copy only pulse.mjs from the build stage into the Docker runtime stage. Keep minify true and upload_source_maps false in wrangler.jsonc and deploy with --minify. CI enforces this with scripts/verify-compiled.mjs. Update the check and distribution in spec/service.blastospec together with any packaging change.
+Publish the Docker image to ghcr.io/blastoinc/pulse only with .github/workflows/release-image.yml, started by hand. Ship customers only compiled, minified bundles through the Docker image and Cloudflare Worker. Never include src/, TypeScript files or source maps. Copy only pulse.mjs from the build stage into the Docker runtime stage. Keep minify true and upload_source_maps false in wrangler.jsonc and deploy with --minify. CI enforces this with scripts/verify-compiled.mjs. Update the check and distribution in spec/service.blastospec together with any packaging change.
 
 ## Database
 
@@ -28,11 +28,13 @@ Offer D1 and Hyperdrive with MySQL at setup and recommend Hyperdrive with MySQL.
 
 Read spec/service.blastospec and the Core v1 Trust and Guardrails contract before changing blasto/trust.blasto or src/trust.ts. Keep Pulse API 1 separate from Core discovery and v1 envelopes. Preserve the per-account Core connection, explicit bot mapping and exact task scope verification. Keep credentials out of URLs, exports, snapshots and browser storage. Test with mocked Core responses including partial capabilities, failures and redacted data.
 
-## Signup and waitlist
+## Free, without tracking
 
-Auth checks account availability before and after Admin redemption. Keep the final check and account writes synchronous. Never retry redemption automatically because each success consumes a use. Keep signup calls separate from authenticated license requests. Forward only public waitlist fields and return only the pending request ID and status. Maintain both v1 waitlist paths and capability flags in spec/service.blastospec.
+Blasto Pulse is free. Never add a license check, a trial, a plan, a payment lock, usage tracking or a request to a server that Blasto runs. GET /api/license/status keeps its constant answer for older apps. Ignore old license and Admin settings, and never read or delete the stored `_pulse_license` record.
 
-Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Admin. Send it only to Admin redemption in `X-Blasto-Service-Secret` with manual redirects and no browser headers. Never expose it to clients or commit it. Without the secret or the local/CI override, setup and registration return 503 `INVITE_SERVICE_UNAVAILABLE`. Login and recovery remain available.
+## Accounts
+
+Setup needs BLASTO_SETUP_CODE except in local mode on a loopback address. Registration stays closed until BLASTO_INVITE_CODES lists codes. admitAccount in blasto/auth.blasto decides both. src/auth.ts runs it before the password work, checks account availability again before writing and keeps that check and the writes synchronous. Compare codes in full, never log or store them, and keep the count of wrong codes in memory without addresses. Always send `invite_codes` and `setup_code_required` as booleans, because Pulse mobile shows Register when `invite_codes` is missing. Existing accounts sign in and reset passwords without a code. Both waitlist paths answer 410 WAITLIST_CLOSED and read nothing.
 
 ## Shared sign-in with Blasto Core
 
@@ -40,8 +42,8 @@ Keep the Core OpenID Connect rules in blasto/sso.blasto and their I/O in src/cor
 
 ## Language Requirement (Blasto Only)
 
-All Cloudflare Worker business logic in this repository must stay written in the **Blasto programming language**: `blasto/*.blasto`, compiled to `generated/blasto/program.wasm`. This covers routing, sign-in and session rules, Core token claims, licensing and grace periods, research scoring and planning, Trust and Guardrails, bot checks, request and response shapes, error codes and security headers. Never move or rewrite these rules into TypeScript or JavaScript, and write new rules in Blasto.
+All Cloudflare Worker business logic in this repository must stay written in the **Blasto programming language**: `blasto/*.blasto`, compiled to `generated/blasto/program.wasm`. This covers routing, sign-in and session rules, Core token claims, account codes, research scoring and planning, Trust and Guardrails, bot checks, request and response shapes, error codes and security headers. Never move or rewrite these rules into TypeScript or JavaScript, and write new rules in Blasto.
 
-TypeScript and JavaScript are limited to thin host shims (WebCrypto, `fetch`, URL and date parsing, Unicode case folding, storage adapters and migrations), UI templates, locale catalogs, the WASI bridge in `src/blasto-runtime.ts` and build or test tooling. Call rules through `ask` with an exact answer shape. A trap, invalid JSON or unexpected answer must refuse the request: 503 for app routes and 402 for license checks. Never add a fallback that allows it.
+TypeScript and JavaScript are limited to thin host shims (WebCrypto, `fetch`, URL and date parsing, Unicode case folding, storage adapters and migrations), UI templates, locale catalogs, the WASI bridge in `src/blasto-runtime.ts` and build or test tooling. Call rules through `ask` with an exact answer shape. A trap, invalid JSON or unexpected answer must refuse the request with 503. Never add a fallback that allows it.
 
 After changing a rule, run `npm run build:blasto` and `npm run test:blasto`, commit every changed file in `generated/blasto/` with the source, and keep the rules named after `blasto` in `spec/service.blastospec` current. `test/rules.test.js` covers the fail-closed behavior.

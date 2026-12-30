@@ -16,16 +16,17 @@ export const quickJumpStyle = String.raw`
 #quickJump .empty { text-align:center; padding:16px; color:var(--blasto-muted) }
 `;
 
-/** Shared by the app and license pages. Without a list from the server, shows every app for this environment. */
-export const switcherList = String.raw`(found) =>
-        (found?.length ? found : BlastoUI.getDefaultApps()).map((app) => {
-          const key = "switcher_desc_" + app.id.replace("-", "_");
-          return { ...app, description: t(key) };
-        })`;
-
 export const switcherUI = String.raw`
 const switcher = (() => {
-  const listApps = ${switcherList};
+  // Without a list from the server, only the hosted Blasto environments know where the other apps are.
+  // Everywhere else Pulse lists itself, and the kit hides a menu with one app.
+  const listApps = (found) => (found?.length ? found
+    : /(^|\.)blasto\.dev$/.test(location.hostname) ? BlastoUI.getDefaultApps({ includeAdmin: false })
+    : [{ id: "pulse", name: "Blasto Pulse", icon_key: "pulse", web_url: location.origin }])
+    .map((app) => {
+      const key = "switcher_desc_" + app.id.replace("-", "_");
+      return { ...app, description: t(key) };
+    });
   const dialog = $("#quickJump"), input = $("#quickJump input"), list = $("#quickJump [role=listbox]"), count = $("#quickJump [aria-live]");
   let accountId, state = initialSwitcher, generation = 0, last = 0, kit, matches = [], selected = 0;
   const apps = () => listApps(state?.entitled_apps);
@@ -43,11 +44,6 @@ const switcher = (() => {
     try {
       const response = await fetch("/api/app-switcher", { headers: { "X-Pulse-User": accountId } });
       if (request !== generation) return;
-      if (response.status === 402) {
-        reset();
-        location.reload();
-        return;
-      }
       if (!response.ok) {
         if (response.status >= 500) throw Error();
         return reset();
@@ -134,7 +130,6 @@ const switcher = (() => {
   render();
   globalThis.addEventListener?.("focus", () => refresh());
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
-  globalThis.addEventListener?.("entitlements-changed", () => refresh(true));
   return { reset, render };
 })();
 `;

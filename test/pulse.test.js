@@ -33,7 +33,7 @@ const manual = {
 };
 function fixture(env = {}) {
   const db = new KV(),
-    app = new PulseApp(db, { BLASTO_INVITE_CODES: "TEST", ...env });
+    app = new PulseApp(db, { BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST", ...env });
   async function call(
     path,
     data,
@@ -533,45 +533,29 @@ test("a Vibe that cannot be reached is named in both languages", async t => {
 test("license, walkthrough and settings", async () => {
   const { call, setup } = fixture({ CORE_URL: "https://core.blasto.dev" }),
     token = await setup();
-  assert.equal(
-    (await call("license/status", null, token)).license.status,
-    "trial",
-  );
+  const status = await call("license/status", null, token);
+  delete status.cookie;
+  assert.deepEqual(status, {
+    ok: true, api_version: "1", mode: "free", valid: true, status: "active", plan: "community",
+    is_comped: false, is_trial: false, trial_days_remaining: null, expires_at: null,
+    entitlements: { products: ["*"] }, grace_until: null,
+    license: { source: "local", status: "active", expires_at: null },
+  });
   await call("settings", { core_url: "javascript:bad" }, token, 200, "PATCH");
   assert.equal(
     (await call("settings", null, token)).settings.core_url,
     "https://core.blasto.dev",
   );
   assert.equal("external_sources" in (await call("settings", null, token)).settings, false);
-  assert.deepEqual((await call("setup/walkthrough", null, token)).checklist, {
+  const walkthrough = await call("setup/walkthrough", null, token);
+  assert.deepEqual(walkthrough.license, status.license);
+  assert.deepEqual(walkthrough.checklist, {
     owner: true,
     core: true,
     vibe: false,
     email: false,
     license: true,
   });
-});
-
-test("license status prefers ADMIN_API_URL and accepts both legacy origins", async (t) => {
-  const fetch = t.mock.method(globalThis, "fetch", async () =>
-    Response.json({ status: "active" }),
-  );
-  const ADMIN_API_URL = "https://admin.example.org";
-  const BLASTO_ADMIN_URL = "https://blasto.example.org";
-  const ADMIN_URL = "https://legacy.example.org";
-  for (const [env, origin] of [
-    [{ ADMIN_API_URL, BLASTO_ADMIN_URL, ADMIN_URL }, ADMIN_API_URL],
-    [{ BLASTO_ADMIN_URL, ADMIN_URL }, BLASTO_ADMIN_URL],
-    [{ ADMIN_URL }, ADMIN_URL],
-  ]) {
-    const { call, setup } = fixture({ ...env, ADMIN_API_TOKEN: "fixture-token" });
-    const { license } = await call("license/status", null, await setup());
-    assert.equal(license.source, "admin");
-    assert.equal(license.status, "active");
-    const [url, init] = fetch.mock.calls.at(-1).arguments;
-    assert.equal(url, origin + "/api/license/status?service=blasto-pulse");
-    assert.equal(init.headers.Authorization, "Bearer fixture-token");
-  }
 });
 
 test("embedded UI renders Discover and Opportunities and creates a worksheet", async () => {
@@ -647,8 +631,6 @@ test("embedded UI renders Discover and Opportunities and creates a worksheet", a
   assert.match(elements["#opportunity"].innerHTML, /Days 1/);
   await context.page(2);
   assert.match(elements.main.innerHTML, /The setup checklist is in Blasto Core/);
-  const { formatDateTime } = await import("../src/i18n/datetime.ts");
-  const { license } = await call("license/status", null, token);
   for (const dark of [true, false]) {
     context.BlastoUI.setPreference(dark ? "dark" : "light");
     for (const lang of ["es", "en"]) {
@@ -663,18 +645,15 @@ test("embedded UI renders Discover and Opportunities and creates a worksheet", a
         (await call("settings", null, token)).settings.preferred_language,
         lang,
       );
-      assert.ok(
-        elements.main.innerHTML.includes(
-          formatDateTime(license.expires_at, lang),
-        ),
-      );
+      assert.match(elements.main.innerHTML, /https:\/\/github\.com\/blastoinc\/bugs"/);
+      assert.match(elements.main.innerHTML, /https:\/\/github\.com\/blastoinc\/pulse\/releases"/);
       assert.match(
         elements.main.innerHTML,
         lang === "es" ? /La lista de configuración está en Blasto Core/ : /The setup checklist is in Blasto Core/,
       );
       assert.match(
         elements.main.innerHTML,
-        lang === "es" ? /Las licencias se administran en Blasto Admin/ : /Manage licenses in Blasto Admin/,
+        lang === "es" ? /Blasto Pulse es gratis/ : /Blasto Pulse is free/,
       );
       await context.page(0);
       assert.match(
@@ -739,14 +718,13 @@ test("embedded UI renders Discover and Opportunities and creates a worksheet", a
     guest.BlastoUI.setPreference(dark ? "dark" : "light");
     for (const language of ["en", "es"]) {
       await elements["#language"].onchange({ target: { value: language } });
-      for (const mode of ["setup", "register"]) {
-        guest.auth(mode);
-        assert.match(elements.main.innerHTML, /name="invite_code"[^>]*required/);
-        assert.match(elements.main.innerHTML, /id="waitlist"/);
-        assert.match(elements.main.innerHTML, language === "es" ? /Código de invitación/ : /Invite code/);
-      }
+      guest.auth("register");
+      assert.match(elements.main.innerHTML, /name="invite_code"[^>]*required/);
+      assert.match(elements.main.innerHTML, language === "es" ? /Código de invitación/ : /Invite code/);
+      assert.doesNotMatch(elements.main.innerHTML, /setup_code|waitlist/);
       guest.auth("login");
-      assert.doesNotMatch(elements.main.innerHTML, /invite_code|waitlist/);
+      assert.match(elements.main.innerHTML, /data-key="register"/);
+      assert.doesNotMatch(elements.main.innerHTML, /invite_code|setup_code|waitlist/);
     }
   }
 });
@@ -1186,114 +1164,220 @@ test("cap errors retain current windows and discard upstream messages", async (t
   assert.ok(!JSON.stringify(result).includes(personal));
 });
 
-test("setup and registration require invites, login does not", async () => {
-  const { call } = fixture({ BLASTO_INVITE_CODES: "FIRST, SECOND" });
-  const { capabilities } = await call("capabilities");
-  assert.equal(capabilities.invite_only_signup, true);
-  assert.equal(capabilities.waitlist_enabled, true);
-  for (const [path, account, invite] of [
-    ["auth/setup", owner, { invite_code: " first " }],
-    ["auth/register", other, { inviteCode: "SECOND" }],
-  ]) {
-    assert.equal((await call(path, account, null, 400)).error, "INVITE_REQUIRED");
-    assert.equal((await call(path, { ...account, invite_code: "BAD" }, null, 404)).error, "INVITE_INVALID");
-    assert.ok((await call(path, { ...account, ...invite })).token);
-    assert.ok((await call("auth/login", account)).token);
+const accountRequest = (path, data, base = "https://pulse.blasto.dev") =>
+  new Request(base + "/api/auth/" + path, { method: "POST", body: JSON.stringify(data) });
+
+test("setup needs the operator's code outside local mode", async () => {
+  for (const env of [{ BLASTO_SETUP_CODE: undefined }, { BLASTO_SETUP_CODE: "  " }]) {
+    const { app, call, db } = fixture(env);
+    assert.equal((await call("capabilities")).capabilities.setup_code_required, true);
+    const response = await app.fetch(accountRequest("setup", { ...owner, setup_code: "TEST" }));
+    assert.equal(response.status, 503);
+    const body = await response.json();
+    assert.equal(body.error, "SETUP_CODE_NOT_CONFIGURED");
+    assert.match(body.message, /BLASTO_SETUP_CODE/);
+    assert.equal(db.get("owner"), undefined);
   }
+  const { call, db } = fixture({ BLASTO_SETUP_CODE: " Open sesame " });
+  assert.equal((await call("auth/setup", owner, null, 403)).error, "SETUP_CODE_INVALID");
+  for (const setup_code of ["BAD", "open sesame", "Open", "Open sesame!", 7, ["Open sesame"], {}])
+    assert.equal((await call("auth/setup", { ...owner, setup_code }, null, 403)).error, "SETUP_CODE_INVALID", String(setup_code));
+  assert.equal(db.get("owner"), undefined);
+  const { token } = await call("auth/setup", { ...owner, setup_code: "Open sesame" });
+  assert.ok(token);
+  assert.equal((await call("capabilities")).capabilities.setup_code_required, false);
+  await call("auth/setup", { ...other, setup_code: "Open sesame" }, null, 409);
+  assert.ok((await call("auth/login", owner)).token);
 });
 
-test("missing invite secret blocks setup and registration without calling Admin", async (t) => {
-  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
-  const { call, app } = fixture({ BLASTO_INVITE_CODES: undefined });
-  const body = { ...owner, invite_code: "SAMPLE" };
-  assert.equal((await call("auth/setup", body, null, 503)).error, "INVITE_SERVICE_UNAVAILABLE");
-  app.client.env.BLASTO_INVITE_CODES = "SAMPLE";
-  await call("auth/setup", body);
-  delete app.client.env.BLASTO_INVITE_CODES;
-  await call("auth/login", owner);
-  const result = await call("auth/register", { ...other, invite_code: "SAMPLE" }, null, 503);
-  assert.equal(result.error, "INVITE_SERVICE_UNAVAILABLE");
+test("older and newer apps can send the setup code under each of its names", async () => {
+  for (const code of [{ setup_code: "TEST" }, { invite_code: "TEST" }, { inviteCode: "TEST" },
+    { setup_code: "TEST", invite_code: "TEST" }, { setup_code: "", invite_code: "TEST" }]) {
+    const { call } = fixture();
+    assert.ok((await call("auth/setup", { ...owner, ...code })).token, JSON.stringify(code));
+  }
+  // The new name wins when both are filled in.
+  const { call } = fixture();
+  const refused = await call("auth/setup", { ...owner, setup_code: "BAD", invite_code: "TEST" }, null, 403);
+  assert.equal(refused.error, "SETUP_CODE_INVALID");
+});
+
+test("setup needs no code only for local mode on this computer", async () => {
+  const setup = async (base, env) => {
+    const { app } = fixture({ BLASTO_SETUP_CODE: undefined, ...env });
+    const { capabilities } = await (await app.fetch(new Request(base + "/api/capabilities"))).json();
+    const { status } = await app.fetch(accountRequest("setup", owner, base));
+    return [capabilities.setup_code_required, status];
+  };
+  for (const base of ["http://localhost:8787", "http://127.0.0.1", "http://[::1]:8787"]) {
+    assert.deepEqual(await setup(base, { BLASTO_LOCAL_MODE: "true" }), [false, 200], base);
+    // The Host header alone proves nothing, so the operator has to turn local mode on.
+    assert.deepEqual(await setup(base, {}), [true, 503], base);
+  }
+  assert.deepEqual(await setup("https://pulse.example.org", { BLASTO_LOCAL_MODE: "true" }), [true, 503]);
+});
+
+test("registration is closed unless the operator lists invite codes", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  for (const BLASTO_INVITE_CODES of [undefined, "", " , "]) {
+    const { app, call, db, setup } = fixture({ BLASTO_INVITE_CODES });
+    const { capabilities } = await call("capabilities");
+    assert.equal(capabilities.invite_codes, false);
+    assert.equal(capabilities.invite_only_signup, false);
+    assert.equal(capabilities.waitlist, false);
+    assert.equal(capabilities.waitlist_enabled, false);
+    await setup();
+    for (const body of [other, { ...other, invite_code: "TEST" }, { ...owner, invite_code: "" }]) {
+      const response = await app.fetch(accountRequest("register", body));
+      assert.equal(response.status, 403);
+      assert.equal((await response.json()).error, "REGISTRATION_CLOSED");
+    }
+    assert.equal(db.get("user:" + other.email), undefined);
+    assert.ok((await call("auth/login", owner)).token);
+  }
+  const { call, setup } = fixture({ BLASTO_INVITE_CODES: "FIRST, second" });
+  assert.equal((await call("capabilities")).capabilities.invite_codes, true);
+  await call("auth/register", { ...other, invite_code: "FIRST" }, null, 409);
+  await setup();
+  assert.equal((await call("auth/register", other, null, 400)).error, "INVITE_REQUIRED");
+  assert.equal((await call("auth/register", { ...other, invite_code: "FIRST, second" }, null, 404)).error, "INVITE_INVALID");
+  assert.ok((await call("auth/register", { ...other, invite_code: " first " })).token);
+  assert.ok((await call("auth/register", { ...other, email: "third@example.org", inviteCode: "SECOND" })).token);
+  await call("auth/register", { ...other, invite_code: "FIRST" }, null, 409);
+  assert.equal(warn.mock.callCount(), 0);
+});
+
+test("the sign-in card shows only the codes and links that apply", async () => {
+  const open = async (app, base = "https://pulse.blasto.dev") => {
+    const elements = {};
+    const context = {
+      document: { querySelector: (key) => (elements[key] ??= { value: "" }), documentElement: { classList: { toggle() {} } } },
+      location: { hash: "" }, localStorage: {}, scrollTo() {},
+      fetch: (path, options) => app.fetch(new Request(base + path, options)),
+    };
+    await runPage(await (await app.fetch(new Request(base))).text(), context);
+    return { context, elements };
+  };
+  for (const [env, offered] of [[{}, true], [{ BLASTO_INVITE_CODES: undefined }, false]]) {
+    const { app, setup } = fixture(env);
+    const { elements: first } = await open(app);
+    assert.match(first.main.innerHTML, /data-mode="setup"/);
+    assert.match(first.main.innerHTML, /name="setup_code"[^>]*required/);
+    assert.doesNotMatch(first.main.innerHTML, /invite_code|waitlist/);
+    await first["#language"].onchange({ target: { value: "es" } });
+    assert.match(first.main.innerHTML, /Código de configuración/);
+    await setup();
+    const { context, elements } = await open(app);
+    assert.match(elements.main.innerHTML, /data-mode="login"/);
+    assert.equal(/data-key="register"/.test(elements.main.innerHTML), offered);
+    context.auth("register");
+    assert.equal(/data-mode="register"/.test(elements.main.innerHTML), offered);
+  }
+  // Local mode on this computer needs no code, so the card asks for none.
+  const { app } = fixture({ BLASTO_LOCAL_MODE: "true", BLASTO_SETUP_CODE: undefined });
+  const { elements } = await open(app, "http://localhost");
+  assert.match(elements.main.innerHTML, /data-mode="setup"/);
+  assert.doesNotMatch(elements.main.innerHTML, /setup_code|invite_code/);
+});
+
+test("wrong codes run out for a minute and are never stored", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { app, call, db } = fixture();
+  await call("health");
+  const before = db.size;
+  for (let i = 0; i < 10; i++) await call("auth/setup", { ...owner, setup_code: "guess" + i }, null, 403);
+  now += 15000;
+  const blocked = await app.fetch(accountRequest("setup", { ...owner, setup_code: "TEST" }));
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get("Retry-After"), "45");
+  assert.equal((await blocked.json()).error, "RATE_LIMITED");
+  assert.equal(db.size, before);
+  now += 45000;
+  await call("auth/setup", { ...owner, setup_code: "TEST" });
+  // Each form counts on its own, and right codes do not count.
+  for (let i = 0; i < 12; i++) await call("auth/register", { ...other, email: `user${i}@example.org`, invite_code: "TEST" });
+  for (let i = 0; i < 10; i++) await call("auth/register", { ...other, invite_code: "guess" }, null, 404);
+  await call("auth/register", { ...other, invite_code: "TEST" }, null, 429);
+});
+
+test("two people with the code cannot both become the owner", async () => {
+  const { app, db } = fixture();
+  const answers = await Promise.all([owner, other].map(account =>
+    app.fetch(accountRequest("setup", { ...account, setup_code: "TEST" }))));
+  assert.deepEqual(answers.map(({ status }) => status).sort(), [200, 409]);
+  assert.equal(db.list({ prefix: "user:" }).length, 1);
+});
+
+test("old license, Admin and invite service settings change nothing and send nothing", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => { throw new Error("unexpected request"); });
+  const { app, call, setup } = fixture({
+    BLASTO_LICENSE_KEY: "old", LICENSE_TENANT_ID: "old", LICENSE_ED25519_PUBLIC_KEY: "old", LICENSE_OFFLINE_GRACE_HOURS: "x",
+    BLASTO_ADMIN_URL: "https://admin.example.org", ADMIN_API_URL: "https://admin.example.org", ADMIN_URL: "nonsense",
+    ADMIN_API_TOKEN: "old", ADMIN_PUBLIC_URL: "https://admin.example.org", BLASTO_INVITE_SERVICE_SECRET: "old",
+    ADMIN: { fetch: () => assert.fail("Admin was called") },
+  });
+  const token = await setup();
+  await call("auth/register", { ...other, invite_code: "TEST" });
+  assert.equal((await call("license/status", null, token)).plan, "community");
+  await call("setup/walkthrough", null, token);
+  assert.ok(!(await call("app-switcher", null, token)).switcher.entitled_apps.some(({ id }) => id === "admin"));
+  await call("waitlist", { name: "Ada", email: owner.email }, null, 410);
   assert.equal(fetch.mock.callCount(), 0);
+  assert.equal((await app.fetch(new Request("https://pulse.blasto.dev/repo-icons/admin.svg"))).status, 404);
 });
 
-test("Admin must confirm redemption before Pulse creates the account", async (t) => {
-  const { call } = fixture({ BLASTO_INVITE_CODES: undefined, BLASTO_INVITE_SERVICE_SECRET: "fixture-secret", ADMIN_API_URL: "https://admin.example.org/" });
-  const requests = [];
-  const replies = [
-    Response.json({ ok: false, error: "INVITE_EXPIRED" }, { status: 410 }),
-    Response.json({ ok: true, data: { redeemed: false } }),
-    Response.json({ ok: true, data: { redeemed: true } }),
-  ];
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    const headers = new Headers(init.headers);
-    assert.equal(headers.get("X-Blasto-Service-Secret"), "fixture-secret");
-    assert.equal(headers.has("Origin"), false);
-    assert.equal(headers.has("Sec-Fetch-Mode"), false);
-    requests.push([url, init.redirect, JSON.parse(init.body)]);
-    return replies.shift();
-  });
-  const body = { ...owner, invite_code: " sample " };
-  assert.equal((await call("auth/setup", body, null, 410)).error, "INVITE_EXPIRED");
-  await call("auth/setup", body, null, 503);
-  assert.ok((await call("auth/setup", body)).token);
-  await call("auth/setup", body, null, 409);
-  await call("auth/login", owner);
-  assert.deepEqual(requests, Array(3).fill([
-    "https://admin.example.org/api/v1/invites/redeem", "manual",
-    { code: "SAMPLE", email: owner.email, product: "pulse" },
-  ]));
-});
-
-test("Admin authentication and availability errors are private and rate limits pass through", async (t) => {
-  const { app } = fixture({ BLASTO_INVITE_CODES: undefined, BLASTO_INVITE_SERVICE_SECRET: "fixture-secret" });
-  const replies = [
-    [401, "INVITE_SERVICE_UNAUTHORIZED"],
-    [503, "INVITE_SERVICE_UNAVAILABLE"],
-    [429, "RATE_LIMITED"],
-  ];
-  t.mock.method(globalThis, "fetch", async () => {
-    const [status, error] = replies.shift();
-    return Response.json({ ok: false, error }, { status, headers: { "Retry-After": "45" } });
-  });
-  for (const status of [503, 503, 429]) {
-    const response = await app.fetch(new Request("https://pulse.blasto.dev/api/auth/setup", {
-      method: "POST",
-      body: JSON.stringify({ ...owner, invite_code: "SAMPLE" }),
-    }));
-    assert.equal(response.status, status);
-    assert.equal(response.headers.get("Retry-After"), status === 429 ? "45" : null);
-    assert.equal((await response.json()).error, status === 429 ? "RATE_LIMITED" : "INVITE_SERVICE_UNAVAILABLE");
-  }
-});
-
-test("public waitlist validates, permits CORS and forwards only public fields", async (t) => {
-  const { app, call } = fixture({ BLASTO_INVITE_SERVICE_SECRET: "fixture-secret" });
-  const request = { id: "entry", status: "pending" };
-  const calls = [];
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    assert.equal(new Headers(init.headers).has("X-Blasto-Service-Secret"), false);
-    calls.push([url, init.redirect, JSON.parse(init.body)]);
-    return Response.json({ ok: true, data: { request: { ...request, note: "private" } } });
-  });
-  await call("waitlist", { name: " ", email: owner.email }, null, 400);
-  await call("v1/waitlist", { name: "Ada", email: "bad" }, null, 400);
+test("the waitlist is closed, reads nothing and keeps CORS", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => { throw new Error("unexpected request"); });
+  const { app, call, db } = fixture({ TURNSTILE_REQUIRED: "true" });
+  await call("health");
+  db.put("waitlist:old", { email: "ada@example.org" });
+  const before = structuredClone([...db]);
   for (const path of ["/api/waitlist", "/api/v1/waitlist"]) {
     const url = "https://pulse.blasto.dev" + path;
     const headers = { Origin: "https://blasto.dev", "Content-Type": "application/json" };
     const preflight = await app.fetch(new Request(url, { method: "OPTIONS", headers }));
     assert.equal(preflight.status, 204);
     assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), "*");
-    const res = await app.fetch(new Request(url, {
-      method: "POST", headers,
-      body: JSON.stringify({ name: " Ada ", email: owner.email.toUpperCase(), password: "private", language: "es" }),
-    }));
-    assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
-    assert.deepEqual(await res.json(), { api_version: "1", ok: true, data: { request } });
+    for (const [language, message] of [["en", /Blasto is free/], ["es", /Blasto es gratis/]]) {
+      const request = new Request(url, { method: "POST", headers: { ...headers, "Accept-Language": language }, body: "not JSON" });
+      const res = await app.fetch(request);
+      assert.equal(request.bodyUsed, false);
+      assert.equal(res.status, 410);
+      assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+      const body = await res.json();
+      assert.equal(body.error, "WAITLIST_CLOSED");
+      assert.match(body.message, message);
+    }
   }
-  assert.deepEqual(calls, Array(2).fill([
-    "https://admin.blasto.dev/api/v1/waitlist", "manual",
-    { name: "Ada", email: owner.email, company: "", use_case: "", language: "es", source: "pulse" },
-  ]));
+  assert.deepEqual([...db], before);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("links in mail use PULSE_URL and never trust the Host header", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("offline"); });
+  const logged = t.mock.method(console, "error", () => {});
+  const sent = [];
+  const MAIL = async (message) => { sent.push(message); };
+  const forgot = async (base, env) => {
+    const { app } = fixture({ MAIL, ...env });
+    await app.fetch(accountRequest("setup", { ...owner, setup_code: "TEST" }, base));
+    const response = await app.fetch(accountRequest("forgot-password", { email: owner.email }, base));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).ok, true);
+    return sent.splice(0);
+  };
+  for (const [base, env, origin] of [
+    ["https://evil.example", { PULSE_URL: "https://pulse.example.org" }, "https://pulse.example.org"],
+    ["https://pulse.blasto.dev", {}, "https://pulse.blasto.dev"],
+    ["http://localhost:8787", { BLASTO_LOCAL_MODE: "true" }, "http://localhost:8787"],
+  ]) {
+    const [mail] = await forgot(base, env);
+    assert.ok(JSON.stringify(mail).includes(origin + "/#reset="), base);
+  }
+  assert.equal(logged.mock.callCount(), 0);
+  assert.deepEqual(await forgot("https://pulse.example.org", {}), []);
+  assert.match(String(logged.mock.calls[0].arguments[0]), /PULSE_URL/);
 });
 
 const turnstileKeys = {
@@ -1315,8 +1399,6 @@ function mockTurnstile(t, result) {
       assert.equal(body.secret, "secret-key");
       return Response.json(state);
     }
-    if (href === "https://admin.blasto.dev/api/v1/waitlist")
-      return Response.json({ ok: true, data: { request: { id: "entry", status: "pending" } } });
     throw new Error("unexpected fetch " + href);
   });
   return state;
@@ -1417,13 +1499,7 @@ test("Turnstile refuses the request when Cloudflare gives no usable answer", asy
   }
 });
 
-test("Turnstile protects waitlist posts and fails closed when partially configured", async (t) => {
-  mockTurnstile(t, { action: "waitlist" });
-  const enabled = fixture({ ...turnstileKeys, BLASTO_INVITE_SERVICE_SECRET: "fixture-secret" });
-  await enabled.call("v1/waitlist", { name: "Ada", email: owner.email }, null, 400);
-  await enabled.call("v1/waitlist", {
-    name: "Ada", email: owner.email, "cf-turnstile-response": "ok",
-  });
+test("Turnstile fails closed when partially configured", async () => {
   for (const env of [
     { TURNSTILE_SITE_KEY: "site-key" },
     { TURNSTILE_SECRET_KEY: "secret-key" },
@@ -1431,7 +1507,6 @@ test("Turnstile protects waitlist posts and fails closed when partially configur
   ]) {
     const { call } = fixture(env);
     await call("auth/setup", { ...owner, invite_code: "TEST" }, null, 403);
-    await call("waitlist", { name: "Ada", email: owner.email }, null, 403);
   }
 });
 

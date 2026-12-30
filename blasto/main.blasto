@@ -2,12 +2,11 @@ import { importOps, importCategory, usefulMemory } from "./import.blasto";
 import { memoryOps, systemContextRoute, contextSource, contextNewer, globalContextAdmin, contextTopic } from "./memory.blasto";
 import { redactionOps } from "./redaction.blasto";
 import { route, recovery, migration, health, features, routeOps } from "./routes.blasto";
-import { locale, slug, Access, entitled, languageOps, preferredLocale, switcherApps, siblingEnv } from "./validation.blasto";
-import { authOps } from "./auth.blasto";
+import { locale, slug, languageOps, preferredLocale, siblingEnv } from "./validation.blasto";
+import { authOps, listed, registrationOpen, sameCode } from "./auth.blasto";
 import { clientOps } from "./client.blasto";
 import { deliveryOps } from "./delivery.blasto";
 import { helpOps } from "./help.blasto";
-import { grantBinding, judge, licenseOps, openLicense, withinGrant } from "./licensing.blasto";
 import { d1Ops, d1Problem, d1Statements } from "./d1.blasto";
 import { fileCode, fileFound, fileOps, fileProblem, linkReply, writeFile } from "./files.blasto";
 import { mailLetter, mailOps, mailServer } from "./mail.blasto";
@@ -16,7 +15,7 @@ import { originOps } from "./origins.blasto";
 import { allowedUrl, feedError, feedsOps, reviewRequests } from "./feeds.blasto";
 import { ideaTheme, researchOps } from "./research.blasto";
 import { accessView, coreForm, currentClaims, exchangeReply, forPulse, hasKey, identity, logoutEvent, passwordReply, ssoOps, urlBase64, authorizeUrl } from "./sso.blasto";
-import { appIds, blastoApps, fingerprint, listed, offersProduct, switcherOps } from "./switcher.blasto";
+import { appIds, fingerprint, switcherOps } from "./switcher.blasto";
 import { crowded, members } from "./json.blasto";
 import { iso } from "./text.blasto";
 import { themeOps } from "./theme.blasto";
@@ -182,7 +181,6 @@ test(answer("auth.live", "{\"now\":\"1\",\"session\":\"{\\\"email\\\":\\\"\\\\\\
 test(answer("auth.live", "{}") === "false");
 test(answer("auth.login", "{\"hash\":\"\\\"\\\"\",\"user\":\"{\\\"hash\\\":\\\"\\\\\\\"\\\\\\\"\\\",\\\"revision\\\":\\\"0\\\"}\",\"current\":\"0\"}") === "!401 Invalid credentials");
 test(answer("auth.available", "{\"action\":\"\\\"setup\\\"\",\"owned\":\"true\"}") === "!409 Account unavailable or setup state changed");
-test(answer("auth.invite", "{\"code\":\"\\\"A\\\"\"}") === "{\"error\":{\"status\":503,\"code\":\"INVITE_SERVICE_UNAVAILABLE\"}}");
 test(accessView("{\"status\":200,\"body\":{\"active\":true,\"sub\":\"s\",\"sid\":\"i\",\"permissions\":[\"vibe:read\"]}}") === "null");
 test(accessView("{\"status\":500,\"body\":{}}") === "!503 ssoUnavailable");
 test(accessView("") === "!503 ssoUnavailable");
@@ -243,30 +241,6 @@ test(answer("sso.wait", "{\"outcome\":\"\\\"signed_in\\\"\"}") === "{\"value\":\
 test(answer("sso.wait", "{}") === "!503 ssoUnavailable");
 test(answer("sso.callback", "{\"cookie\":\"\\\"blasto_sso_state=s.n.v.none\\\"\",\"state\":\"\\\"s\\\"\",\"error\":\"\\\"login_required\\\"\"}") === "{\"step\":\"quiet\",\"silent\":true}");
 test(answer("sso.callback", "{\"cookie\":\"\\\"blasto_sso_state=s.n.v\\\"\",\"state\":\"\\\"s\\\"\",\"code\":\"\\\"c\\\"\"}") === "{\"step\":\"exchange\",\"silent\":false,\"nonce\":\"n\",\"verifier\":\"v\"}");
-test(answer("license.config", "{\"has_key\":\"true\",\"has_public_key\":\"true\",\"grace_hours\":\"\\\"abc\\\"\",\"url\":\"\\\"https://a.dev\\\"\",\"parsed\":\"{\\\"protocol\\\":\\\"\\\\\\\"https:\\\\\\\"\\\",\\\"origin\\\":\\\"\\\\\\\"https://a.dev\\\\\\\"\\\"}\"}") === "{\"origin\":\"https://a.dev\",\"ready\":false,\"grace\":0}");
-test(withinGrant(1001.0, 1000.0, 900000.0) === true);
-test(withinGrant(61000.0, 1000.0, 900000.0) === true);
-test(withinGrant(301000.0, 1000.0, 900000.0) === true);
-test(withinGrant(301001.0, 1000.0, 900000.0) === false);
-test(withinGrant(1001.0, 1000.0, 1000.0) === false);
-test(judge(0, "1", "x", "") === "{\"offline\":true,\"allowed\":false,\"clear\":false}");
-test(judge(408, "1", "x", "x") === "{\"offline\":true,\"allowed\":true,\"clear\":false}");
-test(judge(429, "1", "x", "x") === "{\"offline\":true,\"allowed\":true,\"clear\":false}");
-test(judge(503, "1", "x", "x") === "{\"offline\":true,\"allowed\":true,\"clear\":false}");
-test(judge(302, "1", "x", "x") === "{\"offline\":true,\"allowed\":true,\"clear\":false}");
-test(judge(403, "1", "x", "x") === "{\"offline\":false,\"allowed\":false,\"clear\":true}");
-test(judge(402, "", "", "") === "{\"offline\":false,\"allowed\":true,\"clear\":true}");
-test(judge(503, "0", "x", "x") === "{\"offline\":true,\"allowed\":false,\"clear\":false}");
-test(judge(503, "1", "x", "y") === "{\"offline\":true,\"allowed\":false,\"clear\":false}");
-test(judge(200, "0", "x", "") === "{\"offline\":false,\"allowed\":true,\"clear\":false}");
-test(openLicense("", "") === "");
-test(openLicense("a.b.c", "") === "");
-test(openLicense("e30.e30", "") === "");
-test(grantBinding("https://a.dev", "k") === "");
-test(answer("license.renew", "{\"has_key\":\"true\"}") === "{\"offline\":false,\"clear\":false}");
-test(answer("license.renew", "{\"has_key\":\"true\",\"has_public_key\":\"true\",\"key\":\"\\\"k\\\"\"}") === "{\"offline\":false,\"clear\":false}");
-test(answer("license.denied", "{\"offline\":\"true\"}").includes("LICENSE_UNAVAILABLE") === true);
-test(answer("license.grant", "{\"status\":\"200\"}") === "{\"allowed\":false,\"clear\":true,\"valid\":false}");
 test(answer("trust.plan", "{\"method\":\"\\\"GET\\\"\",\"path\":\"\\\"/api/trust/caps\\\"\"}") === "{\"error\":{\"status\":503,\"code\":\"unavailable\"}}");
 test(answer("trust.plan", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/api/trust/dry-run\\\"\",\"flags\":\"{\\\"scoped_leases\\\":\\\"true\\\",\\\"dry_run\\\":\\\"true\\\",\\\"secret_redaction\\\":\\\"true\\\",\\\"kill_switch\\\":\\\"true\\\",\\\"risk_tiers\\\":\\\"true\\\"}\",\"b\":\"{\\\"action\\\":\\\"\\\\\\\"mail.send\\\\\\\"\\\",\\\"lease_token\\\":\\\"\\\\\\\"t\\\\\\\"\\\"}\"}") === "{\"error\":{\"status\":400,\"code\":\"invalid_request\"}}");
 test(answer("trust.plan", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/api/trust/kill-switch/resume\\\"\",\"flags\":\"{\\\"scoped_leases\\\":\\\"true\\\",\\\"dry_run\\\":\\\"true\\\",\\\"secret_redaction\\\":\\\"true\\\",\\\"kill_switch\\\":\\\"true\\\",\\\"risk_tiers\\\":\\\"true\\\"}\",\"b\":\"{\\\"scope\\\":\\\"\\\\\\\"user\\\\\\\"\\\"}\"}") === "{\"error\":{\"status\":400,\"code\":\"invalid_request\"}}");
@@ -295,17 +269,11 @@ test(answer("workspace.access", "{\"need\":\"\\\"read\\\"\",\"workspace\":\"\\\"
 test(answer("workspace.order", "{\"values\":\"[2,1766000000000,99]\"}") === "[1766000000000,99,2]");
 test(answer("workspace.order", "{\"values\":\"[1.5]\"}") === "!503 rulesUnavailable");
 test(answer("auth.live", "{\"session\":\"{\\\"expires\\\":\\\"100\\\",\\\"revision\\\":\\\"2\\\"}\",\"user\":\"{\\\"revision\\\":\\\"2\\\"}\"}") === "false");
-test(answer("license.fresh", "{\"next\":\"100\"}") === "\"check\"");
-test(answer("license.config", "{\"has_key\":\"true\",\"has_public_key\":\"true\"}").endsWith("\"ready\":true,\"grace\":259200000}") === true);
-test(answer("license.config", "{\"url\":\"\\\"nonsense\\\"\",\"parsed\":\"null\",\"has_key\":\"true\",\"has_public_key\":\"true\"}").includes("\"ready\":false") === true);
 test(answer("route.gate", "{\"action\":\"\\\"opps.create\\\"\",\"kind\":\"\\\"standard\\\"\",\"user\":\"{\\\"id\\\":\\\"\\\\\\\"u\\\\\\\"\\\",\\\"role\\\":\\\"\\\\\\\"guest\\\\\\\"\\\"}\"}") === "!403 readOnly");
 test(answer("route.recovery_status", "{}") === "\"safe_mode\"");
 test(answer("route.migration_status", "{}") === "\"checksum_mismatch\"");
 test(answer("turnstile.check", "{\"action\":\"\\\"new\\\"\",\"site\":\"\\\"s\\\"\"}") === "!403 Bot check failed");
 test(answer("turnstile.check", "{\"action\":\"\\\"logout\\\"\",\"site\":\"\\\"s\\\"\"}") === "\"skipped\"");
-test(answer("origin.admin", "{\"use\":\"\\\"signup\\\"\"}").endsWith("admin.blasto.dev\"") === true);
-test(answer("origin.admin", "{\"use\":\"\\\"status\\\"\"}") === "\"\"");
-test(answer("origin.admin", "{\"use\":\"\\\"status\\\"\",\"admin\":\"\\\"b\\\"\",\"legacy\":\"\\\"c\\\"\"}") === "\"b\"");
 test(answer("trust.latest", "{\"ids\":\"[\\\"a\\\",\\\"b\\\",\\\"a\\\"]\"}") === "[2,1]");
 test(answer("trust.latest", "{\"ids\":\"[]\"}") === "[]");
 test(answer("origin.page", "{}") === "null");
@@ -345,28 +313,15 @@ test(preferredLocale("fr, es;q=0.8, en;q=.5") === "es");
 test(iso(951782400000) === "2000-02-29T00:00:00.000Z");
 test(fingerprint("") === 2166136261);
 test(fingerprint("a") === 3826002220);
-test(switcherApps() === "[\"command-center\",\"core\",\"vibe\",\"pulse\",\"bots\",\"admin\"]");
-test(appIds() === switcherApps());
-test(offersProduct(["\"pulse\""], "pulse") === true);
-test(offersProduct(["\"pulse\""], "core") === false);
-test(offersProduct(["\"*\""], "core") === true);
-test(blastoApps().all.filter(app => listed(app, true, ["\"pulse\""])).map(app => app.id).join(",") === "pulse,admin");
-test(blastoApps().all.every(app => listed(app, false, ["\"pulse\""])) === true);
 test(siblingEnv("pulse.dev.blasto.dev") === ".dev.blasto.dev");
 test(siblingEnv("dev.blasto.dev") === ".dev.blasto.dev");
 test(siblingEnv("pulse.blasto.dev") === ".blasto.dev");
 test(siblingEnv("blasto.dev") === ".blasto.dev");
 test(siblingEnv("") === "");
-test(siblingEnv("localhost") === ".blasto.dev");
-test(siblingEnv("pulse.example.org") === ".blasto.dev");
+test(siblingEnv("localhost") === "");
+test(siblingEnv("pulse.example.org") === "");
 test(siblingEnv("evilblasto.dev") === "");
 test(siblingEnv("pulse.blasto.dev.evil.test") === "");
-test(answer("license.exempt", "{\"method\":\"\\\"GET\\\"\",\"path\":\"\\\"/repo-icons/pulse.svg\\\"\"}") === "\"exempt\"");
-test(answer("license.exempt", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/api/auth/logout\\\"\"}") === "\"exempt\"");
-test(answer("license.exempt", "{\"method\":\"\\\"GET\\\"\",\"path\":\"\\\"/api/auth/logout\\\"\"}") === "\"licensed\"");
-test(answer("license.exempt", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/repo-icons/pulse.svg\\\"\"}") === "\"licensed\"");
-test(answer("license.exempt", "{\"method\":\"\\\"POST\\\"\",\"path\":\"\\\"/api/auth/login\\\"\"}") === "\"licensed\"");
-test(answer("license.exempt", "{}") === "\"licensed\"");
 test(answer("feeds.gate", "{}").includes("\"fetch\":true") === true);
 test(answer("feeds.plan", "{\"industry\":\"\\\"health\\\"\",\"persona\":\"\\\"lead\\\"\",\"workflow\":\"\\\"referrals\\\"\"}").includes("\"fetch\":true") === true);
 test(answer("feeds.plan", "{\"industry\": \"\\\"a\\\"\", \"persona\": \"\\\"b\\\"\", \"workflow\": \"\\\"c\\\"\", \"topic\": \"\\\"healthcare clinic manager referrals\\\"\"}").includes("hn.algolia.com") === false);
@@ -442,10 +397,59 @@ test(answer("route.dispatch", "{\"method\": \"\\\"GET\\\"\", \"path\": \"\\\"/as
 test(answer("route.dispatch", "{\"method\": \"\\\"POST\\\"\", \"path\": \"\\\"/assets/app.js\\\"\"}").includes("\"action\":\"missing\"") === true);
 test(answer("route.dispatch", "{\"method\": \"\\\"GET\\\"\", \"path\": \"\\\"/api/bootstrap\\\"\"}").includes("\"action\":\"bootstrap\"") === true);
 test(answer("route.dispatch", "{\"method\": \"\\\"POST\\\"\", \"path\": \"\\\"/api/bootstrap\\\"\"}").includes("\"action\":\"missing\"") === true);
-test(answer("license.exempt", "{\"method\": \"\\\"GET\\\"\", \"path\": \"\\\"/assets/app.js\\\"\"}") === "\"licensed\"");
 test(answer("route.bootstrap", "{}") === "[\"user\",\"locale\",\"switcher\",\"runs\",\"prefill\"]");
-test(answer("license.exempt", "{\"method\": \"\\\"GET\\\"\", \"path\": \"\\\"/api/bootstrap\\\"\"}") === "\"licensed\"");
 test(answer("route.gate", "{\"action\": \"\\\"bootstrap\\\"\", \"kind\": \"\\\"standard\\\"\", \"sso\": \"false\"}") === "{\"signed\":false,\"setup_required\":true}");
+
+// Creating accounts. Setup needs the code of the operator and registration stays closed without invite codes.
+test(appIds() === "[\"command-center\",\"core\",\"vibe\",\"pulse\",\"bots\"]");
+test(sameCode("open sesame", "open sesame") === true);
+test(sameCode("open sesame", "open sesamf") === false);
+test(sameCode("", "open sesame") === false);
+test(sameCode("open", "open sesame") === false);
+test(sameCode("open sesame!", "open sesame") === false);
+test(sameCode("", "") === false);
+test(sameCode("señal", "señal") === true);
+test(registrationOpen(" a, ,b ,") === true);
+test(listed(" a, ,b ,", "B") === true);
+test(listed(" a, ,b ,", "ab") === false);
+test(listed(" , ", "") === false);
+test(registrationOpen(" , ") === false);
+test(answer("auth.admit", "{\"action\": \"\\\"setup\\\"\", \"owned\": \"false\", \"local\": \"\\\"true\\\"\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"http:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"localhost\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"http://localhost:8080\\\\\\\"\\\"}\"}") === "{\"done\":true}");
+test(answer("auth.admit", "{\"action\": \"\\\"setup\\\"\", \"owned\": \"false\", \"local\": \"\\\"true\\\"\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"pulse.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://pulse.test\\\\\\\"\\\"}\"}") === "{\"error\":{\"status\":503,\"code\":\"SETUP_CODE_NOT_CONFIGURED\"}}");
+test(answer("auth.admit", "{\"action\": \"\\\"setup\\\"\", \"owned\": \"false\", \"local\": \"\\\"false\\\"\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"http:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"localhost\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"http://localhost:8080\\\\\\\"\\\"}\"}") === "{\"error\":{\"status\":503,\"code\":\"SETUP_CODE_NOT_CONFIGURED\"}}");
+test(answer("auth.admit", "{\"action\": \"\\\"setup\\\"\", \"owned\": \"false\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"pulse.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://pulse.test\\\\\\\"\\\"}\", \"setup_code\": \"\\\" \\\"\"}") === "{\"error\":{\"status\":503,\"code\":\"SETUP_CODE_NOT_CONFIGURED\"}}");
+test(answer("auth.admit", "{\"action\": \"\\\"setup\\\"\", \"owned\": \"true\", \"local\": \"\\\"true\\\"\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"http:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"localhost\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"http://localhost:8080\\\\\\\"\\\"}\"}") === "!409 Account unavailable or setup state changed");
+test(answer("auth.admit", "{\"action\": \"\\\"setup\\\"\", \"owned\": \"false\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"pulse.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://pulse.test\\\\\\\"\\\"}\", \"setup_code\": \"\\\" Open sesame \\\"\", \"code\": \"\\\"Open sesame \\\"\", \"now\": \"5\"}") === "{\"done\":true}");
+test(answer("auth.admit", "{\"action\": \"\\\"setup\\\"\", \"owned\": \"false\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"pulse.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://pulse.test\\\\\\\"\\\"}\", \"setup_code\": \"\\\"Open sesame\\\"\", \"now\": \"5\"}") === "{\"error\":{\"status\":403,\"code\":\"SETUP_CODE_INVALID\"}}");
+test(answer("auth.admit", "{\"action\": \"\\\"setup\\\"\", \"owned\": \"false\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"pulse.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://pulse.test\\\\\\\"\\\"}\", \"setup_code\": \"\\\"Open sesame\\\"\", \"code\": \"\\\"open sesame\\\"\", \"now\": \"5\"}") === "{\"error\":{\"status\":403,\"code\":\"SETUP_CODE_INVALID\"},\"until\":60005,\"wrong\":1}");
+test(answer("auth.admit", "{\"action\": \"\\\"setup\\\"\", \"owned\": \"false\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"pulse.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://pulse.test\\\\\\\"\\\"}\", \"setup_code\": \"\\\"a\\\"\", \"code\": \"\\\"b\\\"\", \"now\": \"5\", \"wrong\": \"9\", \"until\": \"60000\"}") === "{\"error\":{\"status\":403,\"code\":\"SETUP_CODE_INVALID\"},\"until\":60000,\"wrong\":10}");
+test(answer("auth.admit", "{\"action\": \"\\\"setup\\\"\", \"owned\": \"false\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"pulse.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://pulse.test\\\\\\\"\\\"}\", \"setup_code\": \"\\\"a\\\"\", \"code\": \"\\\"a\\\"\", \"now\": \"5\", \"wrong\": \"10\", \"until\": \"60000\"}") === "{\"error\":{\"status\":429,\"code\":\"RATE_LIMITED\",\"retry\":\"60\"}}");
+test(answer("auth.admit", "{\"action\": \"\\\"setup\\\"\", \"owned\": \"false\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"pulse.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://pulse.test\\\\\\\"\\\"}\", \"setup_code\": \"\\\"a\\\"\", \"code\": \"\\\"a\\\"\", \"now\": \"60000\", \"wrong\": \"10\", \"until\": \"60000\"}") === "{\"done\":true}");
+test(answer("auth.admit", "{\"action\": \"\\\"register\\\"\", \"owned\": \"true\"}") === "{\"error\":{\"status\":403,\"code\":\"REGISTRATION_CLOSED\"}}");
+test(answer("auth.admit", "{\"action\": \"\\\"register\\\"\", \"owned\": \"false\", \"local\": \"\\\"true\\\"\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"http:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"localhost\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"http://localhost:8080\\\\\\\"\\\"}\"}") === "{\"error\":{\"status\":403,\"code\":\"REGISTRATION_CLOSED\"}}");
+test(answer("auth.admit", "{\"action\": \"\\\"register\\\"\", \"owned\": \"true\", \"invite_codes\": \"\\\" , \\\"\"}") === "{\"error\":{\"status\":403,\"code\":\"REGISTRATION_CLOSED\"}}");
+test(answer("auth.admit", "{\"action\": \"\\\"register\\\"\", \"owned\": \"false\", \"invite_codes\": \"\\\"A\\\"\"}") === "!409 Account unavailable or setup state changed");
+test(answer("auth.admit", "{\"action\": \"\\\"register\\\"\", \"owned\": \"true\", \"invite_codes\": \"\\\"first, SECOND\\\"\", \"code\": \"\\\"second \\\"\", \"now\": \"5\"}") === "{\"done\":true}");
+test(answer("auth.admit", "{\"action\": \"\\\"register\\\"\", \"owned\": \"true\", \"invite_codes\": \"\\\"A\\\"\", \"local\": \"\\\"true\\\"\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"http:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"localhost\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"http://localhost:8080\\\\\\\"\\\"}\", \"now\": \"5\"}") === "{\"error\":{\"status\":400,\"code\":\"INVITE_REQUIRED\"}}");
+test(answer("auth.admit", "{\"action\": \"\\\"register\\\"\", \"owned\": \"true\", \"invite_codes\": \"\\\"A\\\"\", \"code\": \"\\\"B\\\"\", \"now\": \"5\"}") === "{\"error\":{\"status\":404,\"code\":\"INVITE_INVALID\"},\"until\":60005,\"wrong\":1}");
+test(answer("auth.forgot", "{\"token\": \"\\\"t\\\"\", \"origin\": \"\\\"\\\"\"}") === "{\"unset\":true}");
+test(answer("auth.forgot", "{\"token\": \"\\\"t\\\"\", \"origin\": \"\\\"https://pulse.test\\\"\"}").includes("https:\\/\\/pulse.test\\/#reset=t") === true);
+test(answer("client.notice", "{\"count\": \"2\", \"origin\": \"\\\"\\\"\"}").includes("readyBodyPlain") === true);
+test(answer("client.notice", "{\"count\": \"2\", \"origin\": \"\\\"https://pulse.test\\\"\"}").includes("https:\\/\\/pulse.test\\/") === true);
+test(answer("origin.home", "{\"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"evil.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://evil.test\\\\\\\"\\\"}\"}") === "\"\"");
+test(answer("origin.home", "{\"local\": \"\\\"false\\\"\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"http:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"localhost\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"http://localhost:8080\\\\\\\"\\\"}\"}") === "\"\"");
+test(answer("origin.home", "{\"local\": \"\\\"true\\\"\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"http:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"localhost\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"http://localhost:8080\\\\\\\"\\\"}\"}") === "\"http:\\/\\/localhost:8080\"");
+test(answer("origin.home", "{\"local\": \"\\\"true\\\"\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"evil.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://evil.test\\\\\\\"\\\"}\"}") === "\"\"");
+test(answer("origin.home", "{\"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"pulse.blasto.dev\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://pulse.blasto.dev\\\\\\\"\\\"}\"}") === "\"https:\\/\\/pulse.blasto.dev\"");
+test(answer("origin.home", "{\"home\": \"\\\"https://pulse.test\\\"\", \"home_parsed\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"pulse.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://pulse.test\\\\\\\"\\\"}\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"evil.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://evil.test\\\\\\\"\\\"}\"}") === "\"https:\\/\\/pulse.test\"");
+test(answer("origin.home", "{\"home\": \"\\\"https://pulse.test/x\\\"\", \"home_parsed\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"pulse.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://pulse.test\\\\\\\"\\\"}\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"evil.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://evil.test\\\\\\\"\\\"}\"}") === "\"\"");
+test(answer("route.waitlist", "{}") === "{\"error\":{\"status\":410,\"code\":\"WAITLIST_CLOSED\"}}");
+test(answer("route.license", "{}").includes("\"mode\":\"free\",\"valid\":true,\"status\":\"active\",\"plan\":\"community\"") === true);
+test(answer("route.dispatch", "{\"method\": \"\\\"POST\\\"\", \"path\": \"\\\"/api/v1/waitlist\\\"\"}").includes("\"body\":false,\"write\":false") === true);
+test(answer("route.capabilities", "{\"sso\": \"false\", \"owned\": \"false\", \"local\": \"\\\"false\\\"\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"http:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"localhost\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"http://localhost:8080\\\\\\\"\\\"}\"}").includes("\"invite_codes\":false,\"setup_code_required\":true") === true);
+test(answer("route.capabilities", "{\"sso\": \"false\", \"owned\": \"false\", \"local\": \"\\\"true\\\"\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"http:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"localhost\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"http://localhost:8080\\\\\\\"\\\"}\"}").includes("\"setup_code_required\":false") === true);
+test(answer("route.capabilities", "{\"sso\": \"false\", \"owned\": \"true\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"pulse.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://pulse.test\\\\\\\"\\\"}\", \"invite_codes\": \"\\\"A\\\"\"}").includes("\"invite_codes\":true,\"setup_code_required\":false") === true);
+test(answer("route.capabilities", "{\"sso\": \"true\", \"owned\": \"false\", \"url\": \"{\\\"protocol\\\": \\\"\\\\\\\"https:\\\\\\\"\\\", \\\"hostname\\\": \\\"\\\\\\\"pulse.test\\\\\\\"\\\", \\\"origin\\\": \\\"\\\\\\\"https://pulse.test\\\\\\\"\\\"}\", \"invite_codes\": \"\\\"A\\\"\"}").includes("\"invite_codes\":false,\"setup_code_required\":false") === true);
 
 // Operations with a dot take packed facts. See src/blasto-runtime.ts.
 function answer(op: string, input: string): string {
@@ -457,7 +461,6 @@ function answer(op: string, input: string): string {
             "delivery" => deliveryOps(op, a),
             "help" => helpOps(op, a),
             "language" => languageOps(op, a),
-            "license" => licenseOps(op, a),
             "memory" => memoryOps(op, a),
             "import" => importOps(op, a),
             "redaction" => redactionOps(op, a),
@@ -499,11 +502,7 @@ function main(op: string, input: string, file: string): void {
     if (op === "route") console.log(route(input));
     if (op === "locale") console.log(locale(input));
     if (op === "hostname") console.log(input.split(".").every(slug));
-    if (op === "entitled") {
-        const access: Access = JSON.parse(input);
-        console.log(entitled(access));
-    }
-    if (op === "switcher") console.log(switcherApps());
+    if (op === "switcher") console.log(appIds());
     if (op === "sibling") console.log(siblingEnv(input));
     // A file comes beside its facts, since JSON.parse takes at most 1 MiB.
     if (op === "files.put") {

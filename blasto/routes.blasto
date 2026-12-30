@@ -1,8 +1,9 @@
 import { memoryRoot, systemContextRoute } from "./memory.blasto";
 import {
-    Items, copy, failed, fault, flag, joined, list, members, merge, nullish, object, packed, pair, quote, raw, text, textOf, whole, yes,
+    copy, failed, fault, flag, joined, list, members, merge, nullish, object, packed, pair, quote, raw, text, textOf, whole, yes,
     texts,
 } from "./json.blasto";
+import { registrationOpen, setupNeedsCode, signupError } from "./auth.blasto";
 import { vibeFailed } from "./client.blasto";
 import { clean, longer, required, uriDecoded } from "./text.blasto";
 import { lensNames, promptList } from "./research.blasto";
@@ -53,7 +54,6 @@ export interface Features {
     vibe_import: boolean;
     licenses: boolean;
     password_reset: boolean;
-    invite_codes: boolean;
     invite_only_signup: boolean;
     waitlist: boolean;
     waitlist_enabled: boolean;
@@ -71,12 +71,12 @@ export function features(): string {
         worksheets: ["markdown", "json"],
         sharing: ["viewer", "editor"],
         vibe_import: true,
-        licenses: true,
+        // Pulse is free. Older apps still read these.
+        licenses: false,
         password_reset: true,
-        invite_codes: true,
-        invite_only_signup: true,
-        waitlist: true,
-        waitlist_enabled: true
+        invite_only_signup: false,
+        waitlist: false,
+        waitlist_enabled: false
     };
     return JSON.stringify(flags);
 }
@@ -195,9 +195,9 @@ export function dispatch(a: Map<string, string>): string {
     const target: Target = {
         kind: kind, action: action,
         key: kind === "memory" ? uriDecoded(path.stripPrefix(memoryRoot() + "/").stripSuffix("/pin")) : at.key, sub: at.sub,
-        body: ["POST", "PATCH", "PUT"].includes(method) && !action.startsWith("sso.") && action !== "memory.preview",
+        body: ["POST", "PATCH", "PUT"].includes(method) && !action.startsWith("sso.") && !["memory.preview", "waitlist"].includes(action),
         // Remote Core controls must remain reachable during local recovery.
-        write: !reads && !["system", "trust", "session"].includes(kind) && path !== themePath(),
+        write: !reads && !["system", "trust", "session", "waitlist"].includes(kind) && path !== themePath(),
         report: !reads && kind !== "trust"
     };
     return JSON.stringify(target);
@@ -301,6 +301,16 @@ export function policy(): string {
         pair("theme_path", quote(themePath()))]);
 }
 
+// Blasto is free, so nobody has to ask for access. Nothing is read from the request or stored.
+export function waitlistClosed(): string {
+    return signupError(410, "WAITLIST_CLOSED", "");
+}
+
+// The answer that older apps expect from the license check. It is the same for everyone.
+export function licenseView(): string {
+    return `{"ok":true,"mode":"free","valid":true,"status":"active","plan":"community","is_comped":false,"is_trial":false,"trial_days_remaining":null,"expires_at":null,"entitlements":{"products":["*"]},"grace_until":null,"license":{"source":"local","status":"active","expires_at":null}}`;
+}
+
 // The error envelope for each family of routes.
 // The reason inside a failed import comes from Vibe. Show it as text, never as a catalog key or template.
 export function problemCopy(message: string): string {
@@ -351,10 +361,13 @@ export function healthView(a: Map<string, string>): string {
     return merge(members(view), changes);
 }
 
-export function capabilitiesView(extra: Items): string {
+export function capabilitiesView(a: Map<string, string>): string {
+    const extra = list(raw(a, "extra"));
     const all: string[] = [pair("lenses", lensNames()), pair("prompts", promptList())];
     const flags = members(features());
     for (const [name, item] of flags) all.push(pair(name, item));
+    all.push(pair("invite_codes", flag(!yes(a, "sso") && registrationOpen(text(a, "invite_codes")))));
+    all.push(pair("setup_code_required", flag(setupNeedsCode(a))));
     all.push(pair("external_feeds", "true"));
     for (const name of "system_context context_global memory_clear memory_export memory_import clear_epoch".split(" "))
         all.push(pair(name, "true"));
@@ -390,9 +403,11 @@ export function routeOps(op: string, a: Map<string, string>): string {
         "route.recovery" => recoveryInput(a),
         "route.policy" => policy(),
         "route.problem" => problem(a),
+        "route.waitlist" => waitlistClosed(),
+        "route.license" => licenseView(),
         "route.storage" => storageProblem(yes(a, "conflict")),
         "route.health" => healthView(a),
-        "route.capabilities" => capabilitiesView(list(raw(a, "extra"))),
+        "route.capabilities" => capabilitiesView(a),
         "route.bootstrap" => bootstrapView(),
         "route.page" => pageView(a),
         "route.discovery" => health("1"),

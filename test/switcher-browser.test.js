@@ -3,12 +3,11 @@ import assert from "node:assert/strict";
 import { browser, options } from "./browser.js";
 import { KV } from "./adapter.js";
 const { PulseApp } = await import("../src/app.ts");
-const { billing } = await import("../src/ui.ts");
 const { catalogs } = await import("../src/i18n/catalog.ts");
 
-const names = ["Command Center", "Blasto Core", "Blasto Vibe", "Blasto Pulse", "Blasto Bots", "Blasto Admin"];
-const ids = ["command-center", "core", "vibe", "pulse", "bots", "admin"];
-const links = domain => ["command", "core", "vibe", "pulse", "bots", "admin"].map(name => "https://" + name + "." + domain);
+const names = ["Command Center", "Blasto Core", "Blasto Vibe", "Blasto Pulse", "Blasto Bots"];
+const ids = ["command-center", "core", "vibe", "pulse", "bots"];
+const links = domain => ["command", "core", "vibe", "pulse", "bots"].map(name => "https://" + name + "." + domain);
 
 const rows = selector => `[...document.querySelectorAll('${selector} .blasto-app-item')].map(row => ({
   id: row.dataset.blastoApp, name: row.querySelector(".blasto-app-item-name").textContent,
@@ -27,7 +26,7 @@ const other = () => new Response("<title>arrived</title>", { headers: { "Content
 describe("switcher in Chrome", { concurrency: 2 }, () => {
 
 test("signed-out header and app lists on both environments, languages and themes", options, async t => {
-  const app = new PulseApp(new KV(), { BLASTO_INVITE_CODES: "TEST" });
+  const app = new PulseApp(new KV(), { BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST" });
   const page = await browser(t, req => new URL(req.url).hostname.startsWith("pulse.") ? app.fetch(req) : other());
   for (const domain of ["blasto.dev", "dev.blasto.dev"]) {
     await page.size(1280, false);
@@ -61,7 +60,7 @@ test("signed-out header and app lists on both environments, languages and themes
 
 test("tapping an app in the mobile menu opens it, and the header fits small phones", options, async t => {
   const db = new KV();
-  const app = new PulseApp(db, { BLASTO_INVITE_CODES: "TEST" });
+  const app = new PulseApp(db, { BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST" });
   const origin = "https://pulse.dev.blasto.dev";
   const setup = await app.fetch(new Request(origin + "/api/auth/setup", {
     method: "POST", body: JSON.stringify({ email: "owner@example.org", password: "correct horse", invite_code: "TEST" }),
@@ -93,7 +92,7 @@ test("tapping an app in the mobile menu opens it, and the header fits small phon
 });
 
 test("quick jump filters by name or description, opens an app and restores focus", options, async t => {
-  const app = new PulseApp(new KV(), { BLASTO_INVITE_CODES: "TEST" });
+  const app = new PulseApp(new KV(), { BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST" });
   const page = await browser(t, req => new URL(req.url).hostname.startsWith("pulse.") ? app.fetch(req) : other());
   await page.size(1280, false);
   await page.open("https://pulse.blasto.dev/", "document.querySelector('.blasto-signin-card')");
@@ -108,31 +107,10 @@ test("quick jump filters by name or description, opens an app and restores focus
   await page.key("Escape");
   await page.until(`!document.querySelector("#quickJump").open && document.activeElement.id === "theme"`);
   await page.key("k", 2);
-  await page.send("Input.insertText", { text: "BILLING" });
-  assert.deepEqual(await page.run(found), ["Blasto Admin"]);
+  await page.send("Input.insertText", { text: "BLASTO BOTS" });
+  assert.deepEqual(await page.run(found), ["Blasto Bots"]);
   await page.key("Enter");
-  await page.until(`location.href === "https://admin.blasto.dev/"`);
-});
-
-test("the license page shares the header, menu and app list under its nonce policy", options, async t => {
-  const nonce = "fixture";
-  const page = await browser(t, req => new URL(req.url).pathname.endsWith(".svg") ? other() : new Response(
-    billing("en", "https://admin.blasto.dev/billing", nonce, undefined, true, { entitled_apps: [] }), { headers: {
-      "Content-Type": "text/html",
-      "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'`,
-    } }));
-  await page.size(1280, false);
-  await page.open("https://pulse.dev.blasto.dev/", "document.querySelector('[role=menu]')");
-  assert.deepEqual(await page.run(header), ["switcher", "brand", "logout"]);
-  assert.equal(await page.run("document.querySelector('header').offsetHeight"), 56);
-  assert.deepEqual(await page.run(rows("[role=menu]")), expected("dev.blasto.dev", "en"));
-  await page.run(`localStorage.locale = "es"`);
-  await page.size(375, true);
-  await page.open("https://pulse.dev.blasto.dev/?es", "document.documentElement.lang === 'es'");
-  assert.deepEqual(await page.run(header), ["menu", "brand", "logout"]);
-  await page.run(`document.querySelector("#menu").click()`);
-  assert.deepEqual(await page.run(rows("#navSheet")), expected("dev.blasto.dev", "es"));
-  assert.equal(await page.run(`document.querySelector("[data-text='billing.renew']").textContent`), catalogs.es["billing.renew"]);
+  await page.until(`location.href === "https://bots.blasto.dev/"`);
 });
 
 });

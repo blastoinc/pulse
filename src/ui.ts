@@ -1,5 +1,5 @@
-import { quickJumpStyle, switcherList, switcherUI } from "./ui.switcher.ts";
-import { headerStyle, style } from "./ui.style.ts";
+import { quickJumpStyle, switcherUI } from "./ui.switcher.ts";
+import { style } from "./ui.style.ts";
 import { memoryStyle, memoryUI } from "./ui.memory.ts";
 // Generated from src/blasto-ui by scripts/sync-ui.js.
 import ui from "./blasto-ui.json" with { type: "json" };
@@ -13,19 +13,19 @@ import { renderMarkdown } from "./ui.markdown.ts";
 type Translate = (key: string) => string;
 
 /** The shared Blasto header. Below 768px the kit shows the menu button in place of the app switcher. */
-const topbar = (t: Translate, actions: string, signedIn = false) => `<header class="blasto-topbar">
+const topbar = (t: Translate, actions: string) => `<header class="blasto-topbar">
       <button id="menu" type="button" class="icon-btn blasto-topbar-menu" aria-controls="navSheet" aria-expanded="false" data-label="menu" aria-label="${t("menu")}">☰</button>
       <div class="blasto-app-switcher"><button type="button" class="blasto-app-switcher-btn" data-blasto-app-switcher data-label="switcher_aria_label" aria-label="${t("switcher_aria_label")}"></button></div>
       <a class="blasto-topbar-brand" href="/"><img src="/repo-icons/pulse.svg" alt=""><span class="blasto-topbar-name">Blasto Pulse</span></a>
       <span id="pageTitle" class="blasto-topbar-title"></span>
       <span class="blasto-topbar-spacer"></span>
       <div class="blasto-topbar-actions">${actions}</div>
-      <div class="blasto-topbar-account"><button id="logout" type="button" data-action="logout" class="btn btn-secondary"${signedIn ? "" : " hidden"}>${t("logout")}</button></div>
+      <div class="blasto-topbar-account"><button id="logout" type="button" data-action="logout" class="btn btn-secondary" hidden>${t("logout")}</button></div>
       <div id="logoutError" class="action-error" role="alert" hidden></div>
     </header>`;
 
 /** The mobile menu. It always starts with the same apps as the switcher. */
-const navSheet = (t: Translate, sections = "") => `<div class="blasto-nav-backdrop" hidden></div>
+const navSheet = (t: Translate, sections: string) => `<div class="blasto-nav-backdrop" hidden></div>
     <div id="navSheet" class="blasto-nav-sheet" data-label="menu" aria-label="${t("menu")}" hidden>
       <div class="sheet-head"><span data-text="menu">${t("menu")}</span><button type="button" class="icon-btn" data-blasto-nav-close data-label="closeMenu" aria-label="${t("closeMenu")}">✕</button></div>
       <div data-blasto-app-list></div>${sections}
@@ -413,7 +413,6 @@ const appScript = String.raw`
         if (download && response.ok) return response.blob();
         const result = await response.json();
         if (!response.ok) {
-          if (response.status === 402 && result.code === "LICENSE_SUSPENDED") { switcher.reset(); location.reload(); }
           if (response.status === 401 && user && !result.code && !path.startsWith("auth/")) auth("login");
           throw Object.assign(new Error(result.error), result, { status: response.status });
         }
@@ -471,13 +470,12 @@ const appScript = String.raw`
         $("#logout").hidden = true;
         $("#logoutError").hidden = true;
         loadChat();
-        if (ssoLogin) mode = "login";
+        if (ssoLogin || (mode === "register" && !cap.invite_codes)) mode = "login";
         if (authMode && authMode !== mode) {
           loginError = "";
           loginErrorKey = "";
         }
         authMode = mode;
-        const creating = mode === "setup" || mode === "register";
         for (const key of ["nav", "#sheetPages", "#sheetAccount"]) $(key).innerHTML = "";
         const names = {
           setup: t("ownerSetup"),
@@ -497,12 +495,12 @@ const appScript = String.raw`
           loginAlertMarkup() +
           (ssoLogin
             ? '<a class="btn btn-primary" href="' + ssoLogin + '">' + t("ssoLogin") + "</a>"
-            : localAuth(mode, names, creating)) +
+            : localAuth(mode, names)) +
           "</article></div>";
         mountTurnstile();
         revealLoginAlert();
       }
-      function localAuth(mode, names, creating) {
+      function localAuth(mode, names) {
         const link = (label, next) => btn(label, "auth", next, "ghost");
         return '<form id="auth" data-mode="' +
           mode +
@@ -513,25 +511,16 @@ const appScript = String.raw`
           (mode === "forgot-password"
             ? ""
             : field(t("password"), "password", t("passwordHint"), "password")) +
-          (creating ? field(t("inviteCode"), "invite_code") : "") +
+          (mode === "setup" && cap.setup_code_required ? field(t("setupCode"), "setup_code", t("setupCodeHint")) : "") +
+          (mode === "register" ? field(t("inviteCode"), "invite_code") : "") +
           turnstileWidget(mode) +
           submit(names[mode]) +
           "</form>" +
-          (creating
-            ? '<details><summary>' + t("needInvite") +
-              '</summary><form id="waitlist">' +
-              field(t("waitlistName"), "name") +
-              field(t("email"), "email", t("exampleEmail"), "email") +
-              turnstileWidget("waitlist") +
-              submit(t("joinWaitlist")) +
-              '</form><a href="https://blasto.dev/#waitlist" target="_blank" rel="noopener noreferrer">' +
-              t("waitlistSite") + "</a></details>"
-            : "") +
           (mode === "setup"
             ? ""
             : '<div class="blasto-signin-links">' +
               (mode === "login"
-                ? link(t("register"), "register") + link(t("forgot"), "forgot-password")
+                ? (cap.invite_codes ? link(t("register"), "register") : "") + link(t("forgot"), "forgot-password")
                 : link(t("login"), "login")) +
               "</div>");
       }
@@ -838,8 +827,8 @@ const appScript = String.raw`
           const w = sheets.find((x) => x.id === key);
           return w ? worksheetView(w) : worksheetList();
         }
-        const [found, { settings: s }, { license }] =
-          await Promise.all([api("opportunities"), api("settings"), api("license/status")]);
+        const [found, { settings: s }] =
+          await Promise.all([api("opportunities"), api("settings")]);
         if (left()) return;
         opps = found.opportunities;
         const coreLink = s.core_url
@@ -879,13 +868,9 @@ const appScript = String.raw`
           t("setup") +
           "</h2><p>" + t("setupHint") + "</p><h3>" + t("trust.health") + "</h3><p>" + t("trustLink") + "</p>" +
           coreLink +
-          "<hr><b>" +
-          t("license") +
-          " · " +
-          human(license.status) +
-          "</b><p>" +
-          dateTime(license.expires_at) +
-          "</p><p>" + t("licenseHint") + "</p>" +
+          "<hr><p>" + t("freeHint") + '</p><p><a href="https://github.com/blastoinc/bugs" target="_blank" rel="noopener noreferrer">' +
+          t("reportProblem") + '</a></p><p><a href="https://github.com/blastoinc/pulse/releases" target="_blank" rel="noopener noreferrer">' +
+          t("newVersions") + "</a></p>" +
           btn(t("logout"), "logout") +
           "</aside></div>";
         BlastoUI.syncThemeControls();
@@ -1102,7 +1087,6 @@ const appScript = String.raw`
         delete: ["deletingProject"],
         logout: ["signingOut"],
         auth: ["submitting"],
-        waitlist: ["sending", "requestSent"],
         run: ["running"],
         settings: ["saving", "saved"],
         plan: ["saving", "saved"],
@@ -1210,18 +1194,6 @@ const appScript = String.raw`
           b = Object.fromEntries(data),
           k = form.dataset.key;
         if (form.id === "ask") return ask(b.question);
-        if (form.id === "waitlist") {
-          try {
-            await api("v1/waitlist", { ...b, language: lang });
-            form.reset();
-            resetTurnstile(form);
-            return notice(t("waitlistSent"));
-          } catch (e) {
-            resetTurnstile(form);
-            showLoginError(e);
-            return false;
-          }
-        }
         if (form.id === "auth") {
           const mode = form.dataset.mode;
           try {
@@ -1303,7 +1275,7 @@ const appScript = String.raw`
       document.onsubmit = (e) => {
         e.preventDefault();
         const form = e.target, button = e.submitter || form.querySelector(".form-actions .btn");
-        if (form.id === "auth" || form.id === "waitlist")
+        if (form.id === "auth")
           return act(button, form.id, async () => {
             if (await save(form) === false) throw problem(loginError);
           }, {
@@ -1362,61 +1334,3 @@ export const pageFiles = {
   "fonts/geist-mono.woff2": font("geist-mono.woff2"), "fonts/geist.woff2": font("geist.woff2"), "fonts/outfit.woff2": font("outfit.woff2"),
 };
 export type PageFile = keyof typeof pageFiles;
-
-export function billing(lang: Language, renewUrl: string, nonce: string, preferred?: Language, signedIn = false, switcherPayload: unknown = null) {
-  const labels = (language: Language) => Object.fromEntries(["title", "billing.lock", "billing.renew", "logout", "menu", "closeMenu",
-    "switcher_aria_label", "switcher_desc_command_center", "switcher_desc_core", "switcher_desc_vibe", "switcher_desc_pulse",
-    "switcher_desc_bots", "switcher_desc_admin"].map(key => [key, translate(language, key)]));
-  const copy = JSON.stringify({ en: labels("en"), es: labels("es") }).replaceAll("<", "\\u003c");
-  const payload = JSON.stringify(switcherPayload).replaceAll("<", "\\u003c");
-  const t = (key: string) => translate(lang, key);
-  return `<!doctype html>
-<html lang="${lang}" dir="ltr" data-module="pulse" data-blasto-module="pulse">
-<head>
-${ui.head.replace("<script>", `<script nonce="${nonce}">`)}
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>${t("title")}</title>
-<link rel="icon" type="image/svg+xml" href="/repo-icons/pulse.svg">
-<style>${ui.css}</style>
-<style>
-body { margin: 0; }
-${headerStyle}
-main { max-width: 32rem; margin: 18vh auto; padding: 0 16px; }
-h1 { margin: 0 0 14px; }
-p { margin: 0 0 20px; }
-</style>
-</head>
-<body>
-    ${topbar(t, "", signedIn)}
-<main><div class="card"><h1 class="page-title">Blasto Pulse</h1><p data-text="billing.lock">${t("billing.lock")}</p>
-<a class="btn btn-primary" data-text="billing.renew" href="${renewUrl.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}">${t("billing.renew")}</a></div></main>
-    ${navSheet(t)}
-<script nonce="${nonce}">
-${ui.js}
-</script>
-<script nonce="${nonce}">
-  const root = document.documentElement;
-  const normalize = ${normalizeLanguage};
-  const language = ${JSON.stringify(preferred ?? null)} || normalize(localStorage.locale) || root.lang;
-  const labels = ${copy}[language];
-  const t = (key) => labels[key];
-  const listApps = ${switcherList};
-  root.lang = language;
-  document.title = t("title");
-  for (const node of document.querySelectorAll("[data-text]")) node.textContent = t(node.dataset.text);
-  for (const node of document.querySelectorAll("[data-label]")) node.ariaLabel = t(node.dataset.label);
-  BlastoUI.initNavSheet();
-  BlastoUI.initAppSwitcher({ apps: listApps(${payload}?.entitled_apps), currentApp: "pulse", lang: language });
-  const logout = document.querySelector("#logout");
-  logout.textContent = t("logout");
-  logout.onclick = async () => {
-    const response = await fetch("/api/auth/logout", { method: "POST" });
-    if (!response.ok) return;
-    const data = await response.json().catch(() => ({}));
-    location.href = data.logout_url || "/";
-  };
-</script>
-</body>
-</html>`;
-}

@@ -2,24 +2,32 @@
 
 This page is for operators who run Pulse on their own servers. If you are not technical, start with [installation](SETUP.md#install-with-the-blasto-stack-installer). The separate [Blasto Stack Installer](https://github.com/blastoinc/stack-installer) handles these steps in GUI or CLI mode. Blasto Node installs compute and the AI worker.
 
-Obtain a commercial license key and trusted Ed25519 public key from Blasto Inc. Copy .env.example to .env, restrict permissions and fill in the licensing settings. Protect the configuration and system clock. Keep the signing key on Admin. Restrict access until the first owner completes setup.
+Blasto Pulse is free. It needs no license, no account with Blasto and no login to download. Your AI provider, Cloudflare or MySQL host may still charge you.
 
 ## Launch
 
-* Run Pulse from the compiled Blasto packages. Use the [Blasto Stack Installer](https://github.com/blastoinc/stack-installer) or the licensed Blasto Pulse Docker image. You do not need to clone a repository or build anything.
-* For the Docker image, authenticate to Docker Hub, pin PULSE_IMAGE to your approved tag or digest and run `docker compose up -d --no-build`. Compose binds the host port to loopback and persists /data. The image contains only the minified application bundle and system runtime tools, with no TypeScript source or source maps. Minification cannot prevent inspection by a host administrator.
-* On a VPS, AWS or Kubernetes, use one instance with persistent writable storage owned by UID 1000. Use a recreate deployment strategy. Terminate HTTPS at a trusted reverse proxy, preserve the external Host and Origin and restrict direct backend access. Limit body sizes and rate-limit authentication. SIGTERM and SIGINT drain HTTP connections. GET /healthz reports process liveness even while suspended. GET /api/health requires a valid license.
-* Optional Cloudflare Turnstile uses TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY. Leave both empty to disable bot checks. Set both to protect browser auth and waitlist forms. TURNSTILE_REQUIRED=true fails closed if either key is missing. Keep the secret out of Git.
+* For the Docker image, get [docker-compose.yml](../docker-compose.yml) and copy [.env.example](../.env.example) to `.env` next to it. Restrict who can read `.env`. Set BLASTO_SETUP_CODE to a long random code and PULSE_URL to the address of Pulse. Pin PULSE_IMAGE to a [published version](https://github.com/blastoinc/pulse/pkgs/container/pulse) and run `docker compose up -d --no-build`. Compose binds the host port to loopback and persists /data.
+* Without Compose, run the same image with `docker run`:
+
+  ```sh
+  docker run -d --name pulse --restart unless-stopped --env-file .env -e HOST=0.0.0.0 -e PORT=8080 \
+    -e SQLITE_PATH=/data/pulse.sqlite -e OBJECT_STORAGE_PATH=/data/objects \
+    -p 127.0.0.1:8080:8080 -v pulse-data:/data ghcr.io/blastoinc/pulse:latest
+  ```
+
+* To build the image yourself, clone [blastoinc/pulse](https://github.com/blastoinc/pulse) and run `docker compose up -d --build --pull never`. The image contains only the minified application bundle and system runtime tools, with no TypeScript source or source maps.
+* Open Pulse and create the owner account with the setup code. Registration is closed after that. See [accounts](SETUP.md#the-first-owner).
+* To update, read the [release notes](https://github.com/blastoinc/pulse/releases), back up /data, change PULSE_IMAGE and run `docker compose pull && docker compose up -d --no-build`. Pulse never updates itself and never looks for updates.
+* On a VPS, AWS or Kubernetes, use one instance with persistent writable storage owned by UID 1000. Use a recreate deployment strategy. Terminate HTTPS at a trusted reverse proxy, preserve the external Host and Origin and restrict direct backend access. Limit body sizes and rate-limit authentication. SIGTERM and SIGINT drain HTTP connections. GET /healthz reports process liveness. GET /api/health also reads the database.
+* Optional Cloudflare Turnstile uses TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY. Leave both empty to disable bot checks. Set both to protect browser auth forms. TURNSTILE_REQUIRED=true fails closed if either key is missing. Keep the secret out of Git.
 * For plain HTTP development set BLASTO_LOCAL_MODE=true and open http://localhost:8080. HTTP cookies omit Secure only on localhost, its subdomains, 127.0.0.1 and ::1. Local mode trusts loopback browser origins on those hosts. SameSite=Strict still applies, or SameSite=Lax with [shared sign-in](SETUP.md#shared-sign-in-with-blasto-core). Keep this disabled on public deployments.
-* Workers store data in Hyperdrive with MySQL (recommended), D1 or PULSE, and objects in the optional R2_BUCKET binding. Set the same license variables in Wrangler or .dev.vars. See [Worker setup](SETUP.md).
+* Workers store data in Hyperdrive with MySQL (recommended), D1 or PULSE, and objects in the optional R2_BUCKET binding. Set the same variables in Wrangler or .dev.vars. See [Worker setup](SETUP.md).
 
-## Admin integration contract
+## Requests that Pulse sends
 
-Pulse posts BLASTO_LICENSE_KEY as license_key and optional LICENSE_TENANT_ID as tenant_id to ADMIN_PUBLIC_URL/api/v1/licenses/checkin over HTTPS. Configure LICENSE_ED25519_PUBLIC_KEY with the base64url SPKI DER public key. Pulse verifies the Ed25519 signature over the first base64url segment of Admin’s signed field and checks tenant binding and Pulse or wildcard entitlement.
+Pulse sends no usage data, license checks or other requests to Blasto. It contacts only the services that you configure, such as Core, Vibe, your database and your mail server, and the public sources that research reads: Reddit, Hacker News, GitHub, Stack Overflow, the App Store and the US Federal Register.
 
-Only a verified active or grace manifest grants access. Reads refresh authorization after 60 seconds or at expiry, whichever comes first. Writes check in before execution and research checks again before saving results. There is no background scheduler. Pulse tolerates up to five minutes of clock skew on issuedAt. Transport failures, redirects and HTTP 408, 429 or 5xx permit a previously verified grant for the same Admin origin and license key until expiry or nextCheckInAt plus the signed offlineGraceHours, whichever comes first. LICENSE_OFFLINE_GRACE_HOURS caps offline grace (default 72). Offline retries occur on traffic after 30 seconds. Zero disables offline use. Without a usable grant during an outage, Pulse returns HTTP 503 LICENSE_UNAVAILABLE with Retry-After set to 30 seconds.
-
-Invalid signatures, missing configuration, definitive denials and non-active statuses lock access. Authoritative denials clear the cached grant. Unreadable responses and bad signatures on HTTP 200 leave it intact. A blocked request retries Admin so renewal can take effect immediately. The root displays a billing page linking to the signed HTTPS renewUrl when it has no credentials, otherwise to /billing on Admin. Only the public icons at GET /repo-icons/{id}.svg and POST /api/auth/logout keep working, so people can still sign out. APIs return HTTP 402 with api_version 1, status suspended_unpaid, code LICENSE_SUSPENDED, error and renewUrl. No customer records are removed. Keep outbound HTTPS available even for offline research.
+Older installations may still have license or Admin settings such as BLASTO_LICENSE_KEY and ADMIN_PUBLIC_URL. Pulse ignores them, so you can delete them. Stored records stay in the database and are no longer read.
 
 ## Persistence and mail
 
@@ -38,34 +46,25 @@ Object storage is reserved for attachments. Use a private directory or configure
 
 ## Cross-app switcher
 
-Set public web origins in the Worker variables or server environment. Use
+Set the public address of each app in the Worker variables or server environment. Use
 `COMMAND_CENTER_URL`, `CORE_URL` (falls back to `CORE_SSO_URL`), `VIBE_URL`,
-`PULSE_URL`, `BOTS_URL` and `ADMIN_PUBLIC_URL`. Include the Pulse origin
-for the current-app row. A signed license manifest can supply tenant
-`instance_urls` by app ID to override these settings. Use HTTPS origins
-without paths, credentials, queries or fragments. With `BLASTO_LOCAL_MODE=true`,
-HTTP also works on localhost and 127.0.0.1.
+`PULSE_URL` and `BOTS_URL`. Use HTTPS origins without paths, credentials, queries
+or fragments. With `BLASTO_LOCAL_MODE=true`, HTTP also works on localhost and
+127.0.0.1.
 
 Pulse serves its own scripts and styles from `/assets`. Each address names its content, so a browser downloads a file once and again only after an update. A proxy in front of Pulse should keep the `Cache-Control` headers as they are. The page and every API answer use `no-store` and must not be cached.
 
-The authenticated `GET /api/app-switcher` returns the six Blasto apps in
-canonical order when each destination URL resolves. Signed `instance_urls`
-win, then the environment origins above. On `*.dev.blasto.dev` or
-`*.blasto.dev`, missing origins fall back to the sibling host on that
-same environment. Localhost and other hosts default to the production
-siblings. The page keeps those server-resolved destinations, including an
-explicit sibling on another environment. A signed license limits the list
-to its products. Admin is not a licensed product, so it is always listed.
-Opening Admin still requires one of the Core permissions `admin:read`,
-`admin:operate` or `admin:admin`.
+The authenticated `GET /api/app-switcher` returns each Blasto app that has a safe
+address, in a fixed order. An app without an address is left out. Without
+`PULSE_URL`, Pulse uses the address of the page for itself. Only pages on
+`blasto.dev` and `dev.blasto.dev` also know the hosted apps of the same
+environment. Pulse on your own domain never links to them by default.
 
-People who are signed out see all six apps for the environment in the page
-address. `*.dev.blasto.dev` pages link to development and every other host
-links to production. The same list appears when the apps cannot be loaded.
+People who are signed out see no other apps on your own domain. The list is
+hidden while it has fewer than two apps.
 
 On desktop, the nine-dot switcher is at the far left of the header. On
 phones, the menu button takes its place and lists the same apps. Use
 Cmd/Ctrl + K to search when two or more destinations exist.
-Sign-in, foreground refresh and the browser event `entitlements-changed`
-reload the list. Switching opens the configured origin and leaves authentication
+Signing in and returning to the page reload the list. Switching opens the configured origin and leaves authentication
 to the destination's Core sign-in flow.

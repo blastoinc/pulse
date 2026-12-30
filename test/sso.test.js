@@ -78,7 +78,7 @@ function fixture(t, { role = "analyst", env = {} } = {}) {
   t.mock.method(globalThis, "fetch", serve);
   const db = new KV();
   const app = new PulseApp(db, {
-    BLASTO_INVITE_CODES: "TEST", CORE_SSO_URL: core + "/", CORE_SSO_CLIENT_SECRET: secret, ...env,
+    BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST", CORE_SSO_URL: core + "/", CORE_SSO_CLIENT_SECRET: secret, ...env,
   });
   const request = (path, { token, cookie, data, method, body, origin = base } = {}) => app.fetch(new Request(origin + path, {
     method: method ?? (data || body ? "POST" : "GET"),
@@ -360,7 +360,7 @@ test("Core access tokens work for Pulse clients only", async (t) => {
 test("existing accounts keep their work and links never move between Core users", async (t) => {
   const { db, call, login, state } = fixture(t);
   await call("health"); // Finish starting before another app opens the same data.
-  const local = new PulseApp(db, { BLASTO_INVITE_CODES: "TEST" });
+  const local = new PulseApp(db, { BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST" });
   const post = (path, data) => local.fetch(new Request(base + "/api/auth/" + path,
     { method: "POST", body: JSON.stringify(data) }));
   const account = { email: "ana@example.org", password };
@@ -714,10 +714,10 @@ test("only a silent check that comes back signed out pauses the next one, for 90
   assert.ok(guest.elements.main.innerHTML.includes('href="/api/auth/sso/login">' + translate("en", "ssoLogin")));
 });
 
-test("switcher uses Core scopes and Admin permissions from the requesting session", async t => {
+test("switcher lists every app whatever the Core scopes, and keeps session permissions apart", async t => {
   const { db, call, state, login } = fixture(t, { role: "admin", env: {
-    PULSE_URL: "https://pulse.test", CORE_URL: "https://core.test", ADMIN_PUBLIC_URL: "https://admin.test",
-    verifiedManifest: () => ({ access: "active", state: "active", tenant_id: "one", entitlements: { products: ["*"] } }),
+    PULSE_URL: "https://pulse.test", CORE_URL: "https://core.test",
+    VIBE_URL: "https://vibe.test", BOTS_URL: "https://bots.test", COMMAND_CENTER_URL: "https://command.test",
   } });
   state.user.product_scopes = ["pulse"];
   const first = await login();
@@ -727,8 +727,8 @@ test("switcher uses Core scopes and Admin permissions from the requesting sessio
   const stored = db.list({ prefix: "session:" }).map(([, session]) => session);
   assert.deepEqual(stored.find(s => s.product_scopes?.includes("core"))?.permissions, [...roles.admin, "admin:read"]);
   const ids = async ({ token }) => (await call("app-switcher", { token })).switcher.entitled_apps.map(a => a.id);
-  assert.deepEqual(await ids(first), ["command-center", "core", "vibe", "pulse", "bots", "admin"]);
-  assert.deepEqual(await ids(second), ["command-center", "core", "vibe", "pulse", "bots", "admin"]);
+  assert.deepEqual(await ids(first), ["command-center", "core", "vibe", "pulse", "bots"]);
+  assert.deepEqual(await ids(second), ["command-center", "core", "vibe", "pulse", "bots"]);
 });
 
 test("theme preference uses the Core session without exposing it", async (t) => {
