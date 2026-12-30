@@ -1175,7 +1175,7 @@ test("setup needs the operator's code outside local mode", async () => {
     assert.equal(response.status, 503);
     const body = await response.json();
     assert.equal(body.error, "SETUP_CODE_NOT_CONFIGURED");
-    assert.match(body.message, /BLASTO_SETUP_CODE/);
+    assert.match(body.message, /no setup code yet/);
     assert.equal(db.get("owner"), undefined);
   }
   const { call, db } = fixture({ BLASTO_SETUP_CODE: " Open sesame " });

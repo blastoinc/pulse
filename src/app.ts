@@ -1,7 +1,7 @@
 import { readImport } from "./memory-import.ts";
 import { contextEntries, contextPeer, systemContext } from "./system-context.ts";
 import {
-  ask, bool, constant, copy, dict, either, errorStatus, flags, list as listOf, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts, yes,
+  ask, bool, constant, copy, either, errorStatus, flags, list as listOf, mapOf, maybe, no, nullable, num, object, oneOf, pack, str, urlFacts, yes,
   discovery, type Answer,
 } from "./blasto-runtime.ts";
 import { refuse, RulesFailure } from "./failure.ts";
@@ -90,6 +90,13 @@ const healthShape = object({
 const capabilitiesShape = object({
   service: oneOf("blasto-pulse"), capabilities: mapOf(either(bool, either(listOf(str), listOf(section)))),
 });
+/** The fixed answer for older apps that still ask about a license. */
+const licenseView = () => constant("route.license", object({
+  ok: yes, mode: oneOf("free"), valid: yes, status: oneOf("active"), plan: oneOf("community"), is_comped: no, is_trial: no,
+  trial_days_remaining: nullable(num), expires_at: nullable(str), entitlements: object({ products: listOf(str) }),
+  grace_until: nullable(str),
+  license: object({ source: oneOf("local"), status: oneOf("active"), expires_at: nullable(str) }),
+}));
 const policy = () => constant("route.policy", object({
   api_version: str, headers: mapOf(str), cors: mapOf(str), markdown: mapOf(str), login_path: str, theme_path: str,
 }));
@@ -365,10 +372,10 @@ export class PulseApp {
       case "settings.save":
         return this.settings(u, lang, action === "settings.save" ? b : undefined);
       case "license":
-        return json(constant("route.license", dict));
+        return json(licenseView());
       case "walkthrough":
         return json({
-          license: constant("route.license", dict).license,
+          license: licenseView().license,
           database: databaseSetup(env.STORAGE_BACKEND),
           checklist: ask("workspace.checklist", {
             owner: db.get("owner"), settings: pack(this.preferences(ws)), mail: !!env.MAIL,

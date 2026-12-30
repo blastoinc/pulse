@@ -214,6 +214,9 @@ test("one lost or altered answer refuses the request instead of weakening it", a
     [{ "trust.plan": plan }, "POST", "trust/dry-run", lease],
     // Only an audit download may skip the credential filter.
     [{ "trust.reply": '{"headers":{}}' }, "GET", "trust/caps"],
+    // An incomplete answer for older apps must not look like a success.
+    [{ "route.license": "{}" }, "GET", "license/status"],
+    [{ "route.license": "{}" }, "GET", "setup/walkthrough"],
     // Errors never carry a success status.
     [{ "trust.plan": '{"error":{"status":200,"code":"unavailable"}}' }, "GET", "trust/caps"],
     [{ "route.problem": '{"status":200,"body":{"error":"fine"}}' }, "GET", "unknown"],
