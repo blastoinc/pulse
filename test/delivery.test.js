@@ -12,7 +12,7 @@ const research = { industry: "Healthcare", persona: "Clinic manager", workflow: 
 const year = "public, max-age=31536000, immutable";
 
 async function fixture() {
-  const app = new PulseApp(new KV(), { BLASTO_INVITE_CODES: "TEST" });
+  const app = new PulseApp(new KV(), { BOTS_URL: "https://bots.test", BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST" });
   const get = (path, headers = {}) => app.fetch(new Request(base + path, { headers }));
   const call = async (path, { token, data, method = data ? "POST" : "GET" } = {}, status = 200) => {
     const response = await app.fetch(new Request(base + "/api/" + path, {
@@ -146,7 +146,7 @@ test("the first view needs one account request, and settings load side by side",
   assert.match(page.main(), /data-action="review"/);
   page.requests.length = 0;
   const pending = page.context.page(2);
-  assert.deepEqual(page.requests, ["GET /api/opportunities", "GET /api/settings", "GET /api/license/status"]);
+  assert.deepEqual(page.requests, ["GET /api/opportunities", "GET /api/settings"]);
   await pending;
   assert.match(page.main(), /id="settings"/);
 });

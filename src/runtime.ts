@@ -1,7 +1,7 @@
 import { PulseApp } from "./app.ts";
 import { ask, copy, errorStatus, mapOf, object, oneOf } from "./blasto-runtime.ts";
 import { refuse } from "./failure.ts";
-import { License } from "./licensing.ts";
+import { withCors } from "./local.ts";
 import { failure, StorageConflict, StorageFailure, type RemoteStorage } from "./adapters/database.ts";
 import type { Storage } from "./adapters/storage.ts";
 import { render } from "./i18n/catalog.ts";
@@ -18,21 +18,12 @@ function liveness(request: Request) {
 }
 
 export function runtime(storage: Pick<Storage, "db" | "transaction">, config: Partial<Env>) {
-  const license = new License(config, storage.db);
   let app: PulseApp | undefined;
   return async (request: Request) => {
     const live = liveness(request);
     if (live) return live;
-    return license.serve(request, () => {
-      app ??= new PulseApp(storage.db, {
-        ...config,
-        beforeResearchCommit: req => license.beforeCommit(req),
-        verifiedManifest: () => license.manifest,
-        licenseStatus: () => ({
-          source: "admin", status: license.status,
-          expires_at: license.expiresAt,
-        }),
-      }, storage.transaction);
+    return withCors(request, config, () => {
+      app ??= new PulseApp(storage.db, config, storage.transaction);
       return app.fetch(request);
     });
   };

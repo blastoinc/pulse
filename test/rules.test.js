@@ -1,10 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { ask, bool, either, list, maybe, num, object, oneOf, pack, str } from "../src/blasto-runtime.ts";
 import { PulseApp } from "../src/app.ts";
-import { License } from "../src/licensing.ts";
+import { withCors } from "../src/local.ts";
 import { runtime } from "../src/runtime.ts";
 import { catalogs, render } from "../src/i18n/catalog.ts";
 
@@ -133,26 +132,12 @@ test("a broken module refuses every app route", async t => {
   assert.equal(db.data.size, before);
 });
 
-test("a broken module never grants a license", async t => {
-  const env = { BLASTO_LICENSE_KEY: "key", LICENSE_ED25519_PUBLIC_KEY: "public" };
+test("a broken module refuses at the shared entrypoint", async t => {
   const request = () => new Request("https://pulse.example/api/settings", { headers: { Cookie: "pulse=guess" } });
   for (const output of [...outputs, "true"]) {
     t.mock.restoreAll();
-    t.mock.method(globalThis, "fetch", async () => Response.json({ signed: "e30.e30" }));
     broken(t, output);
-    let served = false;
-    const license = new License(env, storage());
-    const response = await license.serve(request(), async () => { served = true; return new Response(); });
-    assert.equal(served, false, String(output));
-    assert.equal(response.status, 402, String(output));
-    const body = await response.json();
-    assert.equal(body.code, "LICENSE_SUSPENDED");
-    assert.equal(body.error, catalogs.en["billing.lock"]);
-  }
-  for (const output of [...outputs, "true"]) {
-    t.mock.restoreAll();
-    broken(t, output);
-    const serve = runtime({ db: storage(), transaction: work => work() }, env);
+    const serve = runtime({ db: storage(), transaction: work => work() }, {});
     assert.equal((await serve(new Request("https://pulse.example/healthz"))).status, 503, String(output));
     assert.equal((await serve(request())).status, 503, String(output));
   }
@@ -229,6 +214,9 @@ test("one lost or altered answer refuses the request instead of weakening it", a
     [{ "trust.plan": plan }, "POST", "trust/dry-run", lease],
     // Only an audit download may skip the credential filter.
     [{ "trust.reply": '{"headers":{}}' }, "GET", "trust/caps"],
+    // An incomplete answer for older apps must not look like a success.
+    [{ "route.license": "{}" }, "GET", "license/status"],
+    [{ "route.license": "{}" }, "GET", "setup/walkthrough"],
     // Errors never carry a success status.
     [{ "trust.plan": '{"error":{"status":200,"code":"unavailable"}}' }, "GET", "trust/caps"],
     [{ "route.problem": '{"status":200,"body":{"error":"fine"}}' }, "GET", "unknown"],
@@ -260,66 +248,26 @@ test("one lost or altered answer refuses the request instead of weakening it", a
   assert.equal((await call("POST", "migrations/run", { dry_run: true }, token)).status, 200);
 });
 
-test("the license gate accepts only its own words", async t => {
-  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  const env = { BLASTO_LICENSE_KEY: "key", LICENSE_ED25519_PUBLIC_KEY: publicKey.export({ format: "der", type: "spki" }).toString("base64url") };
-  let now = Date.now(), online = true;
-  t.mock.method(Date, "now", () => now);
-  const iso = time => new Date(time).toISOString();
-  const payload = Buffer.from(JSON.stringify({
-    license_id: "id", tenant_id: "tenant", access: "active", state: "active", entitlements: { products: ["pulse"] },
-    offlineGraceHours: 0, issuedAt: iso(now), nextCheckInAt: iso(now + 3600000), expires_at: null,
-  })).toString("base64url");
-  const signed = payload + "." + sign(null, Buffer.from(payload), privateKey).toString("base64url");
-  t.mock.method(globalThis, "fetch", async () => { if (!online) throw Error("offline"); return Response.json({ signed }); });
-  const license = new License(env, storage());
-  const serve = (path = "/api/settings", method = "GET") =>
-    license.serve(new Request("https://pulse.example" + path, { method }), async () => new Response("served"));
-  assert.equal((await serve()).status, 200);
-  // The grant has ended. A vague answer about its age must not extend it.
-  now += 7200000;
-  online = false;
-  for (const answers of [{ "license.fresh": "true" }, { "license.fresh": "1" }, { "license.fresh": "{}" }, {},
-    { "license.exempt": "true" }, { "license.exempt": '"yes"' }, { "license.exempt": "{}" }]) {
-    altered(t, answers);
-    for (const [path, method] of [["/api/settings"], ["/api/research/runs", "POST"]]) {
-      const response = await serve(path, method);
-      assert.equal(response.status, 503, JSON.stringify(answers) + path);
-      assert.equal((await response.json()).code, "LICENSE_UNAVAILABLE");
-    }
-    WebAssembly.Instance.mock.restore();
-  }
-});
-
-test("a failed CORS rule refuses the request without showing billing", async t => {
+test("a failed CORS rule refuses the request", async t => {
   altered(t, { "origin.cors": "false" });
-  const response = await new License({}, storage()).serve(
-    new Request("https://pulse.test/", { headers: { Origin: "https://pulse.test" } }),
+  const response = await withCors(
+    new Request("https://pulse.test/", { headers: { Origin: "https://pulse.test" } }), {},
     () => assert.fail("unexpected app request"));
   assert.equal(response.status, 503);
-  assert.equal((await response.json()).code, undefined);
 });
 
-test("a suspension leaves only public icons and Sign out reachable", async t => {
-  t.mock.method(globalThis, "fetch", () => { throw new Error("Unexpected request"); });
-  const serve = runtime({ db: storage(), transaction: work => work() }, {});
-  const send = (method, path, headers = {}) =>
-    serve(new Request("https://pulse.dev.blasto.dev" + path, { method, headers, body: method === "POST" ? "{}" : undefined }));
-  assert.equal((await send("GET", "/repo-icons/pulse.svg")).status, 200);
-  assert.equal((await send("GET", "/repo-icons/../api/settings")).status, 402);
-  assert.equal((await send("POST", "/api/auth/logout")).status, 200);
-  assert.equal((await send("POST", "/api/auth/logout", { Origin: "https://evil.example" })).status, 403);
-  for (const [method, path] of [["POST", "/repo-icons/pulse.svg"], ["GET", "/api/auth/logout"], ["DELETE", "/api/auth/logout"],
-    ["POST", "/api/auth/logout/"], ["POST", "/api/auth/login"], ["POST", "/api/auth/setup"], ["GET", "/api/auth/session"],
-    ["GET", "/api/app-switcher"], ["GET", "/assets/app.js"], ["GET", "/api/bootstrap"], ["GET", "/api/health"], ["POST", "/api/recovery/rollback"]])
-    assert.equal((await send(method, path)).status, 402, method + " " + path);
-  const page = await send("GET", "/");
-  assert.equal(page.status, 402);
-  assert.match(page.headers.get("Content-Security-Policy"), /img-src 'self'; connect-src 'self'; frame-ancestors 'none'$/);
-  // The visitor is signed out, so the page falls back to every app for its environment.
-  const html = await page.text();
-  assert.match(html, /apps: listApps\(\{"current_app":"pulse","revision":\d+,"entitled_apps":\[\]\}\?\.entitled_apps\)/);
-  assert.match(html, /data-blasto-app-switcher[\s\S]+data-blasto-app-list/);
+test("a vague answer about a code never creates an account", async t => {
+  t.mock.method(console, "error", () => {});
+  const db = storage(), app = new PulseApp(db, { BLASTO_SETUP_CODE: "TEST" });
+  const setup = body => app.fetch(new Request("https://pulse.example/api/auth/setup", { method: "POST", body: JSON.stringify(body) }));
+  const account = { email: "owner@example.org", password: "correct horse" };
+  for (const answer of ["true", "{}", "null", '{"done":false}', '{"done":"true"}', '{"error":{}}', '{"error":{"status":200,"code":"x"}}']) {
+    altered(t, { "auth.admit": answer });
+    assert.equal((await setup({ ...account, setup_code: "TEST" })).status, 503, answer);
+    WebAssembly.Instance.mock.restore();
+  }
+  assert.equal(db.get("owner"), undefined);
+  assert.equal((await setup({ ...account, setup_code: "TEST" })).status, 200);
 });
 
 test("every message chosen in Blasto exists in both languages", () => {
@@ -327,6 +275,7 @@ test("every message chosen in Blasto exists in both languages", () => {
   for (const name of readdirSync("blasto")) {
     const source = readFileSync("blasto/" + name, "utf8");
     for (const [, key] of source.matchAll(/\bfault\(\d+, "([^"]+)"\)/g)) keys.add(key);
+    for (const [, key] of source.matchAll(/\bsignupError\(\d+, "([^"]+)"/g)) keys.add(key);
     for (const [, key] of source.matchAll(/\bcopy(?:With)?\("([^"]+)"/g)) keys.add(key);
     for (const [, key] of source.matchAll(/\btrustError\(\d+, "([^"]+)"\)/g)) keys.add("trust." + key);
     if (name === "research.blasto") {

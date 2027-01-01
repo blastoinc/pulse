@@ -1,6 +1,6 @@
 services:
   pulse:
-    image: ${PULSE_IMAGE:-blastoinc/pulse:latest}
+    image: ${PULSE_IMAGE:-ghcr.io/blastoinc/pulse:latest}
     build: .
     env_file: .env
     environment:

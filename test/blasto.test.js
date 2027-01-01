@@ -10,11 +10,11 @@ test("the WASI program preserves the durable writer and API identifiers", () => 
   });
   assert.equal(invoke("route", "/api/v1/waitlist"), "waitlist");
   assert.deepEqual(JSON.parse(invoke("switcher")),
-    ["command-center", "core", "vibe", "pulse", "bots", "admin"]);
+    ["command-center", "core", "vibe", "pulse", "bots"]);
   assert.equal(invoke("sibling", "pulse.dev.blasto.dev"), ".dev.blasto.dev");
   assert.equal(invoke("sibling", "pulse.blasto.dev"), ".blasto.dev");
-  assert.equal(invoke("sibling", "localhost"), ".blasto.dev");
-  assert.equal(invoke("sibling", "pulse.example.org"), ".blasto.dev");
+  assert.equal(invoke("sibling", "localhost"), "");
+  assert.equal(invoke("sibling", "pulse.example.org"), "");
   assert.equal(invoke("sibling", "evilblasto.dev"), "");
   for (const suffix of ["/", "%00", "-other"])
     assert.notEqual(invoke("route", "/api/v1/waitlist" + suffix), "waitlist");

@@ -1,14 +1,14 @@
 import { readImport } from "./memory-import.ts";
 import { contextEntries, contextPeer, systemContext } from "./system-context.ts";
 import {
-  ask, bool, constant, copy, either, errorStatus, flags, list as listOf, mapOf, maybe, nullable, num, object, oneOf, pack, str, urlFacts, yes,
+  ask, bool, constant, copy, either, errorStatus, flags, list as listOf, mapOf, maybe, no, nullable, num, object, oneOf, pack, str, urlFacts, yes,
   discovery, type Answer,
 } from "./blasto-runtime.ts";
 import { refuse, RulesFailure } from "./failure.ts";
-import { cors as localCors, sessionCookie } from "./local.ts";
+import { cors as localCors, homeOrigin, sessionCookie } from "./local.ts";
 import { appVersion, articles, helpAnswer, helpRequest } from "./help.ts";
 import { Auth, address, profile, publicUser } from "./auth.ts";
-import { Client, endpoint, SignupError } from "./core_client.ts";
+import { Client, endpoint, refusal, refuse as refuseSignup, SignupError } from "./core_client.ts";
 import {
   STATE_COOKIE,
   coreOrigin,
@@ -38,7 +38,6 @@ import {
   type ResearchRun,
   type PlanningWorksheet,
   type ProjectShare,
-  type Workspace,
   type Settings,
   type Body,
 } from "./types.ts";
@@ -91,6 +90,13 @@ const healthShape = object({
 const capabilitiesShape = object({
   service: oneOf("blasto-pulse"), capabilities: mapOf(either(bool, either(listOf(str), listOf(section)))),
 });
+/** The fixed answer for older apps that still ask about a license. */
+const licenseView = () => constant("route.license", object({
+  ok: yes, mode: oneOf("free"), valid: yes, status: oneOf("active"), plan: oneOf("community"), is_comped: no, is_trial: no,
+  trial_days_remaining: nullable(num), expires_at: nullable(str), entitlements: object({ products: listOf(str) }),
+  grace_until: nullable(str),
+  license: object({ source: oneOf("local"), status: oneOf("active"), expires_at: nullable(str) }),
+}));
 const policy = () => constant("route.policy", object({
   api_version: str, headers: mapOf(str), cors: mapOf(str), markdown: mapOf(str), login_path: str, theme_path: str,
 }));
@@ -203,8 +209,12 @@ export class PulseApp {
     if (retry) response.headers.set("Retry-After", retry);
     return cors ? open(response) : response;
   }
-  private capabilities() {
-    return ask("route.capabilities", { extra: capabilities }, capabilitiesShape);
+  private capabilities(req: Request) {
+    const { env } = this.client;
+    return ask("route.capabilities", {
+      extra: capabilities, sso: !!coreOrigin(env), owned: !!this.db.get("owner"), local: env.BLASTO_LOCAL_MODE,
+      url: urlFacts(req.url), invite_codes: env.BLASTO_INVITE_CODES,
+    }, capabilitiesShape);
   }
   private async page(req: Request, lang: Language, error?: Failure) {
     // Only the language is needed, so this skips the check with Core.
@@ -218,7 +228,7 @@ export class PulseApp {
       return startLogin(req, env, true);
     const { site_key, headers } = ask("route.page", { lang, site: env.TURNSTILE_SITE_KEY },
       object({ site_key: str, headers: mapOf(str) }));
-    return new Response(html(await assetLinks(), this.capabilities().capabilities, lang, u?.preferred_language,
+    return new Response(html(await assetLinks(), this.capabilities(req).capabilities, lang, u?.preferred_language,
       sso ? policy().login_path : "", error?.message, site_key, appSwitcher(env, u, sso, req.url)), {
       status: error?.status ?? 200, headers,
     });
@@ -263,13 +273,10 @@ export class PulseApp {
         asked: req.headers.get("X-API-Version"),
       }, healthShape));
     if (action === "capabilities")
-      return json(this.capabilities());
+      return json(this.capabilities(req));
     if (action.startsWith("sso.")) return this.sso(req, action, lang);
+    if (action === "waitlist") refuseSignup(ask("route.waitlist", {}, object({ error: refusal })).error);
     const b = at.body ? await this.body(req, at) : {};
-    if (action === "waitlist") {
-      await verifyTurnstile(b["cf-turnstile-response"], env, req, "waitlist");
-      return open(json({ ok: true, data: await this.client.waitlist(b, lang) }));
-    }
     if (action.startsWith("auth.")) {
       const name = action.slice("auth.".length);
       await verifyTurnstile(b["cf-turnstile-response"], env, req, name);
@@ -365,17 +372,15 @@ export class PulseApp {
       case "settings.save":
         return this.settings(u, lang, action === "settings.save" ? b : undefined);
       case "license":
-      case "walkthrough": {
-        const license = await this.client.license(db.get<Workspace>("workspace:" + ws)!.created_at);
-        if (action === "license") return json({ license });
+        return json(licenseView());
+      case "walkthrough":
         return json({
-          license,
+          license: licenseView().license,
           database: databaseSetup(env.STORAGE_BACKEND),
           checklist: ask("workspace.checklist", {
-            owner: db.get("owner"), settings: pack(this.preferences(ws)), mail: !!env.MAIL, license: license.status,
+            owner: db.get("owner"), settings: pack(this.preferences(ws)), mail: !!env.MAIL,
           }, object({ owner: bool, core: bool, vibe: bool, email: bool, license: bool })),
         });
-      }
       case "runs.list":
         return json({ runs: this.runs(ws), prefill: researchPrefill(contextEntries(db, u)) });
       case "runs.create": {
@@ -385,8 +390,6 @@ export class PulseApp {
         const context = settings.core_url && contextPrompt(entries,
           [data.industry, data.persona, data.workflow, ...Object.values(data.notes)].join(" "), lang);
         const { source, items, incident } = await this.client.research(data, ws, settings, lang, feeds.items, context);
-        const suspended = await env.beforeResearchCommit?.(req);
-        if (suspended) return suspended;
         if (incident) await this.incident(u, incident);
         const run = researchRun(data, ws, source, items.map((o: Opportunity) => o.id), feeds.items, feeds.notes);
         const opportunities = prioritized(entries, items);
@@ -399,7 +402,7 @@ export class PulseApp {
         }
         if (learnable) await remember(db, env, u, "run", run.id, data);
         if (settings.email_notifications)
-          await this.client.notify(u.email, items.length, lang).catch(() => console.warn("Notification failed"));
+          await this.client.notify(u.email, items.length, lang, homeOrigin(req, env)).catch(() => console.warn("Notification failed"));
         return json({ run, opportunities }, 201);
       }
       case "run.read":

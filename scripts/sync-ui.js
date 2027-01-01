@@ -17,7 +17,7 @@ export function bundle() {
     head: head.trim(),
     css: styles(css),
     js: js.trim(),
-    // Kept apart from css, because the license page embeds css and may load no file.
+    // Kept apart from css, so the kit stays usable in a page that may load no file.
     fontCss: styles(readFileSync(new URL("blasto-fonts.css", vendored), "utf8")),
     fonts: Object.fromEntries(fonts.map(name => [name, readFileSync(new URL("fonts/" + name, vendored)).toString("base64")])),
   };

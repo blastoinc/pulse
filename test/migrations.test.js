@@ -152,7 +152,7 @@ test("watchdog ignores old crashes and detects interrupted boots across restarts
 const base = "https://pulse.blasto.dev";
 async function fixture() {
   const db = new KV(),
-    app = new PulseApp(db, { BLASTO_INVITE_CODES: "TEST" });
+    app = new PulseApp(db, { BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST" });
   async function call(
     path,
     body,

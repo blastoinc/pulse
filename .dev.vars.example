@@ -1,6 +1,7 @@
-# Optional switcher origins. Use HTTPS without a path.
-COMMAND_CENTER_URL=""
+# The HTTPS address of this Pulse, without a path. Links in email need it.
 PULSE_URL=""
+# Optional addresses of your other Blasto apps. The app switcher lists the ones you set.
+COMMAND_CENTER_URL=""
 BOTS_URL=""
 CORE_URL=""
 CORE_API_TOKEN=""
@@ -10,15 +11,12 @@ CORE_SSO_CLIENT_ID="pulse"
 CORE_SSO_CLIENT_SECRET=""
 VIBE_URL=""
 VIBE_API_TOKEN=""
-EMAIL_FROM="pulse@blasto.dev"
-BLASTO_LICENSE_KEY=""
-LICENSE_TENANT_ID=""
-LICENSE_ED25519_PUBLIC_KEY=""
-# Admin address in the app switcher. Empty uses the admin host of the same Blasto environment.
-# Licensing has its own default.
-ADMIN_PUBLIC_URL=""
-LICENSE_OFFLINE_GRACE_HOURS="72"
+EMAIL_FROM=""
+# Local mode on this computer needs no setup code. Deployed Workers need the BLASTO_SETUP_CODE secret.
 BLASTO_LOCAL_MODE="true"
+BLASTO_SETUP_CODE=""
+# Optional. Codes that let more people register, separated by commas. Registration is closed when empty.
+BLASTO_INVITE_CODES=""
 # Optional Cloudflare Turnstile. Leave both keys empty to disable bot checks.
 TURNSTILE_SITE_KEY=""
 TURNSTILE_SECRET_KEY=""

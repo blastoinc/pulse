@@ -25,6 +25,17 @@ export function publicOrigin(url: Map<string, string>): string {
     return !loopback(url) && origin.startsWith("http:") ? "https:" + origin.stripPrefix("http:") : origin;
 }
 
+// The address of this Pulse for links in mail, or "" when it is unknown. The Host header can be forged, so an
+// address from the request counts only for the hosted deployments and on this computer. Everyone else sets PULSE_URL.
+export function homeOrigin(a: Map<string, string>): string {
+    const own = serviceOrigin(raw(a, "home"), packed(raw(a, "home_parsed")));
+    if (!failed(own) && own !== "\"\"") return textOf(own);
+    const url = packed(raw(a, "url"));
+    const origin = text(url, "origin");
+    const hosted = ["https://pulse.blasto.dev", "https://pulse.dev.blasto.dev"].includes(origin);
+    return hosted || localRequest(text(a, "local"), url) ? origin : "";
+}
+
 export function localCors(a: Map<string, string>): string {
     const url = packed(raw(a, "url"));
     const parsed = packed(raw(a, "parsed"));
@@ -56,12 +67,6 @@ export function serviceOrigin(input: string, url: Map<string, string>): string {
         || (protocol === "http:" && ["localhost", "127.0.0.1"].includes(text(url, "hostname")))))
         return fault(400, "Use an HTTPS origin");
     return quote(origin);
-}
-
-// Which setting holds the Admin address. Signup has a default. License status is local without one.
-export function adminAddress(a: Map<string, string>): string {
-    const last = text(a, "use") === "signup" ? "https://admin.blasto.dev" : text(a, "legacy");
-    return quote([text(a, "api"), text(a, "admin"), last].find(address => address !== "") ?? "");
 }
 
 // Whether an origin may receive the deployment token. Without VIBE_URL, only the Blasto Vibe
@@ -117,10 +122,10 @@ export function originOps(op: string, a: Map<string, string>): string {
     return match (op) {
         "origin.local" => flag(localRequest(text(a, "local"), packed(raw(a, "url")))),
         "origin.public" => quote(publicOrigin(packed(raw(a, "url")))),
+        "origin.home" => quote(homeOrigin(a)),
         "origin.cors" => localCors(a),
         "origin.cookie" => cookieText(a),
         "origin.service" => serviceOrigin(raw(a, "input"), packed(raw(a, "parsed"))),
-        "origin.admin" => adminAddress(a),
         "origin.call" => serviceCall(a),
         "origin.page" => vibePage(a),
         _ => ""

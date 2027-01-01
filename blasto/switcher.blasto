@@ -1,4 +1,5 @@
-import { fault, object, packed, pair, parts, quote, raw, text, texts, yes } from "./json.blasto";
+import { fault, object, packed, pair, quote, raw, text, texts, yes } from "./json.blasto";
+import { publicOrigin } from "./origins.blasto";
 import { digits, only } from "./text.blasto";
 import { siblingEnv, slug } from "./validation.blasto";
 
@@ -12,8 +13,7 @@ export function blastoApps(): Apps {
         { id: "core", name: "Blasto Core", settings: ["CORE_URL", "CORE_SSO_URL"], scheme: "", subdomain: "core" },
         { id: "vibe", name: "Blasto Vibe", settings: ["VIBE_URL"], scheme: "blasto-vibe://", subdomain: "vibe" },
         { id: "pulse", name: "Blasto Pulse", settings: ["PULSE_URL"], scheme: "blasto-pulse://", subdomain: "pulse" },
-        { id: "bots", name: "Blasto Bots", settings: ["BOTS_URL"], scheme: "blasto-bots://", subdomain: "bots" },
-        { id: "admin", name: "Blasto Admin", settings: ["ADMIN_PUBLIC_URL"], scheme: "", subdomain: "admin" }] };
+        { id: "bots", name: "Blasto Bots", settings: ["BOTS_URL"], scheme: "blasto-bots://", subdomain: "bots" }] };
 }
 
 export function appIds(): string {
@@ -21,18 +21,17 @@ export function appIds(): string {
     return JSON.stringify(apps.all.map(app => app.id));
 }
 
-// The written addresses of each app in order of preference: the signed manifest,
-// the settings, then the sibling host on the same Blasto environment.
-// Localhost and other hosts fall back to the production sibling origins.
+// The written addresses of each app in order of preference: the settings, the address of this page
+// for Pulse itself, then the sibling host on the same Blasto environment.
 export function appAddresses(a: Map<string, string>): string {
-    const signed = packed(raw(a, "signed"));
+    const url = packed(raw(a, "url"));
     const env = packed(raw(a, "env"));
-    const suffix = siblingEnv(text(packed(raw(a, "url")), "hostname"));
+    const suffix = siblingEnv(text(url, "hostname"));
     const all: string[] = [];
     const apps = blastoApps();
     for (const app of apps.all) {
         const setting = app.settings.find(name => text(env, name) !== "") ?? "";
-        const written = [text(signed, app.id), text(env, setting), suffix === "" ? "" : "https://" + app.subdomain + suffix];
+        const written = [text(env, setting), app.id === "pulse" ? publicOrigin(url) : "", suffix === "" ? "" : "https://" + app.subdomain + suffix];
         all.push(pair(app.id, texts(written.filter(address => address !== ""))));
     }
     return object(all);
@@ -105,22 +104,11 @@ export function fingerprint(text: string): u64 {
     return hash;
 }
 
-export function offersProduct(products: string[], id: string): boolean {
-    return products.includes(quote("*")) || products.includes(quote(id));
-}
-
-// Blasto Admin is how a customer manages the license itself, so no license lists it as a product.
-export function listed(app: App, signed: boolean, products: string[]): boolean {
-    return !signed || app.id === "admin" || offersProduct(products, app.id);
-}
-
-// The top bar lists licensed apps and Admin with safe addresses. Destination apps enforce their own Access.
-// A signed-out visitor gets no list, so the page shows every app for its own environment.
+// The top bar lists every app with a safe address. Destination apps enforce their own Access.
+// A signed-out visitor gets no list, because the addresses belong to the installation.
 export function switcherView(a: Map<string, string>): string {
     const items: string[] = [];
     const urls = packed(raw(a, "urls"));
-    const products = parts(raw(a, "products"));
-    const signed = yes(a, "signed");
     const viewer = yes(a, "viewer");
     const apps = blastoApps();
     for (const app of apps.all) {
@@ -133,7 +121,7 @@ export function switcherView(a: Map<string, string>): string {
             return fault(503, "rulesUnavailable");
         }
         // These values need no JSON escapes, so the text matches JSON.stringify.
-        if (viewer && origin !== "" && listed(app, signed, products.all)) items.push(`{"id":"${app.id}","name":"${app.name}","icon_key":"${app.id}","web_url":"${origin}","uri_scheme":${app.scheme === "" ? "null" : "\"" + app.scheme + "\""},"sso_handoff":${yes(a, "sso")}}`);
+        if (viewer && origin !== "") items.push(`{"id":"${app.id}","name":"${app.name}","icon_key":"${app.id}","web_url":"${origin}","uri_scheme":${app.scheme === "" ? "null" : "\"" + app.scheme + "\""},"sso_handoff":${yes(a, "sso")}}`);
     }
     const found = "[" + items.join(",") + "]";
     return object([pair("current_app", quote("pulse")),

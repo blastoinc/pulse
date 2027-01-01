@@ -12,19 +12,35 @@ The installer chooses Hyperdrive with MySQL.
 
 Blasto Node is a separate product that installs compute and the AI worker. Pulse does not need it to start. Without a Blasto Core connection, research runs offline.
 
-After installation, open Pulse and create the owner account with your invite code.
+After installation, open Pulse and create the owner account with the setup code of your installation.
 
-To run the licensed Blasto Pulse Docker image on your own server, see [self-hosting](self-hosting.md).
+Blasto Pulse is free. To run its Docker image on your own server, see [self-hosting](self-hosting.md).
 
 ## Manual setup
 
-The rest of this page is a reference for operators and Blasto developers. The `npm` and `npx wrangler` commands run from this repository and are for Blasto developers. Customers use the compiled packages above.
+The rest of this page is a reference for operators and Blasto developers. The `npm` and `npx wrangler` commands run from this repository and are for Blasto developers. Everyone else can use the installer or the Docker image above.
 
 ### Local development
 
-Use a current Node 22 release. Run `npm ci`, copy `.dev.vars.example` to `.dev.vars` and run `npm run dev`. Configure licensing per [self-hosting](self-hosting.md). For offline signup only, set `BLASTO_INVITE_CODES` in `.dev.vars` to comma-separated reusable codes. This bypasses Admin redemption and logs a warning once per isolate. Never deploy this override. Wrangler maintains local state under `.wrangler`. Local and deployed accounts are separate.
+Use a current Node 22 release. Run `npm ci`, copy `.dev.vars.example` to `.dev.vars` and run `npm run dev`. The example turns on local mode, which needs no setup code on your own computer. Wrangler maintains local state under `.wrangler`. Local and deployed accounts are separate.
 
-The first successful setup creates the owner. Complete setup in a restricted environment before allowing public traffic. After setup, Create workspace registers another account with its own private data. Both steps require an invite code. Email ownership remains unverified. Restrict access and rate-limit auth routes at the edge for a private installation. Confirm the identity of each recipient before sharing.
+### The first owner
+
+The first successful setup creates the owner. Make up a long random code, for example with `openssl rand -hex 24`, and save it as `BLASTO_SETUP_CODE` before you open Pulse to others. On Workers use `npx wrangler secret put BLASTO_SETUP_CODE`. Elsewhere put it in `.env`. Pulse asks for this code once. After that you can remove it.
+
+| Answer from `POST /api/auth/setup` | Meaning |
+| --- | --- |
+| 503 `SETUP_CODE_NOT_CONFIGURED` | The installation has no `BLASTO_SETUP_CODE` yet. |
+| 403 `SETUP_CODE_INVALID` | The code is missing or wrong. |
+| 429 `RATE_LIMITED` | There were 10 wrong codes in one minute. Wait for the seconds in `Retry-After`. |
+
+Send the code as `setup_code`. `invite_code` and `inviteCode` work too, for older apps. Only `BLASTO_LOCAL_MODE=true` on localhost, 127.0.0.1 or ::1 works without a code.
+
+### More accounts
+
+Registration is closed, and `POST /api/auth/register` returns 403 `REGISTRATION_CLOSED`. To open it, set `BLASTO_INVITE_CODES` to codes that you make up, separated by commas. Upper and lower case do not matter. Each code works until you remove it. Pulse checks codes itself and asks no other service. Each new account has its own private data.
+
+Email ownership remains unverified. The limit on wrong codes is kept in memory and counts all visitors together, so also rate-limit auth routes at the edge. Confirm the identity of each recipient before sharing.
 
 ## Database
 
@@ -52,17 +68,17 @@ Keep Hyperdrive caching disabled. Cached reads can return old sessions and permi
 
 Self-hosted servers cannot use Hyperdrive or D1 bindings. Set `STORAGE_BACKEND=mysql` and `DATABASE_URL` in `.env` to use a direct MySQL connection. See [self-hosting](self-hosting.md#persistence-and-mail).
 
-An unset `STORAGE_BACKEND` (or `cloudflare`) keeps data in PulseDO storage, so existing Workers need no changes. Switching databases does not move data. An empty database opens owner setup again, so restrict access while you switch.
+An unset `STORAGE_BACKEND` (or `cloudflare`) keeps data in PulseDO storage, so existing Workers need no changes. Switching databases does not move data. An empty database opens owner setup again, so keep `BLASTO_SETUP_CODE` set while you switch.
 
 PulseDO remains the single writer. It loads the dataset into memory, applies each request and stores changed keys in one transaction before responding. Keep the dataset well below the 128 MB Worker memory limit. If another writer changed the data, the request returns 409 `STORAGE_CONFLICT` and the next request reloads. An unreachable or misconfigured database returns 503 `STORAGE_UNAVAILABLE`.
 
 ## Deploy
 
-Provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Admin. Send it only to Admin redemption in `X-Blasto-Service-Secret` with manual redirects and no browser headers. Never expose it to clients or commit it. Without the secret or the local/CI override, setup and registration return 503 `INVITE_SERVICE_UNAVAILABLE`. Login and recovery remain available. Admin 401 and 503 also return this 503 error. On 429 `RATE_LIMITED`, wait for the number of seconds in `Retry-After` before trying again.
+Set the `BLASTO_SETUP_CODE` secret before the first visit. See [the first owner](#the-first-owner).
 
-1. Authenticate Wrangler with the intended Cloudflare account. Set the service origins as Worker variables and add credentials with `npx wrangler secret put CORE_API_TOKEN`, repeating for VIBE_API_TOKEN and ADMIN_API_TOKEN as needed. Use HTTPS origins without paths. Local development also accepts HTTP on localhost.
+1. Authenticate Wrangler with the intended Cloudflare account. Set the service origins as Worker variables and add credentials with `npx wrangler secret put CORE_API_TOKEN`, repeating for VIBE_API_TOKEN as needed. Set `PULSE_URL` to the address of Pulse. Use HTTPS origins without paths. Local development also accepts HTTP on localhost.
 2. For email, enable the commented EMAIL binding in wrangler.jsonc, configure the sending domain, set EMAIL_FROM and verify delivery to intended recipients. The optional R2_BUCKET is reserved for future attachments.
-3. Run `npm run deploy` to apply migration v1 and deploy. Assign your domain as the Worker custom domain. Protect all entry points during owner setup, including any workers.dev URL.
+3. Run `npm run deploy` to apply migration v1 and deploy. Assign your domain as the Worker custom domain.
 4. Check `GET /api/health`, finish setup, and review Settings. Run a sample research request and import to verify connectivity.
 
 ## System Context
@@ -79,9 +95,9 @@ With shared sign-in, personal sync uses the Core subject. For local accounts it 
 
 ## Optional Cloudflare Turnstile
 
-Leave `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` unset to keep browser forms working without a bot check. Set both to protect `#auth` login, register, setup and password reset, plus `#waitlist`. Store the secret with `npx wrangler secret put TURNSTILE_SECRET_KEY` on Workers, or in `.env` on a self-hosted server. Never commit the secret.
+Leave `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` unset to keep browser forms working without a bot check. Set both to protect `#auth` login, register, setup and password reset. Store the secret with `npx wrangler secret put TURNSTILE_SECRET_KEY` on Workers, or in `.env` on a self-hosted server. Never commit the secret.
 
-When both keys are set, Pulse loads the Turnstile widget, sends `cf-turnstile-response` with the form and verifies the token with Cloudflare before login, invite redemption, password email or waitlist submission. Partial configuration fails closed. Set `TURNSTILE_REQUIRED=true` to require Turnstile even if a key is missing. Native apps that use system-browser Core PKCE sign-in, the OIDC callback and bearer-authenticated API calls stay unchanged.
+When both keys are set, Pulse loads the Turnstile widget, sends `cf-turnstile-response` with the form and verifies the token with Cloudflare before login, a new account or a password email. Partial configuration fails closed. Set `TURNSTILE_REQUIRED=true` to require Turnstile even if a key is missing. Native apps that use system-browser Core PKCE sign-in, the OIDC callback and bearer-authenticated API calls stay unchanged.
 
 ## Shared sign-in with Blasto Core
 
@@ -125,11 +141,10 @@ These are the wire formats assumed by this repository. Confirm them against your
 | --- | --- | --- |
 | Blasto Core | POST CORE_URL/api/v1/ai/route with api_version, model, task pulse.research and input | Expects an opportunities array directly or under result. Each item needs title and problem, and may add kind (`feature` or `system`) and solution. Invalid or unreachable responses use general starter ideas. Pulse waits up to 100 seconds. Core needs an OpenAI or Anthropic key and a version with this endpoint. Usage counts against the installation owner in Core. |
 | Blasto Vibe | POST VIBE_URL/api/projects/import with api_version, project and markdown. With VIBE_API_TOKEN it also sends X-Blasto-User-Id, X-Blasto-User-Email and, when set, X-Blasto-User-Name. The ID is the Core user ID for accounts linked by Core sign-in and the Pulse account ID otherwise | A successful HTTP response confirms import. When its url is on VIBE_URL, Pulse opens that page, where the person picks or creates a repository. A missing origin returns the bundle. A failed import returns 502 and names the HTTP status and reason from Vibe, or says that Vibe could not be reached. Check the destination before retrying. |
-| Blasto Admin | POST ADMIN_PUBLIC_URL/api/v1/licenses/checkin | Required signed license. See [self-hosting](self-hosting.md). |
 
-The Worker and Node server use the signed check-in above. When running `PulseApp` directly without a `licenseStatus` provider, set `ADMIN_API_URL` for `GET /api/license/status?service=blasto-pulse` and use `ADMIN_API_TOKEN` for bearer authentication. The status check falls back to `BLASTO_ADMIN_URL`, then `ADMIN_URL`. With no configured origin, it reports a local 14-day trial.
+Pulse needs no license. For older apps, `GET /api/license/status` always returns the same answer with `mode` set to `free`, and looks nothing up. License and Admin settings that are still in your configuration are ignored, so you can delete them. `POST /api/v1/waitlist` and `POST /api/waitlist` return 410 `WAITLIST_CLOSED` and store nothing.
 
-Service tokens use bearer authorization and stay bound to the configured origin. Workspace overrides receive no deployment token or user identity if the origin changes. Without `VIBE_URL`, `VIBE_API_TOKEN` only goes to `https://vibe.blasto.dev` and `https://vibe.dev.blasto.dev`. Only connect services trusted to handle project data. Research completion notifications are opt-in. Password resets always attempt delivery. Without EMAIL, notices are available only in the running client's in-memory outbox for development and tests. Reset links expire in 30 minutes. They currently always point to pulse.blasto.dev, including on installations that use another domain. For local tests use the fragment on your local origin.
+Service tokens use bearer authorization and stay bound to the configured origin. Workspace overrides receive no deployment token or user identity if the origin changes. Without `VIBE_URL`, `VIBE_API_TOKEN` only goes to `https://vibe.blasto.dev` and `https://vibe.dev.blasto.dev`. Only connect services trusted to handle project data. Research completion notifications are opt-in. Password resets always attempt delivery. Without EMAIL, notices are available only in the running client's in-memory outbox for development and tests. Reset links expire in 30 minutes. They point to `PULSE_URL`. Without it, Pulse sends no reset link and logs what to set, because the address in a request can be forged. Local mode on your own computer uses the local address.
 
 ## API examples
 

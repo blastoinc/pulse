@@ -1,6 +1,7 @@
 import {
-    clock, copy, copyWith, failed, fault, flag, merge, nullish, object, packed, pair, quote, raw, text, textOf, whole, yes
+    clock, copy, copyWith, failed, fault, flag, members, merge, nullish, object, packed, pair, quote, raw, text, textOf, whole, yes
 } from "./json.blasto";
+import { localRequest } from "./origins.blasto";
 import { clean, cookie, only, required } from "./text.blasto";
 
 export function day(): i64 {
@@ -88,11 +89,13 @@ export function resetPassword(a: Map<string, string>): string {
 
 export function forgotPassword(a: Map<string, string>): string {
     const token = text(a, "token");
+    const origin = text(a, "origin");
+    if (origin === "") return `{"unset":true}`;
     return object([
         pair("record", object([pair("email", raw(a, "email")), pair("expires", `${whole(a, "now") + 1800000}`),
             pair("revision", raw(a, "revision"))])),
         pair("subject", copy("resetSubject")),
-        pair("text", copyWith("resetBody", [pair("url", quote("https://pulse.blasto.dev/#reset=" + token))]))]);
+        pair("text", copyWith("resetBody", [pair("url", quote(origin + "/#reset=" + token))]))]);
 }
 
 export function passwordMatches(a: Map<string, string>): string {
@@ -128,21 +131,64 @@ export function signupError(status: i64, code: string, retry: string): string {
         pair("retry", retry === "" ? "" : quote(retry))]))]);
 }
 
-// Each invitation use is spent once, so nothing here asks for a retry.
-export function invitePlan(a: Map<string, string>): string {
-    const code = clean(text(a, "code"));
-    if (code === "") return signupError(400, "INVITE_REQUIRED", "");
-    const override = text(a, "override");
-    if (clean(override) !== "") {
-        if (const codes: string[] = override.split(",")) {
-            return codes.some(item => clean(item) === code) ? `{"done":true}` : signupError(404, "INVITE_INVALID", "");
-        } else {
-            return signupError(404, "INVITE_INVALID", "");
-        }
+// The operator makes up the codes that let more people register, in BLASTO_INVITE_CODES. Without one it stays closed.
+export function registrationOpen(codes: string): boolean {
+    return clean(codes.replaceAll(",", " ")) !== "";
+}
+
+// Always read the whole code, so the time taken says nothing about how close a guess was.
+export function sameCode(given: string, wanted: string): boolean {
+    let different: u32 = given === "" || given.length !== wanted.length ? 1 : 0;
+    const read = given + wanted;
+    let i: u32 = 0;
+    while (i < wanted.length) {
+        if (read.charAt(i) !== wanted.charAt(i)) different++;
+        i++;
     }
-    if (clean(text(a, "secret")) === "") return signupError(503, "INVITE_SERVICE_UNAVAILABLE", "");
-    return object([pair("payload", object([pair("code", quote(code)), pair("email", raw(a, "email")),
-        pair("product", quote("pulse"))])), pair("secret", quote(clean(text(a, "secret"))))]);
+    return different === 0;
+}
+
+// Invite codes ignore case, as they always have. Check all of them, whichever one matches.
+export function listed(codes: string, given: string): boolean {
+    if (const all: string[] = codes.toUpperCase().split(",")) {
+        return all.filter(code => clean(code) !== "" && sameCode(given.toUpperCase(), clean(code))).length > 0;
+    } else {
+        return false;
+    }
+}
+
+// Setup needs the operator's code, except on this computer in local mode.
+export function setupNeedsCode(a: Map<string, string>): boolean {
+    return !yes(a, "sso") && !yes(a, "owned") && !localRequest(text(a, "local"), packed(raw(a, "url")));
+}
+
+export function guessLimit(): i64 {
+    return 10;
+}
+
+// Who may create an account. The answer to a wrong code carries the new count of wrong codes for this minute.
+export function admitAccount(a: Map<string, string>): string {
+    const setup = text(a, "action") === "setup";
+    const owned = yes(a, "owned");
+    const wanted = clean(text(a, "setup_code"));
+    const invites = text(a, "invite_codes");
+    // Refuse closed registration first, so nobody learns which accounts exist.
+    if (!setup && !registrationOpen(invites)) return signupError(403, "REGISTRATION_CLOSED", "");
+    if (setup === owned) return fault(409, "Account unavailable or setup state changed");
+    if (setup && !setupNeedsCode(a)) return `{"done":true}`;
+    if (setup && wanted === "") return signupError(503, "SETUP_CODE_NOT_CONFIGURED", "");
+    const now = whole(a, "now");
+    const open = whole(a, "until") > now;
+    const wrong = open ? whole(a, "wrong") : 0;
+    if (wrong >= guessLimit()) return signupError(429, "RATE_LIMITED", `${(whole(a, "until") - now + 999) / 1000}`);
+    const given = clean(text(a, "code"));
+    if (given === "") return setup ? signupError(403, "SETUP_CODE_INVALID", "") : signupError(400, "INVITE_REQUIRED", "");
+    if (setup ? sameCode(given, wanted) : listed(invites, given)) return `{"done":true}`;
+    const refused = setup ? signupError(403, "SETUP_CODE_INVALID", "") : signupError(404, "INVITE_INVALID", "");
+    const changes = new Map<string, string>();
+    changes.set("wrong", `${wrong + 1}`);
+    changes.set("until", `${open ? whole(a, "until") : now + 60000}`);
+    return merge(members(refused), changes);
 }
 
 export function authOps(op: string, a: Map<string, string>): string {
@@ -162,7 +208,7 @@ export function authOps(op: string, a: Map<string, string>): string {
         "auth.view" => object([pair("authenticated", flag(!nullish(raw(a, "user")))),
             pair("user", nullish(raw(a, "user")) ? "null" : profile(packed(raw(a, "user")))),
             pair("sso_enabled", raw(a, "sso")), pair("sso_login_url", quote("/api/auth/sso/login"))]),
-        "auth.invite" => invitePlan(a),
+        "auth.admit" => admitAccount(a),
         _ => ""
     };
 }

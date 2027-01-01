@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
 import { register } from "node:module";
 import test from "node:test";
 import { KV } from "./adapter.js";
@@ -45,25 +44,8 @@ register("data:text/javascript," + encodeURIComponent(`
 `));
 const { default: worker, PulseDO } = await import("../src/index.ts");
 
-function licensedEnv() {
-  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  const payload = Buffer.from(JSON.stringify({
-    license_id: "fixture", tenant_id: "test", access: "active", state: "active",
-    issuedAt: new Date().toISOString(),
-    nextCheckInAt: new Date(Date.now() + 60000).toISOString(),
-    expires_at: null, offlineGraceHours: 0, entitlements: { products: ["pulse"] },
-  })).toString("base64url");
-  const signed = payload + "." + sign(null, Buffer.from(payload), privateKey).toString("base64url");
-  return {
-    BLASTO_INVITE_CODES: "TEST",
-    BLASTO_LICENSE_KEY: "fixture",
-    LICENSE_ED25519_PUBLIC_KEY: publicKey.export({ type: "spki", format: "der" }).toString("base64url"),
-    ADMIN: { fetch: async () => Response.json({ signed }) },
-  };
-}
-
-test("Worker routes through the licensed single writer and ranks offline research", async () => {
-  const env = licensedEnv();
+test("Worker routes through the single writer and ranks offline research", async () => {
+  const env = { BLASTO_SETUP_CODE: "TEST" };
   const storage = { kv: new KV(), transactionSync: work => work() };
   const writer = new PulseDO({ storage }, env);
   env.PULSE = {

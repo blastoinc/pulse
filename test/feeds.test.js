@@ -93,7 +93,7 @@ const storeReviews = {
 
 function fixture(env = {}) {
   const db = new KV(),
-    app = new PulseApp(db, { BLASTO_INVITE_CODES: "TEST", ...env });
+    app = new PulseApp(db, { BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST", ...env });
   async function call(path, data, token, status = 200, method = data ? "POST" : "GET") {
     const headers = token ? { Authorization: "Bearer " + token } : {};
     const res = await app.fetch(new Request("https://pulse.blasto.dev/api/" + path, {

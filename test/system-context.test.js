@@ -34,7 +34,7 @@ function client(app, token) {
 }
 
 async function fixture() {
-  const db = new KV(), env = { BLASTO_INVITE_CODES: "TEST" };
+  const db = new KV(), env = { BLASTO_SETUP_CODE: "TEST", BLASTO_INVITE_CODES: "TEST" };
   const app = new PulseApp(db, env);
   async function account(role, fields) {
     const email = role + "@example.org";

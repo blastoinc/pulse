@@ -115,7 +115,6 @@ test("UI, API, validation and research keys resolve in both catalogs", () => {
     "auto",
     "fast",
     "reasoning",
-    "trial",
     "active",
     "expired",
     "unknown",

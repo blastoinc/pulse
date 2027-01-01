@@ -1,16 +1,5 @@
 // Module styles for the page served by html(). They follow the vendored Blasto UI kit, which owns
 // the tokens, buttons, toasts, status strips and the nav sheet.
-/** Header and menu sheet styles that the app and license pages share. The kit sets the layout. */
-export const headerStyle = String.raw`
-      #menu { font-size: 20px; }
-      #logout { max-width: 46vw; }
-      #logoutError {
-        position: absolute; top: 100%; right: 12px; width: min(420px, 100% - 24px);
-        background: var(--blasto-surface-raised); box-shadow: var(--blasto-shadow-overlay);
-      }
-      .sheet-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
-`;
-
 export const style = String.raw`
       body { margin: 0; }
       a { color: var(--blasto-accent-text); }
@@ -256,7 +245,13 @@ export const style = String.raw`
       .sources { gap: 6px; }
 
       /* Header, page navigation and the menu sheet */
-${headerStyle}
+      #menu { font-size: 20px; }
+      #logout { max-width: 46vw; }
+      #logoutError {
+        position: absolute; top: 100%; right: 12px; width: min(420px, 100% - 24px);
+        background: var(--blasto-surface-raised); box-shadow: var(--blasto-shadow-overlay);
+      }
+      .sheet-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
       #language { width: auto; margin: 0; min-height: 36px; padding: 0 8px; }
       #theme { margin: 0; font-size: 18px; }
       nav.wrap { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }

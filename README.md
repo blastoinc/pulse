@@ -10,15 +10,19 @@ The [Blasto Stack Installer](https://github.com/blastoinc/stack-installer) is a 
 
 The installer chooses Hyperdrive with MySQL. Operators can still set the database in the manual setup notes.
 
-Blasto ships as compiled packages, so you never clone a repository or build anything. To run the licensed Docker image on your own server, see [self-hosting](docs/self-hosting.md).
+Blasto Pulse is free. Your AI provider, Cloudflare or MySQL host may still charge you for what you use there.
 
-When Pulse is ready, open its address and create the owner account with your email, a password and your invite code.
+To run Pulse on your own server, use the Docker image `ghcr.io/blastoinc/pulse`. It needs no license and no login. You can also build the image from this repository. See [self-hosting](docs/self-hosting.md).
+
+When Pulse is ready, open its address and create the owner account with your email, a password and the setup code of your installation.
+
+Report a problem or request a feature at [blastoinc/bugs](https://github.com/blastoinc/bugs). New versions are listed under [Releases](https://github.com/blastoinc/pulse/releases).
 
 ## Develop the Blasto program
 
 Pulse runs the same Blasto program on Workers and Node 22.18+. The repository includes `generated/blasto/program.wasm` so a checkout can run tests, Wrangler and Docker without a compiler. `generated/blasto/host.mjs` comes from the same build and sends the requests that a rule asks for. `generated/blasto/node.mjs` opens its database connections on Node. Wrangler imports the compiled module. The Docker build embeds its bytes in `pulse.mjs`.
 
-To change the rules in `blasto/`, use Rust with the WASI Preview 1 target and Blasto built from commit `b3ffc729` of [blastoinc/blasto](https://github.com/blastoinc/blasto) or newer. Blasto 0.8.0 cannot build it, because rules now send their own web requests and that feature is not in a release yet. Set `BLASTO_BIN` to the compiler executable if it is outside your PATH.
+To change the rules in `blasto/`, use Rust with the WASI Preview 1 target and Blasto built from commit `3242f36` of [blastoinc/blasto](https://github.com/blastoinc/blasto) or newer. Blasto 0.8.0 cannot build it, because rules now send their own web requests and that feature is not in a release yet. Set `BLASTO_BIN` to the compiler executable if it is outside your PATH.
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -31,13 +35,13 @@ node scripts/verify-compiled.mjs
 python3 scripts/blastospec_coverage.py
 ```
 
-The Blasto tests run on native and WASI targets. Commit the regenerated module and checksums with their sources. CI checks them with `node scripts/build-blasto.mjs --check`. The program holds Pulse's routing, sign-in, licensing, research and guardrail rules. The TypeScript host handles storage, network requests, cryptography and localized text. Each synchronous call uses fresh WASI memory. If the program fails or gives an unexpected answer, Pulse refuses the request.
+The Blasto tests run on native and WASI targets. Commit the regenerated module and checksums with their sources. CI checks them with `node scripts/build-blasto.mjs --check`. The program holds Pulse's routing, sign-in, account, research and guardrail rules. The TypeScript host handles storage, network requests, cryptography and localized text. Each synchronous call uses fresh WASI memory. If the program fails or gives an unexpected answer, Pulse refuses the request.
 
 ## Run locally
 
 This section is for Blasto developers working in this repository.
 
-See [self-hosting](docs/self-hosting.md) for Docker, MySQL, PostgreSQL and localhost HTTP. Configure a signed commercial license before starting any runtime.
+See [self-hosting](docs/self-hosting.md) for Docker, MySQL, PostgreSQL and localhost HTTP.
 
 Use Node 22 and npm. The development and deployment scripts invoke Wrangler through npx. Pulse has no runtime packages. Blasto talks to MySQL itself, through Hyperdrive on Workers and directly from Node.
 
@@ -50,19 +54,17 @@ npm run dev
 
 To run the Node server from source, use Node 22.18 or newer and run `node --env-file=.env src/server.ts`. To build and run a local image, use `docker compose up -d --build --pull never`.
 
-Open the local URL and create the owner account. Offline research requires no Core or Vibe keys. License checks still apply.
+Open the local URL and create the owner account. Local mode on your own computer needs no setup code. Offline research requires no Core or Vibe keys.
 
-## Invite-only signup
+## Accounts
 
-Open Pulse and enter an invite code to create the owner account. Additional accounts also require an invite. Existing users can sign in and reset passwords as before. To request an invitation, use the signup form or [join the waitlist](https://blasto.dev/#waitlist).
+The first account is the owner. Creating it needs the code that you saved as `BLASTO_SETUP_CODE`. Only local mode on your own computer works without a code. See [the first owner](docs/SETUP.md#the-first-owner).
 
-For operators: provision the same Worker secret `BLASTO_INVITE_SERVICE_SECRET` on Pulse and Admin. Send it only to Admin redemption in `X-Blasto-Service-Secret` with manual redirects and no browser headers. Never expose it to clients or commit it. Without the secret or the local/CI override, setup and registration return 503 `INVITE_SERVICE_UNAVAILABLE`. Login and recovery remain available. Admin 401 and 503 also return this 503 error. On 429 `RATE_LIMITED`, wait for the number of seconds in `Retry-After` before trying again.
+After that, registration is closed. To let more people register, set `BLASTO_INVITE_CODES` to codes that you make up, separated by commas, and hand them out. Pulse checks them itself. Existing users can always sign in and reset their password.
 
-Pulse sends the code, email and product name to Blasto Admin at `ADMIN_API_URL`, falling back to `BLASTO_ADMIN_URL` and then `https://admin.blasto.dev`. Each successful redemption consumes a use. For offline development or CI only, set `BLASTO_INVITE_CODES` locally to a comma-separated list of reusable uppercase codes. Leave it unset in production and keep local values out of Git. Waitlist submissions always require Admin.
+Optional Cloudflare Turnstile is off unless `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are set. When enabled, browser auth posts must include a valid `cf-turnstile-response`. See [setup](docs/SETUP.md#optional-cloudflare-turnstile).
 
-Both `POST /api/auth/setup` and `POST /api/auth/register` accept `invite_code` or `inviteCode`. Public clients can submit JSON with `name` and `email` to `POST /api/v1/waitlist` or `POST /api/waitlist`. Both support credential-free CORS and return a pending request under `data.request`.
-
-Optional Cloudflare Turnstile is off unless `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are set. When enabled, browser auth and waitlist posts must include a valid `cf-turnstile-response`. See [setup](docs/SETUP.md#optional-cloudflare-turnstile).
+## Use Pulse
 
 1. In **Discover**, describe a task, such as a clinic manager coordinating referrals. Identify the budget holder and available evidence.
 2. In **Opportunities**, filter by run. Try **Devil’s Advocate** to plan a seven-day test of the riskiest assumptions.

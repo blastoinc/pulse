@@ -46,8 +46,8 @@
       "severity": "must"
     },
     {
-      "id": "invite-redemption",
-      "rule": "Admin path: /api/v1/invites/redeem. Worker secret: BLASTO_INVITE_SERVICE_SECRET. Header: X-Blasto-Service-Secret. Redirect: manual. Offline ci override: BLASTO_INVITE_CODES. Unavailable: Missing secret without override or Admin 401 or 503. Rate limit header: Retry-After.",
+      "id": "account-codes",
+      "rule": "Setup needs BLASTO_SETUP_CODE. Without that setting it answers 503 SETUP_CODE_NOT_CONFIGURED, and with a missing or wrong code 403 SETUP_CODE_INVALID. Only BLASTO_LOCAL_MODE=true on a loopback address needs no code. Registration answers 403 REGISTRATION_CLOSED until BLASTO_INVITE_CODES lists codes, separated by commas. A listed code works for any number of accounts until the operator removes it. Codes are compared in constant time, in full, and are never stored, logged or sent anywhere. After 10 wrong codes for setup or for registration in one minute, all further tries answer 429 RATE_LIMITED with Retry-After. The count is in memory only and holds no address or email.",
       "severity": "must"
     },
     {
@@ -92,7 +92,7 @@
     },
     {
       "id": "blasto-fail-closed",
-      "rule": "A trap, missing output, invalid JSON or unexpected answer shape is a RulesFailure. Requests return 503 with the localized rulesUnavailable message. License checks return 402 LICENSE_SUSPENDED. Answers that grant access or skip a check use their own words or an explicit null, so a missing field or a bare true never passes. Error answers must carry a 4xx or 5xx status. Neither fallback needs the module.",
+      "rule": "A trap, missing output, invalid JSON or unexpected answer shape is a RulesFailure. Requests return 503 with the localized rulesUnavailable message. Answers that grant access or skip a check use their own words or an explicit null, so a missing field or a bare true never passes. Error answers must carry a 4xx or 5xx status. Neither fallback needs the module.",
       "severity": "must"
     },
     {
@@ -112,12 +112,12 @@
     },
     {
       "id": "blasto/auth.blasto",
-      "rule": "credential reads the bearer token or session cookie. authStart validates each sign-in form and chooses its steps. liveSession, passwordMatches, available, resetPassword, newAccount and newSession decide sessions and accounts for src/auth.ts. invitePlan covers invitations.",
+      "rule": "credential reads the bearer token or session cookie. authStart validates each sign-in form and chooses its steps. liveSession, passwordMatches, available, resetPassword, newAccount and newSession decide sessions and accounts for src/auth.ts. admitAccount decides who may create an account, with the setup code, the invite codes and the limit on wrong codes. forgotPassword sends no reset link while the address of Pulse is unknown.",
       "severity": "must"
     },
     {
       "id": "blasto/client.blasto",
-      "rule": "Shapes waitlist forms, Admin signup replies, Core Help and research replies, license status, notices and mail for src/core_client.ts. vibeReply turns the status and reason of a failed Vibe import into one safe message.",
+      "rule": "Shapes Core Help and research replies, notices and mail for src/core_client.ts. vibeReply turns the status and reason of a failed Vibe import into one safe message.",
       "severity": "must"
     },
     {
@@ -143,11 +143,6 @@
     {
       "id": "blasto/json.blasto",
       "rule": "Reads the packed facts from the host and writes answers, refusals and catalog copy references. compactJson strips formatting whitespace outside strings.",
-      "severity": "must"
-    },
-    {
-      "id": "blasto/licensing.blasto",
-      "rule": "renew asks Admin about the license itself, falls back to a saved grant when Admin is silent and checks the Ed25519 signature for src/licensing.ts. licenseConfig, judge, validManifest and grant decide the signed license, its offline grace, cache invalidation and the next check. grantBinding ties a saved grant to the Admin address and license key and keeps the form of grants saved earlier. exempt keeps public icons and Sign out reachable during a suspension. suspended selects a safe signed renewal link and shapes the 402 lock screen or the retryable 503 response.",
       "severity": "must"
     },
     {
@@ -217,7 +212,7 @@
     },
     {
       "id": "blasto/switcher.blasto",
-      "rule": "App names and settings, signed, configured and sibling addresses in order of preference, safe app origins, signed product filtering, the rule that always lists Admin, the empty list for signed-out visitors and the FNV-1a revision for src/switcher.ts.",
+      "rule": "App names and settings, configured and sibling addresses in order of preference, safe app origins, the empty list for signed-out visitors and the FNV-1a revision for src/switcher.ts.",
       "severity": "must"
     },
     {
@@ -242,7 +237,7 @@
     },
     {
       "id": "blasto/validation.blasto",
-      "rule": "Language tags and Accept-Language and hostname labels. entitled remains available for Access checks. switcherApps lists the six canonical app IDs and siblingEnv the shared environment suffix for a Blasto host, defaulting localhost and other hosts to production.",
+      "rule": "Language tags and Accept-Language and hostname labels. entitled remains available for Access checks. switcherApps lists the five canonical app IDs and siblingEnv the shared environment suffix for a Blasto host, or nothing for localhost and other hosts.",
       "severity": "must"
     },
     {
@@ -261,13 +256,13 @@
       "severity": "must"
     },
     {
-      "id": "licensing-unavailable",
-      "rule": "Unavailable: http_status: 503; code: LICENSE_UNAVAILABLE; retry_after_seconds: 30.",
+      "id": "free",
+      "rule": "Pulse is free. No route checks a license, a payment, a trial or a plan, and nothing is locked. GET /api/license/status answers the same for everyone, with mode free, so that older apps keep working. Settings and stored records of earlier licenses are ignored and never cause an error. Stored records are kept, and Pulse no longer reads or writes them.",
       "severity": "must"
     },
     {
-      "id": "licensing",
-      "rule": "Algorithm: Ed25519. Offline grace hours: 72. Http status: 402. Code: LICENSE_SUSPENDED. Status: suspended_unpaid. Renewal field: renewUrl. Issued at skew ms: 300000. Cache binding: admin_origin, license_key.",
+      "id": "no-tracking",
+      "rule": "Pulse sends no usage data, identifiers or update checks. It contacts only services that the operator or an account configures, and the public research sources listed for external feeds. No default address points at a server that Blasto runs. The one exception is Pulse on blasto.dev or dev.blasto.dev itself, where the app switcher links to the sibling apps.",
       "severity": "must"
     },
     {
@@ -312,22 +307,22 @@
     },
     {
       "id": "app-switcher-origins",
-      "rule": "Origins: COMMAND_CENTER_URL, CORE_URL, CORE_SSO_URL, VIBE_URL, PULSE_URL, BOTS_URL, ADMIN_PUBLIC_URL.",
+      "rule": "Origins: COMMAND_CENTER_URL, CORE_URL, CORE_SSO_URL, VIBE_URL, PULSE_URL, BOTS_URL.",
       "severity": "must"
     },
     {
       "id": "app-switcher-resolution",
-      "rule": "Signed instance_urls take precedence, then configured environment origins. Require HTTPS origins except HTTP localhost or 127.0.0.1 in BLASTO_LOCAL_MODE=true. Omit placeholders and invalid destinations. When the request host is *.dev.blasto.dev or *.blasto.dev and an explicit URL is unset, fall back to the sibling origin on that same environment domain. Localhost and other hosts default to the production *.blasto.dev siblings. Lookalike hosts that only resemble blasto.dev get no sibling fallback. The browser keeps every server-resolved web_url, including an explicit sibling on another Blasto environment.",
+      "rule": "Configured environment origins come first. Without PULSE_URL, Pulse uses the address of the request for itself. Require HTTPS origins except HTTP localhost or 127.0.0.1 in BLASTO_LOCAL_MODE=true. Omit placeholders and invalid destinations. When the request host is *.dev.blasto.dev or *.blasto.dev and an explicit URL is unset, fall back to the sibling origin on that same environment domain. Localhost and other hosts get no fallback, so an app without an address is left out. Lookalike hosts that only resemble blasto.dev get no sibling fallback. The browser keeps every server-resolved web_url, including an explicit sibling on another Blasto environment.",
       "severity": "must"
     },
     {
       "id": "app-switcher-authorization",
-      "rule": "The unified top bar lists resolved apps in canonical order. A verified manifest restricts them to entitlements.products unless it includes *. Admin is not a licensed product, so it is always listed when its address resolves. Destination apps enforce their own Access, and a listed link grants none. The runtime returns 402 LICENSE_SUSPENDED before serving suspended requests, except GET /repo-icons/{id}.svg and POST /api/auth/logout so the lock screen can show the header and sign out.",
+      "rule": "The unified top bar lists resolved apps in canonical order. Every app counts as available, and only a missing address hides one. Destination apps enforce their own Access, and a listed link grants none.",
       "severity": "must"
     },
     {
       "id": "app-switcher-signed-out",
-      "rule": "The page gets an empty entitled_apps list. An empty list, a signed-out visitor, a 401 and a failed refresh without this account's list all show the full six apps from BlastoUI.getDefaultApps. *.dev.blasto.dev pages link only to development and every other host links to production. A failed refresh keeps this account's last list only when it holds two or more apps.",
+      "rule": "The page gets an empty entitled_apps list. An empty list, a signed-out visitor, a 401 and a failed refresh without this account's list all show the default list. On blasto.dev and dev.blasto.dev hosts it holds the five apps of the same environment from BlastoUI.getDefaultApps, without Admin. Every other host shows only Pulse at its own address. A failed refresh keeps this account's last list only when it holds two or more apps.",
       "severity": "must"
     },
     {
@@ -337,22 +332,22 @@
     },
     {
       "id": "app-switcher-web",
-      "rule": "Sticky 56px unified top bar on every Pulse page, styled with the Blasto UI tokens. Every page uses /repo-icons/pulse.svg as its browser tab icon. Desktop order from the left is the nine-dot switcher, the Pulse logo and name, the page title, a spacer, language and appearance, then Sign out. BlastoUI.initAppSwitcher draws the 280px menu with a localized description on each row and a check mark on Pulse, and handles the keyboard, Escape and outside clicks. Below 768px the menu button on the far left replaces the switcher and opens the sheet, which starts with the same app list. BlastoUI.initNavSheet opens a tapped app link explicitly, because iPhone Safari drops the navigation of a link that is hidden during the tap. For two or more apps, Cmd/Ctrl+K opens a local search dialog. Refresh at sign-in, foreground after 60 seconds and entitlements-changed. Signed-in sessions show a localized Sign out control at the far right of the header on every page. The billing lock screen uses the same payload.",
+      "rule": "Sticky 56px unified top bar on every Pulse page, styled with the Blasto UI tokens. Every page uses /repo-icons/pulse.svg as its browser tab icon. Desktop order from the left is the nine-dot switcher, the Pulse logo and name, the page title, a spacer, language and appearance, then Sign out. BlastoUI.initAppSwitcher draws the 280px menu with a localized description on each row and a check mark on Pulse, and handles the keyboard, Escape and outside clicks. Below 768px the menu button on the far left replaces the switcher and opens the sheet, which starts with the same app list. BlastoUI.initNavSheet opens a tapped app link explicitly, because iPhone Safari drops the navigation of a link that is hidden during the tap. For two or more apps, Cmd/Ctrl+K opens a local search dialog. Refresh at sign-in and at foreground after 60 seconds. Signed-in sessions show a localized Sign out control at the far right of the header on every page.",
       "severity": "must"
     },
     {
       "id": "app-switcher-icons",
-      "rule": "GET /repo-icons/{id}.svg serves the six unchanged branding files as image/svg+xml from the bundle.",
+      "rule": "GET /repo-icons/{id}.svg serves the five unchanged branding files as image/svg+xml from the bundle.",
       "severity": "must"
     },
     {
       "id": "app-switcher",
-      "rule": "Contract: blastoinc/branding/contracts/app-switcher-v1.json. Current app: pulse. Order: command-center, core, vibe, pulse, bots, admin.",
+      "rule": "Contract: blastoinc/branding/contracts/app-switcher-v1.json. Current app: pulse. Order: command-center, core, vibe, pulse, bots.",
       "severity": "must"
     },
     {
       "id": "core-sso-switcher",
-      "rule": "The top bar lists sibling apps with resolved URLs. Destination apps enforce their own Access. Pulse ownership alone never grants Admin.",
+      "rule": "The top bar lists sibling apps with resolved URLs. Destination apps enforce their own Access.",
       "severity": "must"
     },
     {
@@ -427,7 +422,7 @@
     },
     {
       "id": "turnstile-enforced",
-      "rule": "When both keys are set, or TURNSTILE_REQUIRED is true, browser auth and waitlist posts require a valid cf-turnstile-response. Partial configuration fails closed.",
+      "rule": "When both keys are set, or TURNSTILE_REQUIRED is true, browser auth posts require a valid cf-turnstile-response. Partial configuration fails closed.",
       "severity": "must"
     },
     {
@@ -437,7 +432,7 @@
     },
     {
       "id": "turnstile-actions",
-      "rule": "Actions: setup, register, login, forgot-password, reset-password, waitlist.",
+      "rule": "Actions: setup, register, login, forgot-password, reset-password.",
       "severity": "must"
     },
     {
@@ -492,12 +487,12 @@
     },
     {
       "id": "ui-kit-fonts",
-      "rule": "blasto-fonts.css and fonts/ come from blastoinc/branding/fonts, with the licenses. app.css starts with the font rules, and Pulse serves Outfit, Geist and Geist Mono itself from /assets/fonts/. No font comes from another site. The license page loads no file, so it uses the system fonts.",
+      "rule": "blasto-fonts.css and fonts/ come from blastoinc/branding/fonts, with the licenses. app.css starts with the font rules, and Pulse serves Outfit, Geist and Geist Mono itself from /assets/fonts/. No font comes from another site.",
       "severity": "must"
     },
     {
       "id": "ui-kit-delivery",
-      "rule": "Run node scripts/sync-ui.js after replacing the unmodified kit files. The app page links the styles and kit from /assets. The license page embeds them. The runPage test helper executes the theme snippet, the values for the visit, the kit and the application script in order.",
+      "rule": "Run node scripts/sync-ui.js after replacing the unmodified kit files. The app page links the styles and kit from /assets. The runPage test helper executes the theme snippet, the values for the visit, the kit and the application script in order.",
       "severity": "must"
     },
     {
@@ -537,12 +532,12 @@
     },
     {
       "id": "ui-sign-out",
-      "rule": "Signed-in users see a localized Sign out control at the far right of the desktop and mobile headers on every page, including the license lock screen. It calls POST /api/auth/logout and follows logout_url when Core SSO is enabled. The control stays hidden while signed out. The mobile menu and Settings keep the same action.",
+      "rule": "Signed-in users see a localized Sign out control at the far right of the desktop and mobile headers on every page. It calls POST /api/auth/logout and follows logout_url when Core SSO is enabled. The control stays hidden while signed out. The mobile menu and Settings keep the same action.",
       "severity": "must"
     },
     {
       "id": "src/ui.ts",
-      "rule": "html and billing load the theme before styles and render the unified top bar from the server switcher payload through the shared topbar and navSheet templates. syncLanguage updates the header, signedIn shows #logout and auth hides it. renderNav fills the page title and mobile menu. Help assistant replies, Help article bodies and research report text render through renderMarkdown. User chat messages stay escaped plain text.",
+      "rule": "html loads the theme before styles and renders the unified top bar from the server switcher payload through the shared topbar and navSheet templates. syncLanguage updates the header, signedIn shows #logout and auth hides it. renderNav fills the page title and mobile menu. Help assistant replies, Help article bodies and research report text render through renderMarkdown. User chat messages stay escaped plain text.",
       "severity": "must"
     },
     {
@@ -552,12 +547,12 @@
     },
     {
       "id": "src/ui.style.ts",
-      "rule": "style applies the kit tokens to desktop and mobile controls, including #logoutError. headerStyle holds the rules that the license page shares. The kit sets the 56px header layout. Markdown surfaces use .markdown and .helpText.markdown.",
+      "rule": "style applies the kit tokens to desktop and mobile controls, including #logoutError. The kit sets the 56px header layout. Markdown surfaces use .markdown and .helpText.markdown.",
       "severity": "must"
     },
     {
       "id": "src/ui.switcher.ts",
-      "rule": "switcherList adds localized descriptions to entitled_apps, or to the kit's default apps when the list is empty. switcherUI passes the result to BlastoUI.initAppSwitcher, refreshes it and runs the quick jump dialog styled by quickJumpStyle.",
+      "rule": "switcherList adds localized descriptions to entitled_apps, or to the default list when it is empty. switcherUI passes the result to BlastoUI.initAppSwitcher, refreshes it and runs the quick jump dialog styled by quickJumpStyle.",
       "severity": "must"
     },
     {
@@ -851,16 +846,6 @@
       "severity": "must"
     },
     {
-      "id": "calls-admin-licenses-checkin-fallback",
-      "rule": "Transport failures, redirects, 408, 429 and 5xx use signed offline grace, then 503 LICENSE_UNAVAILABLE. Authoritative denial clears the grant and returns 402 LICENSE_SUSPENDED.",
-      "severity": "must"
-    },
-    {
-      "id": "calls-admin-licenses-checkin",
-      "rule": "Call: admin POST /api/v1/licenses/checkin. Optional: no.",
-      "severity": "must"
-    },
-    {
       "id": "calls-core-help-ask",
       "rule": "Call: core POST /api/help/ask. Authentication: SSO session bearer bound to CORE_SSO_URL. Fallback: Localized bundled excerpts. Optional: yes.",
       "severity": "must"
@@ -903,6 +888,7 @@
       "discovery_endpoint": "/healthz",
       "capabilities": [
         "invite_codes",
+        "setup_code_required",
         "invite_only_signup",
         "waitlist",
         "waitlist_enabled",
@@ -947,13 +933,13 @@
         {"method": "GET", "path": "/healthz", "auth": "none", "notes": "Returns: application/json."},
         {"method": "GET", "path": "/", "auth": "none", "notes": "Returns: text/html, or 302 to Core /authorize with prompt=none when Core SSO is enabled, the request has no live Pulse session and blasto_sso_skip is unset."},
         {"method": "GET", "path": "/repo-icons/{id}.svg", "auth": "none", "notes": "Returns: image/svg+xml, or 404 for an id outside app_switcher.order."},
-        {"method": "GET", "path": "/assets/{file}", "auth": "none", "notes": "Files: app.css, app.js, kit.js, fonts/geist-mono.woff2, fonts/geist.woff2, fonts/outfit.woff2. Returns: text/css, text/javascript or font/woff2, 304 when If-None-Match names the current content, or 404 for any other name. Interface code, copy and fonts only, the same bytes for every visitor. A suspended license refuses it like every other route."},
+        {"method": "GET", "path": "/assets/{file}", "auth": "none", "notes": "Files: app.css, app.js, kit.js, fonts/geist-mono.woff2, fonts/geist.woff2, fonts/outfit.woff2. Returns: text/css, text/javascript or font/woff2, 304 when If-None-Match names the current content, or 404 for any other name. Interface code, copy and fonts only, the same bytes for every visitor."},
         {"method": "GET", "path": "/api/health", "auth": "none", "notes": "Returns: application/json. More fields: schema_version, safe_mode, last_known_good_snapshot, recovery_status, watchdog, capabilities, recovery_api_version. Version header: X-API-Version: 2026-12-22 (default 1)."},
-        {"method": "GET", "path": "/api/capabilities", "auth": "none", "notes": "Returns: application/json. More capabilities: invite_codes: yes; invite_only_signup: yes; waitlist: yes; waitlist_enabled: yes; in_app_docs: yes; help_assistant: yes; trust_guardrails_client: yes; system_context: yes; context_global: yes; memory_clear: yes; memory_export: yes; memory_import: yes; clear_epoch: yes."},
-        {"method": "POST", "path": "/api/v1/waitlist", "auth": "none", "request_fields": {"name": {"type": "string", "required": true}, "email": {"type": "string", "required": true}, "company": {"type": "string", "required": false}, "use_case": {"type": "string", "required": false}, "language": {"type": "string", "required": false}, "source": {"type": "string", "required": false}, "cf-turnstile-response": {"type": "string", "required": false}}, "notes": "CORS: origin: *; preflight: OPTIONS; headers: Content-Type. Turnstile action: waitlist. Returns: application/json. Example: {\"ok\": true, \"api_version\": \"1\", \"data\": {\"request\": {\"id\": \"example\", \"status\": \"pending\"}}}."},
-        {"method": "POST", "path": "/api/waitlist", "auth": "none", "request_fields": {"name": {"type": "string", "required": true}, "email": {"type": "string", "required": true}, "company": {"type": "string", "required": false}, "use_case": {"type": "string", "required": false}, "language": {"type": "string", "required": false}, "source": {"type": "string", "required": false}, "cf-turnstile-response": {"type": "string", "required": false}}, "notes": "CORS: origin: *; preflight: OPTIONS; headers: Content-Type. Turnstile action: waitlist. Returns: application/json. Example: {\"ok\": true, \"api_version\": \"1\", \"data\": {\"request\": {\"id\": \"example\", \"status\": \"pending\"}}}."},
-        {"method": "POST", "path": "/api/auth/setup", "auth": "none", "request_fields": {"email": {"type": "string", "required": true}, "password": {"type": "string", "required": true}, "invite_code": {"type": "string", "required": true}, "cf-turnstile-response": {"type": "string", "required": false}}, "notes": "Turnstile action: setup. Other name for invite_code: inviteCode. Invite errors: 400: INVITE_REQUIRED; 404: INVITE_INVALID; 410: INVITE_REVOKED, INVITE_EXPIRED, INVITE_EXHAUSTED; 429: RATE_LIMITED; 503: INVITE_SERVICE_UNAVAILABLE. Returns: application/json."},
-        {"method": "POST", "path": "/api/auth/register", "auth": "none", "request_fields": {"email": {"type": "string", "required": true}, "password": {"type": "string", "required": true}, "invite_code": {"type": "string", "required": true}, "cf-turnstile-response": {"type": "string", "required": false}}, "notes": "Turnstile action: register. Other name for invite_code: inviteCode. Invite errors: 400: INVITE_REQUIRED; 404: INVITE_INVALID; 410: INVITE_REVOKED, INVITE_EXPIRED, INVITE_EXHAUSTED; 429: RATE_LIMITED; 503: INVITE_SERVICE_UNAVAILABLE. Returns: application/json."},
+        {"method": "GET", "path": "/api/capabilities", "auth": "none", "notes": "Returns: application/json. More capabilities: invite_codes: always sent, true only while BLASTO_INVITE_CODES opens registration; setup_code_required: always sent, true while setup is open and needs a code; licenses: no; invite_only_signup: no; waitlist: no; waitlist_enabled: no; in_app_docs: yes; help_assistant: yes; trust_guardrails_client: yes; system_context: yes; context_global: yes; memory_clear: yes; memory_export: yes; memory_import: yes; clear_epoch: yes."},
+        {"method": "POST", "path": "/api/v1/waitlist", "auth": "none", "request_fields": {"name": {"type": "string", "required": false}, "email": {"type": "string", "required": false}, "company": {"type": "string", "required": false}, "use_case": {"type": "string", "required": false}, "language": {"type": "string", "required": false}, "source": {"type": "string", "required": false}, "cf-turnstile-response": {"type": "string", "required": false}}, "notes": "CORS: origin: *; preflight: OPTIONS; headers: Content-Type. Always returns 410 WAITLIST_CLOSED. Pulse reads and stores nothing from the request."},
+        {"method": "POST", "path": "/api/waitlist", "auth": "none", "request_fields": {"name": {"type": "string", "required": false}, "email": {"type": "string", "required": false}, "company": {"type": "string", "required": false}, "use_case": {"type": "string", "required": false}, "language": {"type": "string", "required": false}, "source": {"type": "string", "required": false}, "cf-turnstile-response": {"type": "string", "required": false}}, "notes": "CORS: origin: *; preflight: OPTIONS; headers: Content-Type. Always returns 410 WAITLIST_CLOSED. Pulse reads and stores nothing from the request."},
+        {"method": "POST", "path": "/api/auth/setup", "auth": "none", "request_fields": {"email": {"type": "string", "required": true}, "password": {"type": "string", "required": true}, "setup_code": {"type": "string", "required": false}, "invite_code": {"type": "string", "required": false}, "cf-turnstile-response": {"type": "string", "required": false}}, "notes": "Turnstile action: setup. setup_code is required unless local mode runs on a loopback address. Other names for setup_code: invite_code, inviteCode. Errors: 403: SETUP_CODE_INVALID; 429: RATE_LIMITED; 503: SETUP_CODE_NOT_CONFIGURED. Returns: application/json."},
+        {"method": "POST", "path": "/api/auth/register", "auth": "none", "request_fields": {"email": {"type": "string", "required": true}, "password": {"type": "string", "required": true}, "invite_code": {"type": "string", "required": false}, "cf-turnstile-response": {"type": "string", "required": false}}, "notes": "Turnstile action: register. Other name for invite_code: inviteCode. Errors: 400: INVITE_REQUIRED; 403: REGISTRATION_CLOSED; 404: INVITE_INVALID; 429: RATE_LIMITED. Returns: application/json."},
         {"method": "POST", "path": "/api/auth/login", "auth": "none", "request_fields": {"cf-turnstile-response": {"type": "string", "required": false}}, "notes": "Turnstile action: login. Returns: application/json. With Core sign-in: Core checks the email or username and password, with an optional mfa_code."},
         {"method": "POST", "path": "/api/auth/forgot-password", "auth": "none", "request_fields": {"cf-turnstile-response": {"type": "string", "required": false}}, "notes": "Turnstile action: forgot-password. Returns: application/json."},
         {"method": "POST", "path": "/api/auth/reset-password", "auth": "none", "request_fields": {"cf-turnstile-response": {"type": "string", "required": false}}, "notes": "Turnstile action: reset-password. Returns: application/json."},
@@ -986,7 +972,7 @@
         {"method": "GET", "path": "/api/worksheets/{id}/export", "auth": "bearer_or_session", "notes": "Returns: text/markdown."},
         {"method": "GET", "path": "/api/projects/{id}/shares", "auth": "bearer_or_session", "notes": "Returns: application/json."},
         {"method": "POST", "path": "/api/projects/{id}/shares", "auth": "bearer_or_session", "notes": "Returns: application/json."},
-        {"method": "GET", "path": "/api/license/status", "auth": "bearer_or_session", "notes": "Returns: application/json."},
+        {"method": "GET", "path": "/api/license/status", "auth": "bearer_or_session", "notes": "Returns: application/json. The same answer for everyone: mode: free; valid: true; status: active; plan: community; expires_at: null. Looks nothing up."},
         {"method": "GET", "path": "/api/settings", "auth": "bearer_or_session", "notes": "Returns: application/json. More fields: settings.core_url, settings.vibe_url, settings.email_notifications. core_url and vibe_url come from CORE_URL and VIBE_URL. They are not stored on the workspace."},
         {"method": "PATCH", "path": "/api/settings", "auth": "bearer_or_session", "request_fields": {"email_notifications": {"type": "boolean", "required": false, "description": "Boolean. Saved on the workspace."}, "preferred_language": {"type": "string", "required": false, "description": "Optional en or es account preference."}}, "notes": "Returns: application/json. More fields: settings.core_url, settings.vibe_url, settings.email_notifications. Stores email_notifications and preferred_language only. Leftover connection and source fields are ignored. core_url and vibe_url stay the installation values."},
         {"method": "GET", "path": "/api/migrations/status", "auth": "bearer_or_session", "notes": "Role: owner. Returns: application/json. API version: 2026-12-22."},
@@ -995,7 +981,7 @@
         {"method": "POST", "path": "/api/recovery/snapshots", "auth": "bearer_or_session", "request_fields": {"label": {"type": "string", "required": false, "description": "string"}}, "notes": "Role: owner. Returns: application/json. API version: 2026-12-22."},
         {"method": "POST", "path": "/api/recovery/rollback", "auth": "bearer_or_session", "request_fields": {"snapshot_id": {"type": "string", "required": false, "description": "string (defaults to last known good)"}}, "notes": "Role: owner. Returns: application/json. API version: 2026-12-22."},
         {"method": "POST", "path": "/api/recovery/crash-report", "auth": "bearer_or_session", "notes": "Role: owner. Returns: application/json. API version: 2026-12-22."},
-        {"method": "GET", "path": "/api/help/docs", "auth": "bearer_or_session", "request_fields": {"lang": {"type": "string", "required": false, "description": "en|es (optional)"}}, "response_fields": {"ok": {"type": "boolean"}, "api_version": {"type": "string"}, "service": {"type": "string"}, "language": {"type": "string"}, "app_version": {"type": "string"}, "categories": {"type": "array"}, "articles": {"type": "array"}}, "notes": "Returns: application/json. Service: pulse. Each article has: id, title, category, summary, body, keywords. Snapshot: blasto/help.blasto holds the release stamp and article IDs. src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json. The Help reader renders article bodies as escaped Markdown. App version: 2026-12-27.4."},
+        {"method": "GET", "path": "/api/help/docs", "auth": "bearer_or_session", "request_fields": {"lang": {"type": "string", "required": false, "description": "en|es (optional)"}}, "response_fields": {"ok": {"type": "boolean"}, "api_version": {"type": "string"}, "service": {"type": "string"}, "language": {"type": "string"}, "app_version": {"type": "string"}, "categories": {"type": "array"}, "articles": {"type": "array"}}, "notes": "Returns: application/json. Service: pulse. Each article has: id, title, category, summary, body, keywords. Snapshot: blasto/help.blasto holds the release stamp and article IDs. src/help.ts exposes appVersion and six articles with matching IDs in src/i18n/locales/en.json and src/i18n/locales/es.json. The Help reader renders article bodies as escaped Markdown. App version: 2026-12-30."},
         {"method": "POST", "path": "/api/help/ask", "auth": "bearer_or_session", "request_fields": {"messages": {"type": "array", "required": true, "description": "1-24 user or assistant messages with 1-4000 trimmed characters each, ending with user"}, "language": {"type": "string", "required": false, "description": "en|es"}, "platform": {"type": "string", "required": false, "description": "web|mobile|desktop"}, "page": {"type": "string", "required": false, "description": "string"}}, "response_fields": {"ok": {"type": "boolean"}, "api_version": {"type": "string"}, "service": {"type": "string"}, "language": {"type": "string"}, "product": {"type": "string"}, "answer": {"type": "string"}, "citations": {"type": "array"}, "ai_configured": {"type": "boolean"}, "provider": {"type": "string"}, "model": {"type": "string"}}, "notes": "Returns: application/json. Service: pulse. Each citation has: id, title, category. Fallback: ai_configured false, provider and model null. Uses the SSO session only with CORE_SSO_URL. A different workspace Core address never receives that session. The Help assistant renders answer Markdown in the browser after escaping raw HTML. User messages stay plain text."},
         {"method": "GET", "path": "/api/trust/capabilities", "auth": "bearer_or_session", "notes": "Returns: application/json."},
         {"method": "GET", "path": "/api/trust/breakers", "auth": "bearer_or_session", "notes": "Returns: application/json. Needs the Core feature: circuit_breakers."},
@@ -1117,22 +1103,6 @@
       "required_capabilities": [],
       "required_endpoints": [{"method": "POST", "path": "/api/projects/import"}],
       "fallback_behavior": "JSON bundle."
-    },
-    {
-      "service": "admin",
-      "interface": "admin.licenses",
-      "api_version": "v1",
-      "required_capabilities": [],
-      "required_endpoints": [{"method": "POST", "path": "/api/v1/licenses/checkin"}],
-      "fallback_behavior": "Transport failures, redirects, 408, 429 and 5xx use signed offline grace, then 503 LICENSE_UNAVAILABLE. Authoritative denial clears the grant and returns 402 LICENSE_SUSPENDED."
-    },
-    {
-      "service": "admin",
-      "interface": "admin.invites",
-      "api_version": "v1",
-      "required_capabilities": [],
-      "required_endpoints": [{"method": "POST", "path": "/api/v1/invites/redeem"}],
-      "fallback_behavior": "Refuse signup with INVITE_SERVICE_UNAVAILABLE. Never retry a redemption automatically."
     }
   ]
 }

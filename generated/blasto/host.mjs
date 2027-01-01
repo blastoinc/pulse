@@ -952,271 +952,6 @@ function blastoHttpStream({ stream, maxBytes, timeoutMs }, run, body, control) {
   }
 }
 
-// Answer one checked request with Web Crypto. A reply starts with "=" for text
-// or "!" for a reason. Reasons never repeat a key or a text. Results match the
-// native program, so either one can read what the other made.
-async function host_crypto(request, env) {
-  const { action, text, expected, count, keyEnv, issuer, audience } = request
-  const data = new TextEncoder().encode(text)
-  const unreadable = '!the encrypted text was changed or the key is different'
-
-  const toHex = buffer =>
-    Array.from(new Uint8Array(buffer), byte => byte.toString(16).padStart(2, '0')).join('')
-  const fromHex = value => {
-    if (value.length % 2 || /[^0-9a-f]/i.test(value)) return null
-    const digits = i => parseInt(value.slice(2 * i, 2 * i + 2), 16)
-    return Uint8Array.from({ length: value.length / 2 }, (_, i) => digits(i))
-  }
-  const toBase64 = bytes => {
-    let binary = ''
-    for (let i = 0; i < bytes.length; i += 8192) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
-    }
-    return btoa(binary)
-  }
-  const fromBase64 = value => {
-    try {
-      const binary = atob(value)
-      // atob allows spaces and missing padding. Native programs do not.
-      if (btoa(binary) !== value) return null
-      return Uint8Array.from(binary, char => char.charCodeAt(0))
-    } catch {
-      return null
-    }
-  }
-  // The web-safe alphabet has no padding. Accept exactly what toBase64Url makes.
-  const toBase64Url = bytes =>
-    toBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
-  const fromBase64Url = value => {
-    if (/[^0-9a-z_-]/i.test(value)) return null
-    const standard = value.replaceAll('-', '+').replaceAll('_', '/')
-    return fromBase64(standard + '='.repeat((4 - (value.length % 4)) % 4))
-  }
-  const toText = bytes => {
-    try {
-      const decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-      if (!decoded.includes('\0')) return '=' + decoded
-    } catch {
-      // Bytes that are not text get the same reason as a NUL character.
-    }
-    return '!the decoded data is not UTF-8 text'
-  }
-
-  const secret = keyEnv ? env?.[keyEnv] : ''
-  if (keyEnv && (typeof secret !== 'string' || !secret)) {
-    return `!missing environment variable ${keyEnv}`
-  }
-  const macKey = (usage, hash = 'SHA-256') => {
-    const bytes = new TextEncoder().encode(secret)
-    return crypto.subtle.importKey('raw', bytes, { name: 'HMAC', hash }, false, [usage])
-  }
-  // Services send a code as hex digits or as base64. The length tells them apart.
-  const checkMac = async (hash, hexDigits) => {
-    const code = expected.length === hexDigits ? fromHex(expected) : fromBase64(expected)
-    if (!code) return '!the code is not valid base64'
-    // Web Crypto compares the codes without giving hints through timing.
-    return '=' + await crypto.subtle.verify('HMAC', await macKey('verify', hash), code, data)
-  }
-
-  // The size was checked, and only hex uses one of these lengths.
-  const unwrap = value => [64, 128].includes(value.length) || (value.length === 88 && !value.endsWith('='))
-    ? fromHex(value) : fromBase64Url(value.replace(/=+$/, '').replaceAll('+', '-').replaceAll('/', '_'))
-  const checkSignature = async () => {
-    const [signature, wrapped] = [expected, issuer].map(unwrap)
-    if (!signature || !wrapped) return '!the text is not valid base64'
-    // The fixed start of the wrapper names the kind of key.
-    if (wrapped.length !== 32 && toHex(wrapped.subarray(0, 12)) !== '302a300506032b6570032100') {
-      return '!use an Ed25519 public key, as hex or base64'
-    }
-    const key = await crypto.subtle.importKey('raw', wrapped.slice(-32), { name: 'Ed25519' }, false, ['verify'])
-    return '=' + await crypto.subtle.verify('Ed25519', key, signature, data)
-  }
-
-  // Each signing method for a token, with the kind of key it needs.
-  const methods = {
-    RS256: { kty: 'RSA', name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-    ES256: { kty: 'EC', crv: 'P-256', name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' },
-    EdDSA: { kty: 'OKP', crv: 'Ed25519', name: 'Ed25519' },
-  }
-  const toJson = bytes => {
-    const decoded = bytes ? toText(bytes) : '!'
-    try {
-      const value = decoded[0] === '=' ? JSON.parse(decoded.slice(1)) : null
-      return value && typeof value === 'object' && !Array.isArray(value) ? value : null
-    } catch {
-      return null
-    }
-  }
-  // Copy only the public parts that this method needs, and check their size.
-  const publicKey = async (key, method) => {
-    const point = value => typeof value === 'string' && fromBase64Url(value)?.length === 32
-    const { kty, crv } = method
-    if (key.kty !== kty || (crv && key.crv !== crv)) return null
-    let parts
-    if (kty === 'RSA') {
-      const n = typeof key.n === 'string' ? fromBase64Url(key.n) : null
-      // Ask for 2,048 to 8,192 bits, counted from the first bit that is set.
-      if (!n || n.length < 256 || n.length > 1024 || n[0] < (n.length === 256 ? 128 : 1)) return null
-      parts = { kty, n: key.n, e: key.e }
-    } else {
-      if (!point(key.x) || (kty === 'EC' && !point(key.y))) return null
-      parts = kty === 'EC' ? { kty, crv, x: key.x, y: key.y } : { kty, crv, x: key.x }
-    }
-    try {
-      return await crypto.subtle.importKey('jwk', parts, method, false, ['verify'])
-    } catch {
-      return null
-    }
-  }
-  const openToken = async () => {
-    const damaged = '!the token is damaged'
-    const parts = text.split('.')
-    const [headerBytes, claimBytes, signature] = parts.map(fromBase64Url)
-    const header = toJson(headerBytes)
-    if (!header || !claimBytes || !signature) return damaged
-    // The token names its method, so only accept methods with a public key. A
-    // token marked "none" or signed with a shared secret stops here.
-    if (typeof header.alg !== 'string' || !Object.hasOwn(methods, header.alg)) {
-      return '!the token must be signed with RS256, ES256 or EdDSA'
-    }
-    // A header marked critical changes the rules in a way we do not know.
-    if ('crit' in header) return '!the token needs a feature that is not supported'
-    const method = methods[header.alg]
-    const list = toJson(new TextEncoder().encode(expected))?.keys
-    if (!Array.isArray(list)) return '!the key list must be JSON with a list named keys'
-    const keys = []
-    for (const key of list) {
-      if (!key || typeof key !== 'object') continue
-      if ('kid' in header && key.kid !== header.kid) continue
-      if ('use' in key && key.use !== 'sig') continue
-      if ('alg' in key && key.alg !== header.alg) continue
-      const ready = await publicKey(key, method)
-      if (ready) keys.push(ready)
-    }
-    if (!keys.length) return '!no key in the list matches the token'
-    const signed = new TextEncoder().encode(parts[0] + '.' + parts[1])
-    let trusted = false
-    for (const key of keys) {
-      trusted ||= await crypto.subtle.verify(method, key, signature, signed)
-    }
-    if (!trusted) return '!the token was changed or signed by someone else'
-    const claims = toJson(claimBytes)
-    if (!claims) return damaged
-    if (claims.iss !== issuer) return '!the token came from a different issuer'
-    if (claims.aud !== audience && !(Array.isArray(claims.aud) && claims.aud.includes(audience))) {
-      return '!the token is for a different audience'
-    }
-    // Two clocks can differ a little, so allow one minute.
-    const now = Math.floor(Date.now() / 1000)
-    if (!Number.isFinite(claims.exp)) return '!the token has no end time'
-    if (now >= claims.exp + 60) return '!the token has expired'
-    if ('nbf' in claims && !(Number.isFinite(claims.nbf) && claims.nbf <= now + 60)) {
-      return '!the token is not valid yet'
-    }
-    return toText(claimBytes)
-  }
-  const newToken = async () => {
-    if (!Number.isFinite(toJson(data)?.exp)) {
-      return '!write the claims as a JSON object with an exp number'
-    }
-    // A variable often holds the key on one line, with \n for each line break.
-    const pem = /^-----BEGIN PRIVATE KEY-----([^-]*)-----END PRIVATE KEY-----$/
-    const body = pem.exec(secret.replaceAll('\\n', '\n').trim())?.[1]
-    const der = body ? fromBase64(body.replace(/\s+/g, '')) : null
-    for (const [alg, method] of Object.entries(der ? methods : {})) {
-      let key
-      try {
-        key = await crypto.subtle.importKey('pkcs8', der, method, false, ['sign'])
-      } catch {
-        continue
-      }
-      if (method.kty === 'RSA' && key.algorithm.modulusLength < 2048) break
-      const header = { alg, typ: 'JWT', ...(expected && { kid: expected }) }
-      const start = toBase64Url(new TextEncoder().encode(JSON.stringify(header)))
-      const signed = start + '.' + toBase64Url(data)
-      const code = await crypto.subtle.sign(method, key, new TextEncoder().encode(signed))
-      return '=' + signed + '.' + toBase64Url(new Uint8Array(code))
-    }
-    return `!environment variable ${keyEnv} must hold a PKCS#8 private key in PEM`
-  }
-
-  try {
-    switch (action) {
-      case 'sha256Bytes':
-        return '=' + toHex(await crypto.subtle.digest('SHA-256', fromHex(text)))
-      case 'sha256':
-        return '=' + toHex(await crypto.subtle.digest('SHA-256', data))
-      case 'sha512':
-        return '=' + toHex(await crypto.subtle.digest('SHA-512', data))
-      case 'hmacSha256':
-        return '=' + toHex(await crypto.subtle.sign('HMAC', await macKey('sign'), data))
-      case 'verifyHmacSha256':
-        return await checkMac('SHA-256', 64)
-      case 'hmacSha1':
-        return '=' + toHex(await crypto.subtle.sign('HMAC', await macKey('sign', 'SHA-1'), data))
-      case 'verifyHmacSha1':
-        return await checkMac('SHA-1', 40)
-      case 'verifyEd25519':
-        return await checkSignature()
-      case 'signJwt':
-        return await newToken()
-      case 'verifyJwt':
-        return await openToken()
-      case 'encrypt':
-      case 'decrypt': {
-        const bytes = secret.length === 64 ? fromHex(secret) : fromBase64(secret)
-        if (bytes?.length !== 32) {
-          return `!environment variable ${keyEnv} must hold a 32-byte key in base64 or hex`
-        }
-        const key = await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, [action])
-        if (action === 'encrypt') {
-          const iv = crypto.getRandomValues(new Uint8Array(12))
-          const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data)
-          const joined = new Uint8Array(iv.length + sealed.byteLength)
-          joined.set(iv)
-          joined.set(new Uint8Array(sealed), iv.length)
-          return '=' + toBase64(joined)
-        }
-        const joined = fromBase64(text)
-        if (!joined || joined.length < 12) return unreadable
-        const iv = joined.subarray(0, 12)
-        let opened
-        try {
-          opened = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, joined.subarray(12))
-        } catch {
-          return unreadable
-        }
-        return toText(opened)
-      }
-      case 'randomBytes':
-        return '=' + toHex(crypto.getRandomValues(new Uint8Array(count)))
-      case 'randomUuid':
-        return '=' + crypto.randomUUID()
-      case 'base64Encode':
-        return '=' + toBase64(data)
-      case 'base64Decode': {
-        const bytes = fromBase64(text)
-        return bytes ? toText(bytes) : '!the text is not valid base64'
-      }
-      case 'base64UrlEncode':
-        return '=' + toBase64Url(data)
-      case 'base64UrlDecode': {
-        const bytes = fromBase64Url(text)
-        return bytes ? toText(bytes) : '!the text is not valid base64url'
-      }
-      case 'hexEncode':
-        return '=' + toHex(data)
-      case 'hexDecode': {
-        const bytes = fromHex(text)
-        return bytes ? toText(bytes) : '!the text is not valid hex'
-      }
-    }
-  } catch {
-    // Fall through, since an error could describe the input.
-  }
-  return '!the crypto call failed'
-}
-
 // Run checked statements on a D1 binding. A reply starts with "=" for text
 // or "!" for a reason. Reasons never repeat SQL, a value or a D1 message.
 async function host_sql(request, env) {
@@ -1836,6 +1571,271 @@ async function host_json({ action, json, pointer, reasons }) {
   }
 }
 
+// Answer one checked request with Web Crypto. A reply starts with "=" for text
+// or "!" for a reason. Reasons never repeat a key or a text. Results match the
+// native program, so either one can read what the other made.
+async function host_crypto(request, env) {
+  const { action, text, expected, count, keyEnv, issuer, audience } = request
+  const data = new TextEncoder().encode(text)
+  const unreadable = '!the encrypted text was changed or the key is different'
+
+  const toHex = buffer =>
+    Array.from(new Uint8Array(buffer), byte => byte.toString(16).padStart(2, '0')).join('')
+  const fromHex = value => {
+    if (value.length % 2 || /[^0-9a-f]/i.test(value)) return null
+    const digits = i => parseInt(value.slice(2 * i, 2 * i + 2), 16)
+    return Uint8Array.from({ length: value.length / 2 }, (_, i) => digits(i))
+  }
+  const toBase64 = bytes => {
+    let binary = ''
+    for (let i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
+    }
+    return btoa(binary)
+  }
+  const fromBase64 = value => {
+    try {
+      const binary = atob(value)
+      // atob allows spaces and missing padding. Native programs do not.
+      if (btoa(binary) !== value) return null
+      return Uint8Array.from(binary, char => char.charCodeAt(0))
+    } catch {
+      return null
+    }
+  }
+  // The web-safe alphabet has no padding. Accept exactly what toBase64Url makes.
+  const toBase64Url = bytes =>
+    toBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+  const fromBase64Url = value => {
+    if (/[^0-9a-z_-]/i.test(value)) return null
+    const standard = value.replaceAll('-', '+').replaceAll('_', '/')
+    return fromBase64(standard + '='.repeat((4 - (value.length % 4)) % 4))
+  }
+  const toText = bytes => {
+    try {
+      const decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+      if (!decoded.includes('\0')) return '=' + decoded
+    } catch {
+      // Bytes that are not text get the same reason as a NUL character.
+    }
+    return '!the decoded data is not UTF-8 text'
+  }
+
+  const secret = keyEnv ? env?.[keyEnv] : ''
+  if (keyEnv && (typeof secret !== 'string' || !secret)) {
+    return `!missing environment variable ${keyEnv}`
+  }
+  const macKey = (usage, hash = 'SHA-256') => {
+    const bytes = new TextEncoder().encode(secret)
+    return crypto.subtle.importKey('raw', bytes, { name: 'HMAC', hash }, false, [usage])
+  }
+  // Services send a code as hex digits or as base64. The length tells them apart.
+  const checkMac = async (hash, hexDigits) => {
+    const code = expected.length === hexDigits ? fromHex(expected) : fromBase64(expected)
+    if (!code) return '!the code is not valid base64'
+    // Web Crypto compares the codes without giving hints through timing.
+    return '=' + await crypto.subtle.verify('HMAC', await macKey('verify', hash), code, data)
+  }
+
+  // The size was checked, and only hex uses one of these lengths.
+  const unwrap = value => [64, 128].includes(value.length) || (value.length === 88 && !value.endsWith('='))
+    ? fromHex(value) : fromBase64Url(value.replace(/=+$/, '').replaceAll('+', '-').replaceAll('/', '_'))
+  const checkSignature = async () => {
+    const [signature, wrapped] = [expected, issuer].map(unwrap)
+    if (!signature || !wrapped) return '!the text is not valid base64'
+    // The fixed start of the wrapper names the kind of key.
+    if (wrapped.length !== 32 && toHex(wrapped.subarray(0, 12)) !== '302a300506032b6570032100') {
+      return '!use an Ed25519 public key, as hex or base64'
+    }
+    const key = await crypto.subtle.importKey('raw', wrapped.slice(-32), { name: 'Ed25519' }, false, ['verify'])
+    return '=' + await crypto.subtle.verify('Ed25519', key, signature, data)
+  }
+
+  // Each signing method for a token, with the kind of key it needs.
+  const methods = {
+    RS256: { kty: 'RSA', name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    ES256: { kty: 'EC', crv: 'P-256', name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' },
+    EdDSA: { kty: 'OKP', crv: 'Ed25519', name: 'Ed25519' },
+  }
+  const toJson = bytes => {
+    const decoded = bytes ? toText(bytes) : '!'
+    try {
+      const value = decoded[0] === '=' ? JSON.parse(decoded.slice(1)) : null
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : null
+    } catch {
+      return null
+    }
+  }
+  // Copy only the public parts that this method needs, and check their size.
+  const publicKey = async (key, method) => {
+    const point = value => typeof value === 'string' && fromBase64Url(value)?.length === 32
+    const { kty, crv } = method
+    if (key.kty !== kty || (crv && key.crv !== crv)) return null
+    let parts
+    if (kty === 'RSA') {
+      const n = typeof key.n === 'string' ? fromBase64Url(key.n) : null
+      // Ask for 2,048 to 8,192 bits, counted from the first bit that is set.
+      if (!n || n.length < 256 || n.length > 1024 || n[0] < (n.length === 256 ? 128 : 1)) return null
+      parts = { kty, n: key.n, e: key.e }
+    } else {
+      if (!point(key.x) || (kty === 'EC' && !point(key.y))) return null
+      parts = kty === 'EC' ? { kty, crv, x: key.x, y: key.y } : { kty, crv, x: key.x }
+    }
+    try {
+      return await crypto.subtle.importKey('jwk', parts, method, false, ['verify'])
+    } catch {
+      return null
+    }
+  }
+  const openToken = async () => {
+    const damaged = '!the token is damaged'
+    const parts = text.split('.')
+    const [headerBytes, claimBytes, signature] = parts.map(fromBase64Url)
+    const header = toJson(headerBytes)
+    if (!header || !claimBytes || !signature) return damaged
+    // The token names its method, so only accept methods with a public key. A
+    // token marked "none" or signed with a shared secret stops here.
+    if (typeof header.alg !== 'string' || !Object.hasOwn(methods, header.alg)) {
+      return '!the token must be signed with RS256, ES256 or EdDSA'
+    }
+    // A header marked critical changes the rules in a way we do not know.
+    if ('crit' in header) return '!the token needs a feature that is not supported'
+    const method = methods[header.alg]
+    const list = toJson(new TextEncoder().encode(expected))?.keys
+    if (!Array.isArray(list)) return '!the key list must be JSON with a list named keys'
+    const keys = []
+    for (const key of list) {
+      if (!key || typeof key !== 'object') continue
+      if ('kid' in header && key.kid !== header.kid) continue
+      if ('use' in key && key.use !== 'sig') continue
+      if ('alg' in key && key.alg !== header.alg) continue
+      const ready = await publicKey(key, method)
+      if (ready) keys.push(ready)
+    }
+    if (!keys.length) return '!no key in the list matches the token'
+    const signed = new TextEncoder().encode(parts[0] + '.' + parts[1])
+    let trusted = false
+    for (const key of keys) {
+      trusted ||= await crypto.subtle.verify(method, key, signature, signed)
+    }
+    if (!trusted) return '!the token was changed or signed by someone else'
+    const claims = toJson(claimBytes)
+    if (!claims) return damaged
+    if (claims.iss !== issuer) return '!the token came from a different issuer'
+    if (claims.aud !== audience && !(Array.isArray(claims.aud) && claims.aud.includes(audience))) {
+      return '!the token is for a different audience'
+    }
+    // Two clocks can differ a little, so allow one minute.
+    const now = Math.floor(Date.now() / 1000)
+    if (!Number.isFinite(claims.exp)) return '!the token has no end time'
+    if (now >= claims.exp + 60) return '!the token has expired'
+    if ('nbf' in claims && !(Number.isFinite(claims.nbf) && claims.nbf <= now + 60)) {
+      return '!the token is not valid yet'
+    }
+    return toText(claimBytes)
+  }
+  const newToken = async () => {
+    if (!Number.isFinite(toJson(data)?.exp)) {
+      return '!write the claims as a JSON object with an exp number'
+    }
+    // A variable often holds the key on one line, with \n for each line break.
+    const pem = /^-----BEGIN PRIVATE KEY-----([^-]*)-----END PRIVATE KEY-----$/
+    const body = pem.exec(secret.replaceAll('\\n', '\n').trim())?.[1]
+    const der = body ? fromBase64(body.replace(/\s+/g, '')) : null
+    for (const [alg, method] of Object.entries(der ? methods : {})) {
+      let key
+      try {
+        key = await crypto.subtle.importKey('pkcs8', der, method, false, ['sign'])
+      } catch {
+        continue
+      }
+      if (method.kty === 'RSA' && key.algorithm.modulusLength < 2048) break
+      const header = { alg, typ: 'JWT', ...(expected && { kid: expected }) }
+      const start = toBase64Url(new TextEncoder().encode(JSON.stringify(header)))
+      const signed = start + '.' + toBase64Url(data)
+      const code = await crypto.subtle.sign(method, key, new TextEncoder().encode(signed))
+      return '=' + signed + '.' + toBase64Url(new Uint8Array(code))
+    }
+    return `!environment variable ${keyEnv} must hold a PKCS#8 private key in PEM`
+  }
+
+  try {
+    switch (action) {
+      case 'sha256Bytes':
+        return '=' + toHex(await crypto.subtle.digest('SHA-256', fromHex(text)))
+      case 'sha256':
+        return '=' + toHex(await crypto.subtle.digest('SHA-256', data))
+      case 'sha512':
+        return '=' + toHex(await crypto.subtle.digest('SHA-512', data))
+      case 'hmacSha256':
+        return '=' + toHex(await crypto.subtle.sign('HMAC', await macKey('sign'), data))
+      case 'verifyHmacSha256':
+        return await checkMac('SHA-256', 64)
+      case 'hmacSha1':
+        return '=' + toHex(await crypto.subtle.sign('HMAC', await macKey('sign', 'SHA-1'), data))
+      case 'verifyHmacSha1':
+        return await checkMac('SHA-1', 40)
+      case 'verifyEd25519':
+        return await checkSignature()
+      case 'signJwt':
+        return await newToken()
+      case 'verifyJwt':
+        return await openToken()
+      case 'encrypt':
+      case 'decrypt': {
+        const bytes = secret.length === 64 ? fromHex(secret) : fromBase64(secret)
+        if (bytes?.length !== 32) {
+          return `!environment variable ${keyEnv} must hold a 32-byte key in base64 or hex`
+        }
+        const key = await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, [action])
+        if (action === 'encrypt') {
+          const iv = crypto.getRandomValues(new Uint8Array(12))
+          const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data)
+          const joined = new Uint8Array(iv.length + sealed.byteLength)
+          joined.set(iv)
+          joined.set(new Uint8Array(sealed), iv.length)
+          return '=' + toBase64(joined)
+        }
+        const joined = fromBase64(text)
+        if (!joined || joined.length < 12) return unreadable
+        const iv = joined.subarray(0, 12)
+        let opened
+        try {
+          opened = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, joined.subarray(12))
+        } catch {
+          return unreadable
+        }
+        return toText(opened)
+      }
+      case 'randomBytes':
+        return '=' + toHex(crypto.getRandomValues(new Uint8Array(count)))
+      case 'randomUuid':
+        return '=' + crypto.randomUUID()
+      case 'base64Encode':
+        return '=' + toBase64(data)
+      case 'base64Decode': {
+        const bytes = fromBase64(text)
+        return bytes ? toText(bytes) : '!the text is not valid base64'
+      }
+      case 'base64UrlEncode':
+        return '=' + toBase64Url(data)
+      case 'base64UrlDecode': {
+        const bytes = fromBase64Url(text)
+        return bytes ? toText(bytes) : '!the text is not valid base64url'
+      }
+      case 'hexEncode':
+        return '=' + toHex(data)
+      case 'hexDecode': {
+        const bytes = fromHex(text)
+        return bytes ? toText(bytes) : '!the text is not valid hex'
+      }
+    }
+  } catch {
+    // Fall through, since an error could describe the input.
+  }
+  return '!the crypto call failed'
+}
+
 // Only Workers have this module, so load it when a program opens a connection.
 let blastoOwn = null
 const blastoOwnConnect = () => blastoOwn !== null
@@ -1848,7 +1848,7 @@ async function blastoConnect() {
 export function useConnect(connect) {
   blastoOwn = connect
 }
-const hosts = { rest: host_rest, sign: host_sign, smtp: host_smtp, http: host_http, crypto: host_crypto, sql: host_sql, mysql: host_mysql, r2: host_r2, json: host_json }
+const hosts = { rest: host_rest, sign: host_sign, smtp: host_smtp, http: host_http, sql: host_sql, mysql: host_mysql, r2: host_r2, json: host_json, crypto: host_crypto }
 const maxCalls = 20
 const maxVisitCalls = 1000 // For one visitor who stays for a while.
 const maxParts = 10000 // Parts of open replies, which are not new calls.
